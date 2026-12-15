@@ -509,7 +509,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     accountMode === 'live' ? liveTier.icon : '/assets/icons/icon_demo_cap.png';
 
   return (
-    <header className="h-[46px] md:h-[54px] xl:h-[58px] bg-[#1C1F2D] shrink-0 z-40 relative">
+    <header
+      className="h-[46px] md:h-[63px] bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] shrink-0 z-40 relative"
+    >
       {/* MOBILE HEADER (< 768px) */}
       <div className="flex md:hidden items-center justify-between h-full px-2.5 gap-2">
         <div className="flex items-center gap-2">
@@ -519,7 +521,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 setNotificationsOpen(false);
                 setAccountDropdownOpen((v) => !v);
               }}
-              className="h-[32px] px-2.5 rounded-[6px] bg-[#2B3040] hover:bg-[#343B4F] flex items-center gap-1.5 cursor-pointer"
+              className="h-[32px] px-2.5 rounded-[4px] bg-[#2B3040] hover:bg-[#343B4F] flex items-center gap-1.5 cursor-pointer"
             >
               <img
                 src={accountIconSrc}
@@ -527,7 +529,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 className="w-[15px] h-[15px] object-contain shrink-0"
               />
               <span
-                className={`text-[11px] font-extrabold tracking-[0.03em] ${
+                className={`text-[10.5px] font-bold tracking-[0.02em] ${
                   accountMode === 'live' ? 'text-[#0FAF59]' : 'text-[#F5A623]'
                 }`}
               >
@@ -577,14 +579,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 setNotificationsOpen((v) => !v);
               }}
               aria-label="Notifications"
-              className={`h-[32px] px-2.5 rounded-[6px] transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`h-[32px] px-2.5 rounded-[4px] transition-colors flex items-center gap-1.5 cursor-pointer ${
                 notificationsOpen ? 'bg-[#363E54]' : 'bg-[#2B3040] hover:bg-[#343B4F]'
               }`}
             >
               <img
                 src="/assets/icons/icon_bell.png"
                 alt="Notifications"
-                className="w-[14px] h-[16px] object-contain"
+                className="w-[14px] h-[16px] object-contain theme-invert-icon"
               />
               {unreadNotifications > 0 && (
                 <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#E64D3D] text-white text-[10px] font-bold flex items-center justify-center tabular-nums leading-none">
@@ -614,173 +616,166 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
         <button
           onClick={onOpenDeposit}
-          className="h-[32px] px-3.5 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[12.5px] font-bold cursor-pointer shrink-0"
+          className="h-[32px] px-3.5 rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[13px] font-bold cursor-pointer shrink-0"
         >
           Deposit
         </button>
       </div>
 
-      {/* WINDOWS / DESKTOP HEADER (>= 768px) */}
-      <div className="hidden md:flex items-center justify-between h-full pr-3 lg:pr-4 relative">
-        {/* Left: Hamburger + QUOTEX Brand + Descriptor */}
-        <div className="flex items-center h-full min-w-0 z-10">
-          <button
-            onClick={onToggleSidebar}
-            aria-label="Open navigation menu"
-            className="w-[70px] xl:w-[74px] h-full flex items-center justify-center text-[#9BA3BC] hover:text-white transition-colors shrink-0 cursor-pointer"
-          >
-            <Menu className="w-[22px] h-[22px] stroke-[1.8]" />
-          </button>
+      {/* WINDOWS / DESKTOP HEADER (>= 768px) — Exact 63px height, 15px 10px 10px bar padding, 38px controls */}
+      <div className="hidden md:flex items-stretch h-full relative">
+        {/* Far-Left Hamburger aligned with 70px/74px sidebar */}
+        <button
+          onClick={onToggleSidebar}
+          aria-label="Open navigation menu"
+          className="w-[70px] xl:w-[72px] h-full pt-[5px] flex items-center justify-center text-[#9BA3BC] hover:text-white transition-colors shrink-0 cursor-pointer"
+        >
+          <Menu className="w-[21px] h-[21px] stroke-[1.8]" />
+        </button>
 
-          <div className="flex items-center gap-2.5 pl-1.5 min-w-0">
+        {/* Main Top Header Bar (height 63px, padding: 15px 10px 10px 10px -> 38px inner track) */}
+        <div className="flex-1 flex items-center justify-between min-w-0 pt-[15px] pr-[10px] pb-[10px] pl-[10px]">
+          {/* Left: QUOTEX Brand + Descriptor */}
+          <div className="flex items-center gap-[9px] min-w-0 shrink-0">
             <img
               src="/assets/icons/logo_mark.png"
               alt="QUOTEX Logo"
-              className="w-[24px] h-[24px] xl:w-[25px] xl:h-[25px] object-contain shrink-0 theme-invert-icon"
+              className="w-[23px] h-[23px] object-contain shrink-0 theme-invert-icon"
             />
-            <span className="text-[18px] xl:text-[19px] font-extrabold tracking-[0.04em] text-white whitespace-nowrap shrink-0 leading-none">
+            <span className="text-[18px] font-black tracking-[0.04em] text-white whitespace-nowrap shrink-0 leading-none">
               QUOTEX
             </span>
-            <span className="inline-block w-[4px] h-[4px] rounded-full bg-[#4B5268] mx-1 shrink-0" />
-            <span className="text-[10.5px] xl:text-[11px] font-bold tracking-[0.07em] text-[#687089] whitespace-nowrap shrink-0">
+            <span className="inline-block w-[4px] h-[4px] rounded-full bg-[#4B5268] mx-[3px] shrink-0" />
+            <span className="text-[11px] font-bold tracking-[0.06em] text-[#687089] whitespace-nowrap shrink-0 leading-none">
               {t('webTradingPlatform')}
             </span>
           </div>
-        </div>
 
-        {/* Center: 50% Deposit Bonus Rocket Banner (cropped from uploaded screenshot) */}
-        <div className="hidden lg:flex items-center justify-center pointer-events-none absolute inset-x-0 top-0 bottom-0 z-0">
-          <button
-            type="button"
-            onClick={onOpenDeposit}
-            title="Get a 50% bonus on your deposit!"
-            className="pointer-events-auto flex items-center justify-center hover:brightness-110 active:scale-[0.985] transition-all cursor-pointer"
-          >
-            <img
-              src="/assets/icons/promo_banner.png"
-              alt="Get a 50% bonus on your deposit! 50%"
-              className="h-[46px] xl:h-[50px] w-auto object-contain select-none"
-            />
-          </button>
-        </div>
-
-        {/* Right: Notification Bell + Account Switcher + Deposit + Withdrawal */}
-        <div className="flex items-center gap-2.5 shrink-0 z-10">
-          <div className="relative" ref={desktopNotifRef}>
-            <button
-              onClick={() => {
-                setAccountDropdownOpen(false);
-                setNotificationsOpen((v) => !v);
-              }}
-              aria-label="Notifications"
-              className={`h-[36px] xl:h-[38px] px-3 rounded-[6px] transition-colors flex items-center gap-2 cursor-pointer shrink-0 ${
-                notificationsOpen ? 'bg-[#363E54]' : 'bg-[#2B3040] hover:bg-[#343B4F]'
-              }`}
-            >
-              <img
-                src="/assets/icons/icon_bell.png"
-                alt="Notifications"
-                className="w-[15px] h-[17px] object-contain theme-invert-icon"
-              />
-              {unreadNotifications > 0 && (
-                <span className="min-w-[20px] h-[19px] px-1.5 rounded-full bg-[#E64D3D] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums leading-none">
-                  {unreadNotifications}
-                </span>
-              )}
-            </button>
-
-            {notificationsOpen && (
-              <div className="absolute right-0 top-[46px] xl:top-[48px] z-50">
-                <NotificationsPopover
-                  alerts={alerts}
-                  unreadCount={unreadNotifications}
-                  readIds={readNotifIds}
-                  allRead={allNotifsRead}
-                  onMarkAllRead={handleMarkAllRead}
-                  onMarkOneRead={handleMarkOneRead}
-                  onAction={(act) => {
-                    setNotificationsOpen(false);
-                    onNotificationAction(act);
-                  }}
+          {/* Right Action Cluster (38px height, exact Bell + Account + Deposit/Withdrawal sizing) */}
+          <div className="ml-auto flex items-center gap-[12px] h-[38px] shrink-0 z-10">
+            {/* Notification Bell (66 x 38, bg #2B3040, padding 0 12px) */}
+            <div className="relative" ref={desktopNotifRef}>
+              <button
+                onClick={() => {
+                  setAccountDropdownOpen(false);
+                  setNotificationsOpen((v) => !v);
+                }}
+                aria-label="Notifications"
+                className={`h-[38px] px-[12px] rounded-[4px] transition-colors flex items-center gap-[8px] cursor-pointer shrink-0 ${
+                  notificationsOpen ? 'bg-[#363E54]' : 'bg-[#2B3040] hover:bg-[#343B4F]'
+                }`}
+              >
+                <img
+                  src="/assets/icons/icon_bell.png"
+                  alt="Notifications"
+                  className="w-[15px] h-[17px] object-contain theme-invert-icon shrink-0"
                 />
-              </div>
-            )}
+                {unreadNotifications > 0 && (
+                  <span className="min-w-[19px] h-[19px] px-[5px] rounded-full bg-[#E64D3D] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums leading-none">
+                    {unreadNotifications}
+                  </span>
+                )}
+              </button>
+
+              {notificationsOpen && (
+                <div className="absolute right-0 top-[46px] z-50">
+                  <NotificationsPopover
+                    alerts={alerts}
+                    unreadCount={unreadNotifications}
+                    readIds={readNotifIds}
+                    allRead={allNotifsRead}
+                    onMarkAllRead={handleMarkAllRead}
+                    onMarkOneRead={handleMarkOneRead}
+                    onAction={(act) => {
+                      setNotificationsOpen(false);
+                      onNotificationAction(act);
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Account Switcher (~150 x 38, bg #2B3040, padding 4px 12px) */}
+            <div className="relative" ref={desktopDropdownRef}>
+              <button
+                onClick={() => {
+                  setNotificationsOpen(false);
+                  setAccountDropdownOpen((v) => !v);
+                }}
+                className="h-[38px] min-w-[150px] py-[4px] px-[12px] rounded-[4px] bg-[#2B3040] hover:bg-[#343B4F] transition-colors flex items-center justify-between gap-[10px] cursor-pointer shrink-0"
+              >
+                <div className="flex items-center gap-[9px] min-w-0">
+                  <img
+                    src={accountIconSrc}
+                    alt="Account"
+                    className="w-[19px] h-[19px] object-contain shrink-0"
+                  />
+                  <div className="flex flex-col items-start text-left leading-[1.15] min-w-0">
+                    <span
+                      className={`text-[10px] font-bold tracking-[0.02em] uppercase whitespace-nowrap ${
+                        accountMode === 'live' ? 'text-[#0FAF59]' : 'text-[#F5A623]'
+                      }`}
+                    >
+                      {accountMode === 'live' ? t('liveAccount') : t('demoAccount')}
+                    </span>
+                    <span className="text-[13.5px] font-bold text-white tabular-nums whitespace-nowrap mt-[1px]">
+                      {headerDisplayBalance}
+                    </span>
+                  </div>
+                </div>
+                <ChevronDown className="w-[13px] h-[13px] text-[#9BA3BC] shrink-0" />
+              </button>
+
+              {accountDropdownOpen && (
+                <AccountSwitcherPanel
+                  accountMode={accountMode}
+                  liveBalance={liveBalance}
+                  demoBalance={demoBalance}
+                  accountCurrency={accountCurrency}
+                  currencySymbol={currencyCfg.symbol}
+                  balanceHidden={balanceHidden}
+                  dailyLossLimit={dailyLossLimit}
+                  dailyNetLoss={dailyNetLoss}
+                  accountEmail={accountEmail}
+                  accountId={accountId}
+                  onSelectMode={(m) => {
+                    onToggleAccountMode(m);
+                    setAccountDropdownOpen(false);
+                  }}
+                  onToggleBalanceHidden={onToggleBalanceHidden}
+                  onOpenExchangeCurrency={() => {
+                    setAccountDropdownOpen(false);
+                    onOpenExchangeCurrency();
+                  }}
+                  onOpenDailyLimit={() => {
+                    setAccountDropdownOpen(false);
+                    onOpenDailyLimit();
+                  }}
+                  onRefillDemo={onRefillDemo}
+                  onSetDemoBalance={onSetDemoBalance}
+                  onNavAction={handleNavAction}
+                />
+              )}
+            </div>
+
+            {/* Deposit + Withdrawal Group (194 x 38, 14px Roboto bold) */}
+            <div className="flex items-center gap-[8px] h-[38px] shrink-0">
+              <button
+                onClick={onOpenDeposit}
+                className="h-[38px] px-[14px] rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[14px] font-bold leading-[18px] flex items-center gap-[6px] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-[14px] h-[14px] stroke-[2.6] shrink-0" />
+                <span className="leading-[18px]">{t('deposit')}</span>
+              </button>
+
+              <button
+                onClick={onOpenWithdrawal}
+                className="h-[38px] px-[14px] rounded-[4px] bg-[#3A4155] hover:bg-[#464F68] active:scale-[0.98] transition-all text-white text-[14px] font-bold leading-[18px] flex items-center justify-center cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span className="leading-[18px]">{t('withdrawal')}</span>
+              </button>
+            </div>
           </div>
-
-          <div className="relative" ref={desktopDropdownRef}>
-            <button
-              onClick={() => {
-                setNotificationsOpen(false);
-                setAccountDropdownOpen((v) => !v);
-              }}
-              className="h-[36px] xl:h-[38px] px-3.5 rounded-[6px] bg-[#2B3040] hover:bg-[#343B4F] transition-colors flex items-center gap-2.5 cursor-pointer shrink-0"
-            >
-              <img
-                src={accountIconSrc}
-                alt="Account"
-                className="w-[20px] h-[20px] object-contain shrink-0"
-              />
-              <div className="flex flex-col items-start text-left leading-none">
-                <span
-                  className={`text-[9px] xl:text-[9.5px] font-extrabold tracking-[0.04em] uppercase ${
-                    accountMode === 'live' ? 'text-[#0FAF59]' : 'text-[#F5A623]'
-                  }`}
-                >
-                  {accountMode === 'live' ? t('liveAccount') : t('demoAccount')}
-                </span>
-                <span className="text-[12.5px] xl:text-[13.5px] font-bold text-white tabular-nums mt-[2px]">
-                  {headerDisplayBalance}
-                </span>
-              </div>
-              <ChevronDown className="w-3.5 h-3.5 text-[#9BA3BC] ml-0.5 shrink-0" />
-            </button>
-
-            {accountDropdownOpen && (
-              <AccountSwitcherPanel
-                accountMode={accountMode}
-                liveBalance={liveBalance}
-                demoBalance={demoBalance}
-                accountCurrency={accountCurrency}
-                currencySymbol={currencyCfg.symbol}
-                balanceHidden={balanceHidden}
-                dailyLossLimit={dailyLossLimit}
-                dailyNetLoss={dailyNetLoss}
-                accountEmail={accountEmail}
-                accountId={accountId}
-                onSelectMode={(m) => {
-                  onToggleAccountMode(m);
-                  setAccountDropdownOpen(false);
-                }}
-                onToggleBalanceHidden={onToggleBalanceHidden}
-                onOpenExchangeCurrency={() => {
-                  setAccountDropdownOpen(false);
-                  onOpenExchangeCurrency();
-                }}
-                onOpenDailyLimit={() => {
-                  setAccountDropdownOpen(false);
-                  onOpenDailyLimit();
-                }}
-                onRefillDemo={onRefillDemo}
-                onSetDemoBalance={onSetDemoBalance}
-                onNavAction={handleNavAction}
-              />
-            )}
-          </div>
-
-          <button
-            onClick={onOpenDeposit}
-            className="h-[36px] xl:h-[38px] px-4 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[13px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4 stroke-[2.6]" />
-            <span>{t('deposit')}</span>
-          </button>
-
-          <button
-            onClick={onOpenWithdrawal}
-            className="flex h-[36px] xl:h-[38px] px-4 rounded-[6px] bg-[#3A4155] hover:bg-[#464F68] active:scale-[0.98] transition-all text-white text-[13px] font-bold items-center cursor-pointer whitespace-nowrap shrink-0"
-          >
-            {t('withdrawal')}
-          </button>
         </div>
       </div>
     </header>

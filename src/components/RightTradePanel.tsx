@@ -6,7 +6,6 @@ import {
   ArrowUp,
   ArrowDown,
   ChevronDown,
-  ChevronUp,
 } from 'lucide-react';
 import { AssetPair, TradeOrder } from '../types/trading';
 import {
@@ -325,12 +324,16 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
           mm,
           0
         );
-        if (targetShiftedMs <= nowShifted + 4_000) {
+        if (targetShiftedMs <= nowShifted) {
           targetShiftedMs += 24 * 60 * 60 * 1000;
         }
         const targetMs = targetShiftedMs - tzOffsetMin * 60_000;
-        const curMinOpen = Math.floor(utcNowMs / 60_000) * 60_000;
-        const diffSec = Math.max(60, Math.min(14400, Math.round((targetMs - curMinOpen) / 1000)));
+        const curMinOpenNow = Math.floor(utcNowMs / 60_000) * 60_000;
+        const rolloverOffsetSec = utcNowMs - curMinOpenNow >= 30_000 ? 60 : 0;
+        const diffSec = Math.max(
+          60,
+          Math.min(14400, Math.round((targetMs - curMinOpenNow) / 1000) - rolloverOffsetSec)
+        );
         onSetDurationSec(diffSec);
         return;
       }
@@ -430,6 +433,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   const openTradesCount = activeTrades.filter((t) => t.status === 'open').length;
   const displayedList = activeBottomTab === 'orders' ? orders : activeTrades;
   const curMinOpen = Math.floor(utcNowMs / 60_000) * 60_000;
+  const rolloverSlot = utcNowMs - curMinOpen >= 30_000 ? 1 : 0;
   const selectedPresetSec = TIME_PRESET_SECONDS.reduce((best, s) =>
     Math.abs(s - tradeDurationSec) < Math.abs(best - tradeDurationSec) ? s : best
   );
@@ -450,35 +454,35 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   }, [displayedList, tzOffsetMin]);
 
   return (
-    <aside className="hidden md:flex w-[224px] xl:w-[238px] bg-[#1C1F2D] flex-col shrink-0 px-2 pb-2 gap-2 select-none z-20 overflow-hidden">
-      {/* Top Trading Ticket Card */}
-      <div className="bg-[#2B3040] rounded-[6px] p-3 flex flex-col gap-2.5 shrink-0 relative">
-        {/* Pair Header */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+    <aside className="hidden md:flex w-[224px] bg-[#1C1F2D] flex-col shrink-0 px-[7px] pb-[7px] gap-[7px] select-none z-20 overflow-hidden">
+      {/* Top Trading Ticket Card (210px wide, 15px padding -> 180px inner content matching Screenshot 012411) */}
+      <div className="w-[210px] bg-[#2B3040] rounded-[6px] p-[15px] flex flex-col shrink-0 relative">
+        {/* Pair Header (180 x ~18px, margin-bottom 11px matching Screenshot 012620) */}
+        <div className="h-[18px] mb-[11px] flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
             <img
               src={activePair.largeIcon ?? activePair.icon}
               alt={activePair.symbol}
-              className="w-[22px] h-[22px] object-contain shrink-0"
+              className="w-[18px] h-[18px] object-contain shrink-0"
             />
-            <span className="text-[13px] font-extrabold text-white tracking-[-0.01em] truncate">
+            <span className="text-[12.5px] font-extrabold text-white tracking-[-0.01em] truncate leading-none">
               {activePair.symbol}
             </span>
           </div>
-          <span className="text-[13px] font-bold text-[#8E96B0] tabular-nums shrink-0">
+          <span className="text-[12.5px] font-bold text-[#8E96B0] tabular-nums shrink-0 leading-none">
             {activePair.payout}%
           </span>
         </div>
 
         {/* PENDING TRADE Toggle Row */}
-        <div className="flex items-center justify-between pt-0.5">
+        <div className="h-[18px] flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <img
               src="/assets/icons/icon_pending_clock.png"
               alt=""
-              className="w-[14px] h-[14px] object-contain shrink-0"
+              className="w-[13px] h-[13px] object-contain shrink-0"
             />
-            <span className="text-[10.5px] font-extrabold tracking-[0.03em] text-[#0095FF]">
+            <span className="text-[10px] font-extrabold tracking-[0.03em] text-[#0095FF] leading-none">
               {t('pendingTrade')}
             </span>
           </div>
@@ -487,26 +491,26 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
             role="switch"
             aria-checked={pendingTrade}
             onClick={onTogglePending}
-            className={`w-[34px] h-[18px] rounded-full border border-[#0095FF] transition-colors relative cursor-pointer ${
+            className={`w-[32px] h-[17px] rounded-full border border-[#0095FF] transition-colors relative cursor-pointer ${
               pendingTrade ? 'bg-[#0095FF]/25' : 'bg-[#1D2231]'
             }`}
           >
             <span
-              className={`absolute top-[2px] w-[12px] h-[12px] rounded-full bg-[#0095FF] transition-transform ${
-                pendingTrade ? 'translate-x-[17px]' : 'translate-x-[2px]'
+              className={`absolute top-[2px] w-[11px] h-[11px] rounded-full bg-[#0095FF] transition-transform ${
+                pendingTrade ? 'translate-x-[16px]' : 'translate-x-[2px]'
               }`}
             />
           </button>
         </div>
 
-        {/* Time Box + Clickable Presets Grid Popup + Keyboard Input */}
-        <div className="relative pt-1.5" ref={timeBoxRef}>
-          <span className="absolute left-3 top-0 px-1.5 bg-[#2B3040] text-[10.5px] font-semibold text-[#848CA6] z-10 leading-none">
+        {/* Time Box (180 x 55px, margin-top 14px, 94 x 24px input matching Screenshots 012541 & 012517) */}
+        <div className="relative mt-[14px] pt-[1px] h-[55px]" ref={timeBoxRef}>
+          <span className="absolute left-[11px] -top-[5px] px-[5px] bg-[#2B3040] text-[10.5px] font-semibold text-[#848CA6] z-10 leading-none">
             {timeAsClock ? t('timeLabel') : t('timerLabel')}
           </span>
           <div
             onClick={() => setTimePickerOpen(true)}
-            className={`border rounded-[6px] h-[42px] [@media(min-height:860px)]:h-[44px] px-2.5 flex items-center gap-2.5 transition-colors cursor-pointer ${
+            className={`border rounded-[6px] h-[44px] px-[8px] flex items-center justify-between transition-colors cursor-pointer ${
               timePickerOpen ? 'border-[#8D95AE]' : 'border-[#424961] hover:border-[#555F7E]'
             }`}
           >
@@ -517,9 +521,9 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                 onChangeDuration(timeAsClock ? -60 : tradeDurationSec > 60 ? -60 : -15);
               }}
               aria-label="Decrease time"
-              className="w-[23px] h-[23px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-[22px] h-[22px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
-              <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
+              <Minus className="w-3 h-3 stroke-[2.5]" />
             </button>
 
             <input
@@ -546,7 +550,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                 }
               }}
               aria-label="Set trade time"
-              className="flex-1 min-w-0 bg-transparent text-left text-[14.5px] font-bold text-white tabular-nums focus:outline-none cursor-text"
+              className="w-[94px] h-[24px] mx-[6px] px-[4px] py-[2px] bg-transparent text-left text-[14px] font-bold text-white tabular-nums focus:outline-none cursor-text"
             />
 
             <button
@@ -556,9 +560,9 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                 onChangeDuration(timeAsClock ? 60 : tradeDurationSec >= 60 ? 60 : 15);
               }}
               aria-label="Increase time"
-              className="w-[23px] h-[23px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-[22px] h-[22px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
-              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+              <Plus className="w-3 h-3 stroke-[2.5]" />
             </button>
           </div>
 
@@ -569,19 +573,19 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                 e.stopPropagation();
                 onToggleTimeMode();
               }}
-              className="px-2 bg-[#2B3040] text-[9.5px] font-extrabold tracking-[0.04em] text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer"
+              className="px-[6px] bg-[#2B3040] text-[9.5px] font-extrabold tracking-[0.04em] text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer leading-none"
             >
               {t('switchTime')}
             </button>
           </div>
 
-          {/* Time Presets Grid Popup (exact replica of uploaded screenshot) */}
+          {/* Time Presets Grid Popup */}
           {timePickerOpen && (
-            <div className="absolute left-0 right-0 top-[56px] bg-[#282D41] border border-[#3C435B] rounded-[6px] shadow-[0_14px_34px_rgba(0,0,0,0.65)] p-2 z-40">
+            <div className="absolute left-0 right-0 top-[52px] bg-[#282D41] border border-[#3C435B] rounded-[6px] shadow-[0_14px_34px_rgba(0,0,0,0.65)] p-2 z-40">
               <div className="grid grid-cols-4 gap-1.5">
                 {TIME_PRESET_SECONDS.map((sec, idx) => {
                   const isLast = idx === TIME_PRESET_SECONDS.length - 1;
-                  const targetMs = curMinOpen + Math.round(sec / 60) * 60_000;
+                  const targetMs = curMinOpen + (Math.round(sec / 60) + rolloverSlot) * 60_000;
                   const label = timeAsClock
                     ? formatTzHm(targetMs, tzOffsetMin)
                     : formatTimerLabel(sec);
@@ -597,7 +601,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                       }}
                       className={`${
                         isLast ? 'col-span-4' : ''
-                      } h-[30px] rounded-[4px] border text-[11.5px] font-semibold tabular-nums flex items-center justify-center transition-colors cursor-pointer ${
+                      } h-[28px] rounded-[4px] border text-[11px] font-semibold tabular-nums flex items-center justify-center transition-colors cursor-pointer ${
                         isActive
                           ? 'bg-[#38405A] border-[#0095FF] text-white'
                           : 'bg-[#2C3246] border-[#424963] text-[#D8DFEE] hover:bg-[#373E56] hover:border-[#5D6687]'
@@ -612,25 +616,25 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
           )}
         </div>
 
-        {/* Investment Box (Keyboard Editable + Stepper + SWITCH) */}
-        <div className="relative pt-1.5">
-          <span className="absolute left-3 top-0 px-1.5 bg-[#2B3040] text-[10.5px] font-semibold text-[#848CA6] z-10 leading-none">
+        {/* Investment Box (180 x 55px, margin-top 14px matching Screenshot 012517) */}
+        <div className="relative mt-[14px] pt-[1px] h-[55px]">
+          <span className="absolute left-[11px] -top-[5px] px-[5px] bg-[#2B3040] text-[10.5px] font-semibold text-[#848CA6] z-10 leading-none">
             {t('investment')}
           </span>
-          <div className="border border-[#424961] hover:border-[#555F7E] rounded-[6px] h-[42px] [@media(min-height:860px)]:h-[44px] px-2.5 flex items-center gap-2.5 transition-colors">
+          <div className="border border-[#424961] hover:border-[#555F7E] rounded-[6px] h-[44px] px-[8px] flex items-center justify-between transition-colors">
             <button
               type="button"
               onClick={() => handleInvestStep(-1)}
               aria-label="Decrease investment"
-              className="w-[23px] h-[23px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-[22px] h-[22px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
-              <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
+              <Minus className="w-3 h-3 stroke-[2.5]" />
             </button>
-            <div className="flex-1 flex items-center justify-start gap-1 min-w-0">
-              <div className="relative inline-flex items-center min-w-[14px]">
+            <div className="w-[94px] h-[24px] mx-[6px] px-[4px] py-[2px] flex items-center justify-start gap-1 min-w-0">
+              <div className="relative inline-flex items-center min-w-[10px]">
                 <span
                   aria-hidden="true"
-                  className="invisible whitespace-pre text-[14.5px] font-bold tabular-nums px-[1px]"
+                  className="invisible whitespace-pre text-[14px] font-bold tabular-nums px-[1px]"
                 >
                   {investInputText || '0'}
                 </span>
@@ -670,10 +674,10 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                     }
                   }}
                   aria-label="Investment amount"
-                  className="absolute inset-0 w-full bg-transparent text-left text-[14.5px] font-bold text-white tabular-nums focus:outline-none"
+                  className="absolute inset-0 w-full bg-transparent text-left text-[14px] font-bold text-white tabular-nums focus:outline-none"
                 />
               </div>
-              <span className="text-[14.5px] font-bold text-white shrink-0">
+              <span className="text-[14px] font-bold text-white shrink-0">
                 {investPercentMode ? '%' : currencySymbol}
               </span>
             </div>
@@ -681,57 +685,47 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
               type="button"
               onClick={() => handleInvestStep(1)}
               aria-label="Increase investment"
-              className="w-[23px] h-[23px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-[22px] h-[22px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
-              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+              <Plus className="w-3 h-3 stroke-[2.5]" />
             </button>
           </div>
           <div className="flex justify-center -mt-[6px]">
             <button
               type="button"
               onClick={() => setInvestPercentMode((v) => !v)}
-              className="px-2 bg-[#2B3040] text-[9.5px] font-extrabold tracking-[0.04em] text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer"
+              className="px-[6px] bg-[#2B3040] text-[9.5px] font-extrabold tracking-[0.04em] text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer leading-none"
             >
               {t('switchLabel')}
             </button>
           </div>
         </div>
 
-        {/* Payout & Investment Summary Rows (exact match to uploaded screenshot) */}
-        <div className="flex flex-col gap-1.5 pt-0.5">
-          <div className="flex items-end justify-between text-[11.5px]">
-            <span className="text-[#8E96B0] font-medium">{t('payout')}</span>
-            <span className="flex-1 border-b border-dotted border-[#464E66] mx-2 mb-[4px]" />
-            <span className="text-white font-extrabold tabular-nums text-[12px]">
-              {payoutAmount} {currencySymbol}
-            </span>
-          </div>
-
-          <div className="flex items-end justify-between text-[11.5px]">
-            <span className="text-[#8E96B0] font-medium">{t('investment')}</span>
-            <span className="flex-1 border-b border-dotted border-[#464E66] mx-2 mb-[4px]" />
-            <span className="text-white font-extrabold tabular-nums text-[12px]">
-              {investmentDisplay} {currencySymbol}
-            </span>
-          </div>
+        {/* Payout Summary Row (matching Screenshots 012411 & 012517) */}
+        <div className="mt-[12px] mb-[11px] flex items-end justify-between text-[11px]">
+          <span className="text-[#8E96B0] font-medium leading-none">{t('payout')}</span>
+          <span className="flex-1 border-b border-dotted border-[#464E66] mx-2 mb-[3px]" />
+          <span className="text-white font-bold tabular-nums text-[11.5px] leading-none">
+            {payoutAmount} {currencySymbol}
+          </span>
         </div>
 
         {dailyLimitBlocked && (
-          <div className="px-2 py-1.5 rounded-[4px] bg-[#DE4A3F]/15 border border-[#DE4A3F]/40 text-[10.5px] text-[#FF7B70] font-semibold text-center leading-tight">
+          <div className="mb-2 px-2 py-1.5 rounded-[4px] bg-[#DE4A3F]/15 border border-[#DE4A3F]/40 text-[10px] text-[#FF7B70] font-semibold text-center leading-tight">
             Live daily stop-loss limit reached
           </div>
         )}
 
-        {/* Buy & Sell Buttons */}
-        <div className="flex flex-col gap-2 pt-0.5">
+        {/* Buy & Sell Buttons (44px height, 10px gap matching Screenshot 012411) */}
+        <div className="flex flex-col gap-[10px]">
           <button
             type="button"
             disabled={dailyLimitBlocked}
             onClick={() => handlePlaceOrderClick('buy')}
-            className="h-[43px] [@media(min-height:860px)]:h-[46px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985] transition-all px-4 flex items-center justify-between text-white font-bold text-[14.5px] cursor-pointer shadow-sm"
+            className="h-[44px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985] transition-all px-[14px] flex items-center justify-between text-white font-bold text-[14px] cursor-pointer shadow-sm"
           >
             <span>{t('buy')}</span>
-            <span className="w-[22px] h-[22px] rounded-full bg-white/30 flex items-center justify-center">
+            <span className="w-[20px] h-[20px] rounded-full bg-white/25 flex items-center justify-center">
               <ArrowUp className="w-3.5 h-3.5 stroke-[2.6]" />
             </span>
           </button>
@@ -740,32 +734,32 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
             type="button"
             disabled={dailyLimitBlocked}
             onClick={() => handlePlaceOrderClick('sell')}
-            className="h-[43px] [@media(min-height:860px)]:h-[46px] rounded-[6px] bg-[#DB4635] hover:bg-[#EC5543] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985] transition-all px-4 flex items-center justify-between text-white font-bold text-[14.5px] cursor-pointer shadow-sm"
+            className="h-[44px] rounded-[6px] bg-[#DB4635] hover:bg-[#EC5543] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985] transition-all px-[14px] flex items-center justify-between text-white font-bold text-[14px] cursor-pointer shadow-sm"
           >
             <span>{t('sell')}</span>
-            <span className="w-[22px] h-[22px] rounded-full bg-white/30 flex items-center justify-center">
+            <span className="w-[20px] h-[20px] rounded-full bg-white/25 flex items-center justify-center">
               <ArrowDown className="w-3.5 h-3.5 stroke-[2.6]" />
             </span>
           </button>
         </div>
       </div>
 
-      {/* Bottom Trades & Orders History Panel (matching uploaded screenshot) */}
-      <div className="flex-1 bg-[#2B3040] rounded-[6px] flex flex-col min-h-0 overflow-hidden relative">
+      {/* Bottom Trades & Orders History Panel (210px wide, #2B3040 bg matching Screenshots 012447 & 012503) */}
+      <div className="flex-1 w-[210px] bg-[#2B3040] rounded-[6px] flex flex-col min-h-0 overflow-hidden relative">
         {/* Tabs header: "Trades <count>" | "<Clock icon> <count>" */}
         <div className="flex items-stretch shrink-0">
           <button
             type="button"
             onClick={() => setActiveBottomTab('trades')}
             title="Trade History"
-            className={`flex-1 h-[40px] flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+            className={`flex-1 h-[38px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               activeBottomTab === 'trades'
                 ? 'bg-[#2B3040] border-t-2 border-t-[#0095FF] text-white'
                 : 'bg-[#252936] hover:bg-[#2F3445] text-[#9EA6BE] border-b border-r border-[#1F2330]'
             }`}
           >
-            <span className="text-[12px] font-bold">{t('trades')}</span>
-            <span className="min-w-[19px] h-[19px] px-1.5 rounded-full bg-[#3D4356] text-[10.5px] font-bold text-[#D6DBE8] flex items-center justify-center tabular-nums">
+            <span className="text-[11.5px] font-bold">{t('trades')}</span>
+            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#3D4356] text-[10px] font-bold text-[#D6DBE8] flex items-center justify-center tabular-nums">
               {openTradesCount}
             </span>
           </button>
@@ -774,7 +768,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
             type="button"
             onClick={() => setActiveBottomTab('orders')}
             title="Pending Orders"
-            className={`w-[78px] h-[40px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            className={`w-[74px] h-[38px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               activeBottomTab === 'orders'
                 ? 'bg-[#2B3040] border-t-2 border-t-[#0095FF] text-white'
                 : 'bg-[#252936] hover:bg-[#2F3445] text-[#9EA6BE] border-b border-l border-[#1F2330]'
@@ -783,27 +777,37 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
             <img
               src="/assets/icons/icon_orders_clock.png"
               alt="Orders"
-              className="w-[15px] h-[15px] object-contain opacity-90 theme-invert-icon"
+              className="w-[14px] h-[14px] object-contain opacity-90 theme-invert-icon"
             />
-            <span className="min-w-[19px] h-[19px] px-1.5 rounded-full bg-[#3D4356] text-[10.5px] font-bold text-[#D6DBE8] flex items-center justify-center tabular-nums">
+            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#3D4356] text-[10px] font-bold text-[#D6DBE8] flex items-center justify-center tabular-nums">
               {orders.length}
             </span>
           </button>
         </div>
+
+        {/* Subtle pull-notch divider under tab header matching Screenshot 012447 */}
+        <button
+          type="button"
+          onClick={() => setOrdersExpanded((v) => !v)}
+          aria-label="Toggle orders panel"
+          className="h-[10px] w-full flex items-center justify-center shrink-0 cursor-pointer hover:opacity-80"
+        >
+          <span className="w-[14px] h-[3px] rounded-full bg-[#474F66]" />
+        </button>
 
         {/* Content body */}
         {ordersExpanded && (
           <div className="flex-1 flex flex-col overflow-y-auto dark-scroll">
             {displayedList.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center gap-2.5 p-3">
-                <div className="w-[48px] h-[48px] [@media(min-height:860px)]:w-[54px] [@media(min-height:860px)]:h-[54px] rounded-full bg-[#383F54] flex items-center justify-center shrink-0">
+                <div className="w-[48px] h-[48px] rounded-full bg-[#383F54] flex items-center justify-center shrink-0">
                   <img
                     src="/assets/icons/icon_orders_empty.png"
                     alt="Empty orders"
                     className="w-[24px] h-[22px] object-contain"
                   />
                 </div>
-                <p className="text-[11px] sm:text-[11.5px] text-[#838BA5] text-center leading-snug max-w-[168px]">
+                <p className="text-[11px] text-[#838BA5] text-center leading-snug max-w-[164px]">
                   {activeBottomTab === 'orders'
                     ? 'Order list is empty. Create a pending trade using the form above.'
                     : 'No trades yet. Click Buy or Sell above to place a trade.'}
@@ -813,17 +817,17 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
               <div className="flex flex-col">
                 {groupedByDate.map((group) => (
                   <div key={group.dateLabel} className="flex flex-col">
-                    {/* Date Group Pill Header (e.g. "14 DECEMBER  7") */}
-                    <div className="flex items-center justify-center gap-2 py-2.5 border-b border-[#343A4E]/75">
-                      <span className="text-[10px] font-bold tracking-[0.04em] text-[#8A92AA] uppercase">
+                    {/* Compact Date Group Divider */}
+                    <div className="flex items-center justify-center gap-1.5 py-1.5 border-b border-[#343A4E]/75">
+                      <span className="text-[9.5px] font-bold tracking-[0.04em] text-[#8A92AA] uppercase">
                         {group.dateLabel}
                       </span>
-                      <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#3D4357] text-[10px] font-bold text-[#D6DBE8] flex items-center justify-center tabular-nums">
+                      <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#3D4357] text-[9.5px] font-bold text-[#D6DBE8] flex items-center justify-center tabular-nums">
                         {group.items.length}
                       </span>
                     </div>
 
-                    {/* Trade Rows matching screenshot */}
+                    {/* Trade Rows (186.69 x 37.94 inner block with 19px left padding matching Screenshot 012503) */}
                     <div className="divide-y divide-[#343A4E]/75">
                       {group.items.map((t) => {
                         const pairObj = allPairs.find((p) => p.id === t.pairId) ?? activePair;
@@ -846,12 +850,12 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                             : t.status === 'lost'
                             ? t.profit === 0
                               ? `${t.amount.toFixed(2)} ${currencySymbol}`
-                              : `-${t.amount.toFixed(2)} ${currencySymbol}`
+                              : `0.00 ${currencySymbol}`
                             : isWinning
                             ? `+${totalReturn} ${currencySymbol}`
                             : isDraw
                             ? `${t.amount.toFixed(2)} ${currencySymbol}`
-                            : `-${t.amount.toFixed(2)} ${currencySymbol}`;
+                            : `0.00 ${currencySymbol}`;
 
                         const durationSec = Math.max(
                           1,
@@ -867,7 +871,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                         const isExpanded = Boolean(expandedTradeIds[t.id]);
 
                         return (
-                          <div key={t.id} className="px-2.5 py-2 hover:bg-[#31374A]/60 transition-colors">
+                          <div key={t.id} className="px-[11.5px] py-[8.5px] hover:bg-[#31374A]/60 transition-colors">
                             <button
                               type="button"
                               onClick={() =>
@@ -876,40 +880,42 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                                   [t.id]: !prev[t.id],
                                 }))
                               }
-                              className="w-full text-left flex flex-col gap-1.5 cursor-pointer"
+                              className="relative w-full pl-[19px] min-h-[38px] text-left flex flex-col justify-between gap-[3px] cursor-pointer"
                             >
-                              {/* Top row: Chevron + Asset Flag + Name + Duration/Countdown */}
-                              <div className="flex items-center justify-between gap-1.5">
+                              {/* Left Chevron aligned in 19px left gutter */}
+                              <ChevronDown
+                                className={`w-[12px] h-[12px] text-[#8E96B0] absolute left-0 top-[3px] transition-transform ${
+                                  isExpanded ? 'rotate-180' : ''
+                                }`}
+                              />
+
+                              {/* Top row: Asset Flag + Name + Duration/Countdown */}
+                              <div className="flex items-center justify-between gap-1">
                                 <div className="flex items-center gap-1.5 min-w-0">
-                                  <ChevronDown
-                                    className={`w-3 h-3 text-[#8E96B0] shrink-0 transition-transform ${
-                                      isExpanded ? 'rotate-180' : ''
-                                    }`}
-                                  />
                                   <img
                                     src={pairObj.icon}
                                     alt={t.symbol}
-                                    className="w-[18px] h-[16px] object-contain shrink-0"
+                                    className="w-[17px] h-[15px] object-contain shrink-0"
                                   />
-                                  <span className="text-[11.5px] font-bold text-white truncate">
+                                  <span className="text-[11.5px] font-bold text-white truncate leading-tight">
                                     {t.symbol}
                                   </span>
                                 </div>
 
                                 <span
-                                  className={`text-[11px] font-semibold font-mono-num tabular-nums shrink-0 ${
-                                    isOpen ? 'text-[#0095FF]' : 'text-[#D6DBE8]'
+                                  className={`text-[11px] font-medium font-mono-num tabular-nums shrink-0 leading-tight ${
+                                    isOpen ? 'text-[#0095FF]' : 'text-[#C8CEE0]'
                                   }`}
                                 >
                                   {rightTimerText}
                                 </span>
                               </div>
 
-                              {/* Bottom row: Direction Arrow + Invested Amount | Payout / Profit-Loss */}
-                              <div className="flex items-center justify-between pl-4">
+                              {/* Bottom row: Direction Arrow + Invested Amount | Payout / 0.00 */}
+                              <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-1.5">
                                   <span
-                                    className={`w-[15px] h-[15px] rounded-full flex items-center justify-center shrink-0 ${
+                                    className={`w-[14px] h-[14px] rounded-full flex items-center justify-center shrink-0 ${
                                       t.direction === 'buy' ? 'bg-[#0FAF59]' : 'bg-[#EC5543]'
                                     }`}
                                   >
@@ -920,8 +926,8 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                                     )}
                                   </span>
                                   <span
-                                    className={`text-[11.5px] font-bold tabular-nums ${
-                                      t.direction === 'buy' ? 'text-white' : 'text-[#EC5543]'
+                                    className={`text-[11.5px] font-bold tabular-nums leading-tight ${
+                                      t.direction === 'buy' ? 'text-[#0FAF59]' : 'text-[#EC5543]'
                                     }`}
                                   >
                                     {t.amount} {currencySymbol}
@@ -929,7 +935,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                                 </div>
 
                                 <span
-                                  className={`text-[11.5px] font-bold tabular-nums ${
+                                  className={`text-[11.5px] font-bold tabular-nums leading-tight ${
                                     settings.hideTradeResults
                                       ? 'text-[#9EA6BE]'
                                       : t.status === 'lost' || (!isWinning && !isDraw && isOpen)
@@ -1017,20 +1023,6 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
             )}
           </div>
         )}
-
-        {/* Bottom tiny collapse caret */}
-        <button
-          type="button"
-          onClick={() => setOrdersExpanded((v) => !v)}
-          aria-label="Toggle orders panel"
-          className="h-[16px] w-full flex items-center justify-center text-[#8E96B0] hover:text-white transition-colors cursor-pointer shrink-0 border-t border-[#343A4E]/75"
-        >
-          <ChevronUp
-            className={`w-3 h-3 transition-transform ${
-              ordersExpanded ? '' : 'rotate-180'
-            }`}
-          />
-        </button>
       </div>
 
       {/* Trade Confirmation Modal when 1-click trade is disabled */}

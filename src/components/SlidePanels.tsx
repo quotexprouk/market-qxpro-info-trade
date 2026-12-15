@@ -558,11 +558,12 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
           {/* Current User Summary Card */}
           <div className="px-3.5 pb-2 shrink-0">
             <div
-              onClick={() =>
+              onClick={() => {
+                const meInList = rankedList.find((r) => r.isCurrentUser);
                 setInspectedTrader((prev) =>
                   prev?.isCurrentUser
                     ? null
-                    : {
+                    : meInList ?? {
                         rank: userRank ?? 0,
                         name: userDisplayName,
                         country: userDisplayCountry,
@@ -576,8 +577,8 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                         maxTrade: userLiveStats.maxTrade,
                         isCurrentUser: true,
                       }
-                )
-              }
+                );
+              }}
               className="rounded-[6px] bg-[#252A3C] border border-[#2F364C] hover:border-[#3D4663] px-3 py-2.5 cursor-pointer transition-colors"
             >
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#31384D] relative">
@@ -598,7 +599,11 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                 >
                   {fmtMoney(userDisplayProfit)}
                 </span>
-                <span className="absolute left-0 -bottom-[1px] w-[16px] h-[1.5px] bg-[#0FAF59] rounded-full" />
+                <span
+                  className={`absolute left-0 -bottom-[1px] w-[16px] h-[1.5px] rounded-full ${
+                    userDisplayProfit < 0 ? 'bg-[#EC5543]' : 'bg-[#0FAF59]'
+                  }`}
+                />
               </div>
               <div className="pt-2 flex items-center justify-start text-[10.5px]">
                 <div>
@@ -771,7 +776,11 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   <div className="text-[11px] text-[#7D859F] mt-0.5">Trades profit</div>
                 </div>
                 <div>
-                  <div className="text-[14.5px] font-extrabold text-white tabular-nums">
+                  <div
+                    className={`text-[14.5px] font-extrabold tabular-nums ${
+                      inspectedTrader.avgProfit < 0 ? 'text-[#FF4D4F]' : 'text-white'
+                    }`}
+                  >
                     {fmtMoney(inspectedTrader.avgProfit)}
                   </div>
                   <div className="text-[11px] text-[#7D859F] mt-0.5">Average profit</div>

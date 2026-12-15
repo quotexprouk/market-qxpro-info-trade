@@ -10,8 +10,10 @@ import {
   collection,
   deleteDoc,
   doc,
+  Firestore,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   limit,
   onSnapshot,
   query,
@@ -22,7 +24,19 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+let firestoreInstance: Firestore;
+try {
+  firestoreInstance = initializeFirestore(
+    app,
+    {
+      experimentalForceLongPolling: true,
+    },
+    firebaseConfig.firestoreDatabaseId
+  );
+} catch {
+  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+}
+export const db = firestoreInstance;
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
@@ -131,6 +145,12 @@ export function subscribePublicLeaderboardOverrides(
       snapshot.forEach((docSnap) => {
         const d = docSnap.data();
         const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+        const updatedAtMs =
+          updatedAtRaw && typeof updatedAtRaw.toMillis === 'function'
+            ? updatedAtRaw.toMillis()
+            : snapshot.metadata.hasPendingWrites
+            ? Date.now()
+            : 0;
         list.push({
           id: docSnap.id,
           ownerUid: String(d.ownerUid ?? docSnap.id),
@@ -143,10 +163,7 @@ export function subscribePublicLeaderboardOverrides(
           position: Math.max(0, Math.min(20, Math.round(Number(d.position ?? 0)))),
           avatarUrl: typeof d.avatarUrl === 'string' && d.avatarUrl ? d.avatarUrl : undefined,
           isPublic: Boolean(d.isPublic),
-          updatedAtMs:
-            updatedAtRaw && typeof updatedAtRaw.toMillis === 'function'
-              ? updatedAtRaw.toMillis()
-              : undefined,
+          updatedAtMs,
         });
       });
       onData(list);

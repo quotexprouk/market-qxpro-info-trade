@@ -62,6 +62,27 @@ import {
 const getOfficialUtcNow = () => Date.now();
 const INITIAL_BOOT_UTC_MS = getOfficialUtcNow();
 
+function pickRandomPairPayout(isOtc: boolean): { payout: number; payout5m: number } {
+  if (isOtc) {
+    const payout = 74 + Math.floor(Math.random() * 20); // 74% - 93%
+    const payout5m = Math.max(75, Math.min(95, payout + (Math.floor(Math.random() * 7) - 2)));
+    return { payout, payout5m };
+  }
+  const payout = 68 + Math.floor(Math.random() * 24); // 68% - 91%
+  const payout5m = Math.max(70, Math.min(93, payout + (Math.floor(Math.random() * 7) - 2)));
+  return { payout, payout5m };
+}
+
+function generateInitialPayoutMap(
+  pairs: AssetPair[]
+): Record<string, { payout: number; payout5m: number }> {
+  const map: Record<string, { payout: number; payout5m: number }> = {};
+  for (const p of pairs) {
+    map[p.id] = pickRandomPairPayout(p.isOtc);
+  }
+  return map;
+}
+
 const INITIAL_SEEDED_TRADES: TradeOrder[] = [
   {
     id: 'ea401fc6-3628-4237-a655-2e8d815cf2d3',
@@ -207,7 +228,15 @@ function AppWorkspace() {
   }, [triggerLoading]);
 
   const [utcNowMs, setUtcNowMs] = useState<number>(() => getOfficialUtcNow());
-  const [accountMode, setAccountMode] = useState<AccountMode>('demo');
+  const [accountMode, setAccountMode] = useState<AccountMode>(() => {
+    try {
+      const saved = localStorage.getItem('qx_account_mode_v1');
+      if (saved === 'live' || saved === 'demo') return saved;
+    } catch {
+      // Ignore storage error
+    }
+    return 'demo';
+  });
   const [accountCurrency, setAccountCurrency] = useState<CurrencyCode>(() => {
     try {
       const saved = localStorage.getItem('qx_account_currency_v1') as CurrencyCode | null;
@@ -323,6 +352,14 @@ function AppWorkspace() {
 
   useEffect(() => {
     try {
+      localStorage.setItem('qx_account_mode_v1', accountMode);
+    } catch {
+      // Ignore storage error
+    }
+  }, [accountMode]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem('qx_account_currency_v1', accountCurrency);
     } catch {
       // Ignore storage error
@@ -339,6 +376,7 @@ function AppWorkspace() {
 
   // Shared Firebase Leaderboard & Auth State
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid ?? null);
+  const [authEmail, setAuthEmail] = useState<string | null>(() => auth.currentUser?.email ?? null);
   const [firestoreOverrides, setFirestoreOverrides] = useState<PublicLeaderboardOverride[]>([]);
   const [localVipOverride, setLocalVipOverride] = useState<PublicLeaderboardOverride | null>(() => {
     try {
@@ -355,11 +393,12 @@ function AppWorkspace() {
   useEffect(() => {
     const unsubAuth = subscribeAuthUser((u) => {
       setAuthUid(u ? u.uid : null);
+      setAuthEmail(u ? u.email ?? null : null);
     });
     const unsubLb = subscribePublicLeaderboardOverrides(
       (list) => setFirestoreOverrides(list),
-      () => {
-        // Non-fatal fallback to local overrides if offline
+      (err) => {
+        console.error('Leaderboard listener warning:', err);
       }
     );
     return () => {
@@ -370,10 +409,8 @@ function AppWorkspace() {
 
   const mergedVipOverrides = useMemo(() => {
     if (!localVipOverride) return firestoreOverrides;
-    const hasCloudMine = firestoreOverrides.some(
-      (ov) =>
-        (authUid && ov.ownerUid === authUid) ||
-        ov.accountUid === localVipOverride.accountUid
+    const hasCloudMine = Boolean(
+      authUid && firestoreOverrides.some((ov) => ov.ownerUid === authUid)
     );
     if (hasCloudMine) return firestoreOverrides;
     return [localVipOverride, ...firestoreOverrides];
@@ -420,10 +457,50 @@ function AppWorkspace() {
     [mySavedLeaderboardOverride]
   );
 
+  const handleConnectGoogleForLeaderboard = useCallback(async (): Promise<boolean> => {
+    try {
+      const user = auth.currentUser ?? (await signInWithGooglePopup());
+      setAuthUid(user.uid);
+      setAuthEmail(user.email ?? null);
+      if (localVipOverride) {
+        const hasCloudDoc = firestoreOverrides.some((ov) => ov.ownerUid === user.uid);
+        if (!hasCloudDoc || localVipOverride.id === '__local_vip__') {
+          await savePublicLeaderboardOverride({
+            accountUid: localVipOverride.accountUid || '91973015',
+            displayName: localVipOverride.displayName || accountProfile.nickname.trim() || '#91973015',
+            country: localVipOverride.country || 'Bangladesh',
+            profitBalance: localVipOverride.profitBalance,
+            lossBalance: localVipOverride.lossBalance,
+            position: localVipOverride.position,
+            avatarUrl: accountProfile.avatarUrl,
+          });
+          const syncedLocal: PublicLeaderboardOverride = {
+            ...localVipOverride,
+            id: user.uid,
+            ownerUid: user.uid,
+            updatedAtMs: Date.now(),
+          };
+          setLocalVipOverride(syncedLocal);
+          try {
+            localStorage.setItem('qx_vip_leaderboard_local_v1', JSON.stringify(syncedLocal));
+          } catch {
+            // Ignore storage error
+          }
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, [localVipOverride, firestoreOverrides, accountProfile.nickname, accountProfile.avatarUrl]);
+
   const handleSaveVipLeaderboard = useCallback(
-    async (draft: VipLeaderboardDraft): Promise<'synced' | 'local'> => {
+    async (
+      draft: VipLeaderboardDraft
+    ): Promise<{ status: 'synced' | 'local' | 'error'; message?: string }> => {
       const displayName = accountProfile.nickname.trim() || '#91973015';
       const netProfit = Number((draft.profitBalance - draft.lossBalance).toFixed(2));
+      const nowMs = Date.now();
       const localEntry: PublicLeaderboardOverride = {
         id: auth.currentUser?.uid || '__local_vip__',
         ownerUid: auth.currentUser?.uid || '__local_vip__',
@@ -436,7 +513,7 @@ function AppWorkspace() {
         position: draft.position,
         avatarUrl: accountProfile.avatarUrl ?? undefined,
         isPublic: true,
-        updatedAtMs: Date.now(),
+        updatedAtMs: nowMs,
       };
       setLocalVipOverride(localEntry);
       try {
@@ -449,8 +526,20 @@ function AppWorkspace() {
       if (!currentUser) {
         try {
           currentUser = await signInWithGooglePopup();
-        } catch {
-          return 'local';
+          setAuthUid(currentUser.uid);
+          setAuthEmail(currentUser.email ?? null);
+        } catch (authErr) {
+          const code =
+            authErr && typeof authErr === 'object' && 'code' in authErr
+              ? String((authErr as { code?: unknown }).code)
+              : '';
+          return {
+            status: 'local',
+            message:
+              code === 'auth/popup-blocked'
+                ? 'Saved on this device, but your browser blocked the Google popup. Click "Connect Google" above so all website users see your position.'
+                : 'Saved on this device. Connect Google above to publish your position & balance live to all users.',
+          };
         }
       }
 
@@ -464,9 +553,26 @@ function AppWorkspace() {
           position: draft.position,
           avatarUrl: accountProfile.avatarUrl,
         });
-        return 'synced';
-      } catch {
-        return 'local';
+        const syncedEntry: PublicLeaderboardOverride = {
+          ...localEntry,
+          id: currentUser.uid,
+          ownerUid: currentUser.uid,
+        };
+        setLocalVipOverride(syncedEntry);
+        try {
+          localStorage.setItem('qx_vip_leaderboard_local_v1', JSON.stringify(syncedEntry));
+        } catch {
+          // Ignore storage error
+        }
+        return { status: 'synced' };
+      } catch (err) {
+        return {
+          status: 'error',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Failed to publish to live website leaderboard.',
+        };
       }
     },
     [accountProfile.nickname, accountProfile.avatarUrl]
@@ -511,10 +617,25 @@ function AppWorkspace() {
   const [alerts, setAlerts] = useState<Array<{ id: string; symbol: string; price: number }>>([]);
   const [modal, setModal] = useState<ActiveModal>(null);
 
-  const rawActivePair = useMemo(
-    () => ASSET_PAIRS.find((p) => p.id === activePairId) ?? ASSET_PAIRS[18],
-    [activePairId]
-  );
+  const [pairPayoutMap, setPairPayoutMap] = useState<
+    Record<string, { payout: number; payout5m: number }>
+  >(() => generateInitialPayoutMap(ASSET_PAIRS));
+
+  // Automatically update random payout percentages periodically across pairs
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setPairPayoutMap((prev) => {
+        const next = { ...prev };
+        for (const p of ASSET_PAIRS) {
+          if (Math.random() < 0.38) {
+            next[p.id] = pickRandomPairPayout(p.isOtc);
+          }
+        }
+        return next;
+      });
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const liveVipBonus = useMemo(() => {
     if (accountMode !== 'live') return 0;
@@ -525,28 +646,37 @@ function AppWorkspace() {
     return 0;
   }, [accountMode, accountCurrency, liveBalance]);
 
+  const allPairsWithPayouts = useMemo(
+    () =>
+      ASSET_PAIRS.map((p) => {
+        const dyn = pairPayoutMap[p.id];
+        const basePayout = dyn ? dyn.payout : p.payout;
+        const basePayout5m = dyn ? dyn.payout5m : p.payout5m;
+        return {
+          ...p,
+          payout: Math.min(99, basePayout + liveVipBonus),
+          payout5m: Math.min(99, basePayout5m + liveVipBonus),
+        };
+      }),
+    [pairPayoutMap, liveVipBonus]
+  );
+
   const activePair = useMemo(
     () =>
-      liveVipBonus > 0
-        ? {
-            ...rawActivePair,
-            payout: Math.min(99, rawActivePair.payout + liveVipBonus),
-            payout5m: Math.min(99, rawActivePair.payout5m + liveVipBonus),
-          }
-        : rawActivePair,
-    [rawActivePair, liveVipBonus]
+      allPairsWithPayouts.find((p) => p.id === activePairId) ??
+      allPairsWithPayouts[18] ??
+      allPairsWithPayouts[0],
+    [allPairsWithPayouts, activePairId]
   );
+  const activePairRef = useRef(activePair);
+  activePairRef.current = activePair;
 
   const effectiveOpenTabs = useMemo(
     () =>
-      liveVipBonus > 0
-        ? openTabs.map((p) => ({
-            ...p,
-            payout: Math.min(99, p.payout + liveVipBonus),
-            payout5m: Math.min(99, p.payout5m + liveVipBonus),
-          }))
-        : openTabs,
-    [openTabs, liveVipBonus]
+      openTabs.map(
+        (tab) => allPairsWithPayouts.find((p) => p.id === tab.id) ?? tab
+      ),
+    [openTabs, allPairsWithPayouts]
   );
 
   // Per-pair candle history & live candle state
@@ -561,23 +691,19 @@ function AppWorkspace() {
     };
   });
 
-  // Lazily ensure any selected pair has full 3-day (4,320 candles) history cached
+  // Lazily ensure any selected pair has full 3-day (4,320 candles) history cached for the active timeframe
   const ensurePairCandles = (pair: AssetPair, tf: TimeframeKey = timeframe) => {
     setCandlesMap((prev) => {
       if (prev[pair.id] && prev[pair.id].length > 0) return prev;
       const step = TIMEFRAME_MS[tf];
       const simNow = getOfficialUtcNow();
       const curOpen = Math.floor(simNow / step) * step;
-      const gen = generateInitialCandles(pair, curOpen, 4320);
+      const randomSeed =
+        tf === '1m' ? undefined : (Math.floor(Math.random() * 1_000_000_000) ^ curOpen) >>> 0;
+      const gen = generateInitialCandles(pair, curOpen, 4320, tf, randomSeed);
       return {
         ...prev,
-        [pair.id]:
-          step === 60_000
-            ? gen
-            : gen.map((c, idx) => ({
-                ...c,
-                time: curOpen - (gen.length - 1 - idx) * step,
-              })),
+        [pair.id]: gen,
       };
     });
   };
@@ -595,7 +721,9 @@ function AppWorkspace() {
     legDir: 1 | -1;
     legCandlesLeft: number;
     candleDir: 1 | -1;
-    candleSizeFactor: number; // 0.05, 0.10, 0.40, 0.90, 1.00 tiers
+    candleSizeFactor: number; // randomized tiny -> mega candle size
+    wickOpenFactor: number; // randomized small/big opening wick probe
+    wickCloseFactor: number; // randomized small/big closing tail pullback
     ticksInCandle: number;
     lastCandleOpenMs: number;
     nextTickAtMs: number;
@@ -604,20 +732,27 @@ function AppWorkspace() {
   const pickLiveSizeFactor = () => {
     const r = Math.random();
     const tier =
-      r < 0.14
-        ? 0.05 // 5% tiny doji/micro candle
-        : r < 0.30
-        ? 0.10 // 10% small candle
-        : r < 0.48
-        ? 0.22 // ~22% small-med candle
-        : r < 0.68
-        ? 0.40 // 40% medium candle
-        : r < 0.83
-        ? 0.65 // 65% strong candle
-        : r < 0.93
-        ? 0.90 // 90% impulse candle
-        : 1.00; // 100% full candle
-    return tier * (0.85 + Math.random() * 0.3);
+      r < 0.16
+        ? 0.08 // flat doji / micro candle
+        : r < 0.34
+        ? 0.28 // small candle
+        : r < 0.56
+        ? 0.55 // medium-small candle
+        : r < 0.76
+        ? 0.90 // medium candle
+        : r < 0.90
+        ? 1.35 // tall candle
+        : r < 0.96
+        ? 1.75 // strong impulse candle
+        : 2.15; // extra tall candle
+    return tier * (0.85 + Math.random() * 0.30);
+  };
+
+  const pickLiveWickFactor = () => {
+    const r = Math.random();
+    if (r < 0.32) return 0.04 + Math.random() * 0.16; // tight / minimal wick
+    if (r < 0.74) return 0.28 + Math.random() * 0.52; // medium wick
+    return 0.95 + Math.random() * 1.15; // long pin-bar wick
   };
 
   const pickLiveLegLength = () => {
@@ -642,6 +777,8 @@ function AppWorkspace() {
       legCandlesLeft: pickLiveLegLength(),
       candleDir: legDir,
       candleSizeFactor: pickLiveSizeFactor(),
+      wickOpenFactor: pickLiveWickFactor(),
+      wickCloseFactor: pickLiveWickFactor(),
       ticksInCandle: 0,
       lastCandleOpenMs: curOpenMs,
       nextTickAtMs: 0,
@@ -697,44 +834,45 @@ function AppWorkspace() {
     setDisplayPrice(Number(sim.displayPrice.toFixed(activePair.decimals)));
   }, [activePair.id, timeframe]);
 
-  // Regenerate 3-day candle series cleanly if timeframe switches
+  // Regenerate fresh randomized candle series whenever timeframe changes (never copies 1m structure)
   const handleTimeframeChange = (tf: TimeframeKey) => {
     setTimeframe(tf);
     const step = TIMEFRAME_MS[tf];
     const simNow = getOfficialUtcNow();
     const curOpen = Math.floor(simNow / step) * step;
-    setCandlesMap((prev) => {
-      const next = { ...prev };
-      const gen = generateInitialCandles(activePair, curOpen, 4320);
-      const mapped =
-        step === 60_000
-          ? gen
-          : gen.map((c, idx) => ({
-              ...c,
-              time: curOpen - (gen.length - 1 - idx) * step,
-            }));
-      next[activePair.id] = mapped;
-      const lastClose = mapped[mapped.length - 1]?.close ?? activePair.basePrice;
-      const legDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-      pairSimRef.current[activePair.id] = {
+    const randomSeed = (Date.now() ^ Math.floor(Math.random() * 1_000_000_000)) >>> 0;
+    const gen = generateInitialCandles(activePair, curOpen, 4320, tf, randomSeed);
+    const lastClose = gen[gen.length - 1]?.close ?? activePair.basePrice;
+    const legDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+
+    pairSimRef.current = {
+      [activePair.id]: {
         targetPrice: lastClose,
         displayPrice: lastClose,
         legDir,
         legCandlesLeft: pickLiveLegLength(),
         candleDir: legDir,
         candleSizeFactor: pickLiveSizeFactor(),
+        wickOpenFactor: pickLiveWickFactor(),
+        wickCloseFactor: pickLiveWickFactor(),
         ticksInCandle: 0,
         lastCandleOpenMs: curOpen,
         nextTickAtMs: 0,
-      };
-      return next;
+      },
+    };
+    liveTargetPriceRef.current = lastClose;
+    setDisplayPrice(Number(lastClose.toFixed(activePair.decimals)));
+    setCandlesMap({
+      [activePair.id]: gen,
     });
   };
 
-  // Independent per-pair organic Quotex tick engine (calm holds + smooth directional impulses)
+  // Independent per-pair organic Quotex tick engine (consistent movement & 120fps across all timeframes)
   useEffect(() => {
     const stepMs = TIMEFRAME_MS[timeframe];
-    const expectedTicksPerCandle = Math.max(12, Math.round(stepMs / 420));
+    const tfScale = Math.max(0.55, Math.min(2.6, Math.pow(stepMs / 60_000, 0.25)));
+    const expectedTicksPerCandle = Math.max(12, Math.round(stepMs / 360));
+    const motionDivisor = Math.max(12, Math.min(48, expectedTicksPerCandle));
 
     const advancePairTick = (
       pair: AssetPair,
@@ -767,11 +905,11 @@ function AppWorkspace() {
         }
       }
 
-      // On new candle opening: pick new random size (5%, 10%, 40%, 90%, 100%) and advance zigzag leg
+      // On new candle opening: pick new random candle size & random small/big wick profile
       if (curOpen > sim.lastCandleOpenMs) {
         sim.lastCandleOpenMs = curOpen;
         sim.ticksInCandle = 0;
-        sim.nextTickAtMs = nowMs + 240;
+        sim.nextTickAtMs = nowMs + 180;
         sim.legCandlesLeft -= 1;
 
         if (sim.legCandlesLeft <= 0) {
@@ -781,7 +919,7 @@ function AppWorkspace() {
             sim.legCandlesLeft = 1 + Math.floor(Math.random() * 3);
           } else {
             const dist = sim.targetPrice - pair.basePrice;
-            if (Math.abs(dist) > pair.volatility * 34 && Math.random() < 0.78) {
+            if (Math.abs(dist) > pair.volatility * 45 && Math.random() < 0.76) {
               sim.legDir = dist > 0 ? -1 : 1;
             } else {
               sim.legDir = sim.legDir === 1 ? -1 : 1;
@@ -792,41 +930,58 @@ function AppWorkspace() {
 
         // Occasional minor counter-candle inside longer legs for natural zigzag texture
         sim.candleDir =
-          sim.legCandlesLeft >= 2 && Math.random() < 0.22
+          sim.legCandlesLeft >= 2 && Math.random() < 0.24
             ? ((sim.legDir * -1) as 1 | -1)
             : sim.legDir;
         sim.candleSizeFactor = pickLiveSizeFactor();
+        sim.wickOpenFactor = pickLiveWickFactor();
+        sim.wickCloseFactor = pickLiveWickFactor();
       } else {
         if (nowMs < sim.nextTickAtMs) {
           if (!isActive) {
-            sim.displayPrice += (sim.targetPrice - sim.displayPrice) * 0.28;
+            sim.displayPrice += (sim.targetPrice - sim.displayPrice) * 0.34;
           }
           return;
         }
         sim.ticksInCandle += 1;
-        // Organic interval between quote updates (280ms–640ms) just like real Quotex feed
-        sim.nextTickAtMs = nowMs + 280 + Math.random() * 360;
+        // Crisp organic quote rhythm (220ms–500ms)
+        sim.nextTickAtMs = nowMs + 220 + Math.random() * 280;
       }
 
-      // Compute organic intra-candle path (calm micro-holds + smooth drift + occasional clean impulse)
+      // Compute organic intra-candle path (consistent lively movement & wicks across 5s through 1d)
       const progress = Math.min(1, sim.ticksInCandle / expectedTicksPerCandle);
-      const vol = pair.volatility;
-      const perTickTarget = (vol * 2.55 * sim.candleSizeFactor) / expectedTicksPerCandle;
+      const vol = pair.volatility * tfScale;
+      const perTickTarget = (vol * 4.35 * sim.candleSizeFactor) / motionDivisor;
 
       const paceRoll = Math.random();
       const paceMultiplier =
-        paceRoll < 0.34
-          ? 0.14 // calm hold / micro settle
-          : paceRoll < 0.78
-          ? 0.85 // normal organic flow
-          : 1.75; // clean directional glide
+        paceRoll < 0.22
+          ? 0.24 // brief micro pause
+          : paceRoll < 0.70
+          ? 1.05 // lively organic drift
+          : 2.15; // decisive directional impulse
 
-      const wickProbe =
-        progress < 0.25 && Math.random() < 0.45 ? -sim.candleDir : sim.candleDir;
-      const directionalPush =
-        wickProbe * perTickTarget * (progress < 0.25 ? 1.05 : 1.32) * paceMultiplier;
+      let directionalPush: number;
+      if (progress < 0.26) {
+        // Opening wick probe (small or big randomly via wickOpenFactor)
+        const probeReverse = Math.random() < 0.72;
+        directionalPush =
+          (probeReverse ? -sim.candleDir : sim.candleDir) *
+          ((vol * 2.4 * sim.wickOpenFactor) / motionDivisor) *
+          (0.9 + paceMultiplier * 0.65);
+      } else if (progress > 0.78 && sim.wickCloseFactor > 0.45 && Math.random() < 0.58) {
+        // Closing wick pullback (small or big randomly via wickCloseFactor)
+        directionalPush =
+          -sim.candleDir *
+          ((vol * 1.9 * sim.wickCloseFactor) / motionDivisor) *
+          (0.85 + paceMultiplier * 0.5);
+      } else {
+        // Main body impulse (gentle oscillation if long timeframe so candle never drifts infinitely)
+        const flipLongTf = expectedTicksPerCandle > 60 && Math.random() < 0.38 ? -1 : 1;
+        directionalPush = sim.candleDir * flipLongTf * perTickTarget * 1.55 * paceMultiplier;
+      }
 
-      const jitterScale = vol * (0.09 + sim.candleSizeFactor * 0.20) * paceMultiplier;
+      const jitterScale = vol * (0.20 + sim.candleSizeFactor * 0.36) * paceMultiplier;
       const noise = (Math.random() - 0.5) * jitterScale;
 
       let signalBias = 0;
@@ -836,11 +991,11 @@ function AppWorkspace() {
           1,
           Math.max(0, (nowMs - guide.startMs) / Math.max(1, guide.endMs - guide.startMs))
         );
-        signalBias = (sigDir * vol * (0.28 + sigProgress * 0.45)) / expectedTicksPerCandle;
+        signalBias = (sigDir * vol * (0.36 + sigProgress * 0.55)) / motionDivisor;
         const signedOffset = (sim.targetPrice - guide.anchorPrice) * sigDir;
-        const desiredMinOffset = vol * (0.35 + sigProgress * 1.45);
+        const desiredMinOffset = vol * (0.45 + sigProgress * 1.65);
         if (sigProgress > 0.45 && signedOffset < desiredMinOffset) {
-          signalBias += sigDir * vol * (0.28 + sigProgress * 0.4);
+          signalBias += sigDir * vol * (0.35 + sigProgress * 0.45);
         }
       }
 
@@ -850,7 +1005,7 @@ function AppWorkspace() {
       );
 
       if (!isActive) {
-        sim.displayPrice += (sim.targetPrice - sim.displayPrice) * 0.28;
+        sim.displayPrice += (sim.targetPrice - sim.displayPrice) * 0.34;
       }
     };
 
@@ -874,19 +1029,20 @@ function AppWorkspace() {
         }
       }
 
+      const curPair = activePairRef.current;
       const curCandleOpen = Math.floor(now / stepMs) * stepMs;
       // Tick active pair + all other cached pairs independently
       advancePairTick(
-        activePair,
+        curPair,
         curCandleOpen,
         true,
         now,
-        activeSignalByPair.get(activePair.id)
+        activeSignalByPair.get(curPair.id)
       );
       const cachedIds = Object.keys(candlesMapRef.current);
       const bgUpdates: Record<string, number> = {};
       for (const pid of cachedIds) {
-        if (pid === activePair.id) continue;
+        if (pid === curPair.id) continue;
         const pObj = ASSET_PAIRS.find((x) => x.id === pid);
         if (pObj) {
           advancePairTick(pObj, curCandleOpen, false, now, activeSignalByPair.get(pid));
@@ -897,7 +1053,7 @@ function AppWorkspace() {
         }
       }
 
-      const activeSim = pairSimRef.current[activePair.id];
+      const activeSim = pairSimRef.current[curPair.id];
       if (activeSim) {
         liveTargetPriceRef.current = activeSim.targetPrice;
       }
@@ -956,7 +1112,7 @@ function AppWorkspace() {
     }, 120);
 
     return () => clearInterval(tickInterval);
-  }, [activePair, timeframe]);
+  }, [activePair.id, timeframe]);
 
   // Smooth active candle state sync (20Hz React state + 120fps direct target ref to canvas)
   useEffect(() => {
@@ -967,11 +1123,12 @@ function AppWorkspace() {
       const now = getOfficialUtcNow();
       const ivMs = TIMEFRAME_MS[timeframe];
       const expectedOpen = Math.floor(now / ivMs) * ivMs;
+      const curPair = activePairRef.current;
 
-      const activeSim = getOrInitPairSim(activePair, activePair.basePrice, expectedOpen);
+      const activeSim = getOrInitPairSim(curPair, curPair.basePrice, expectedOpen);
       activeSim.displayPrice += (activeSim.targetPrice - activeSim.displayPrice) * 0.28;
       liveTargetPriceRef.current = activeSim.targetPrice;
-      const smoothActiveP = Number(activeSim.displayPrice.toFixed(activePair.decimals));
+      const smoothActiveP = Number(activeSim.displayPrice.toFixed(curPair.decimals));
       setDisplayPrice(smoothActiveP);
 
       const perfNow = performance.now();
@@ -983,9 +1140,9 @@ function AppWorkspace() {
           return prev.map((t) => {
             if (t.status !== 'open') return t;
             const tSim = pairSimRef.current[t.pairId];
-            const pObj = ASSET_PAIRS.find((x) => x.id === t.pairId) ?? activePair;
+            const pObj = ASSET_PAIRS.find((x) => x.id === t.pairId) ?? curPair;
             const sample =
-              t.pairId === activePair.id
+              t.pairId === curPair.id
                 ? smoothActiveP
                 : Number((tSim?.displayPrice ?? t.entryPrice).toFixed(pObj.decimals));
             const hist = t.priceHistory ? [...t.priceHistory, sample] : [t.entryPrice, sample];
@@ -1000,7 +1157,7 @@ function AppWorkspace() {
       if (perfNow - lastStateSync >= 60) {
         lastStateSync = perfNow;
         setCandlesMap((prev) => {
-          const pairList = prev[activePair.id];
+          const pairList = prev[curPair.id];
           if (!pairList || pairList.length === 0) return prev;
 
           const last = pairList[pairList.length - 1];
@@ -1028,7 +1185,7 @@ function AppWorkspace() {
             }
             return {
               ...prev,
-              [activePair.id]: updated.slice(-5500),
+              [curPair.id]: updated.slice(-5500),
             };
           }
 
@@ -1047,28 +1204,31 @@ function AppWorkspace() {
           }
           return {
             ...prev,
-            [activePair.id]: [...pairList.slice(0, -1), updatedLive],
+            [curPair.id]: [...pairList.slice(0, -1), updatedLive],
           };
         });
       }
     }, 50);
 
     return () => clearInterval(syncInterval);
-  }, [activePair, timeframe]);
+  }, [activePair.id, timeframe]);
 
-  // Compute moving "End of trade" expiration timestamp synced to selected Clock or Timer duration
+  const computeClockExpiryMs = (nowMs: number, durationSec: number) => {
+    const curMinOpen = Math.floor(nowMs / 60_000) * 60_000;
+    const elapsedInMin = nowMs - curMinOpen;
+    const minSteps = Math.max(1, Math.round(durationSec / 60));
+    // Before 30s elapsed in running candle: closes at current candle/slot end;
+    // At/after 30s elapsed (e.g. 37s, 41s, 51s): adds remaining candle seconds + full next candle(s)
+    const rolloverSlot = elapsedInMin >= 30_000 ? 1 : 0;
+    return curMinOpen + (minSteps + rolloverSlot) * 60_000;
+  };
+
+  // Compute moving "End of trade" expiration timestamp synced to selected Clock (TIME) or Timer duration
   const expiryTimestampMs = useMemo(() => {
     if (!timeAsClock) {
       return utcNowMs + tradeDurationSec * 1000;
     }
-    const curMinOpen = Math.floor(utcNowMs / 60_000) * 60_000;
-    const minSteps = Math.max(1, Math.round(tradeDurationSec / 60));
-    let target = curMinOpen + minSteps * 60_000;
-    // If less than 5s left in the 1m slot, bump cleanly to next minute like Quotex
-    if (target - utcNowMs < 5_000) {
-      target += 60_000;
-    }
-    return target;
+    return computeClockExpiryMs(utcNowMs, tradeDurationSec);
   }, [timeAsClock, utcNowMs, tradeDurationSec]);
 
   // Settle open trades when expiryTimestamp reaches now
@@ -1172,9 +1332,10 @@ function AppWorkspace() {
       }
     }
 
+    const now = getOfficialUtcNow();
     const tradeExpiryMs = timeAsClock
-      ? expiryTimestampMs
-      : utcNowMs + tradeDurationSec * 1000;
+      ? computeClockExpiryMs(now, tradeDurationSec)
+      : now + tradeDurationSec * 1000;
 
     const newTrade: TradeOrder = {
       id: `tr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1185,7 +1346,7 @@ function AppWorkspace() {
       amount: tradeStake,
       payoutRate: activePair.payout,
       entryPrice: effectiveDisplayPrice,
-      openTime: utcNowMs,
+      openTime: now,
       expiryTime: tradeExpiryMs,
       status: pendingTrade ? 'pending' : 'open',
       triggerPrice: pendingTrade ? effectiveDisplayPrice : undefined,
@@ -1721,7 +1882,7 @@ function AppWorkspace() {
         )}
         {activeSidebarSection === 'more' && (
           <MoreSlidePanel
-            allPairs={ASSET_PAIRS}
+            allPairs={allPairsWithPayouts}
             utcNowMs={utcNowMs}
             accountId="91973015"
             userNickname={accountProfile.nickname}
@@ -1849,7 +2010,22 @@ function AppWorkspace() {
                   licenseKey={vipLicenseKey}
                   savedLeaderboardOverride={mySavedLeaderboardOverride}
                   isGoogleSignedIn={Boolean(authUid)}
-                  onSaveLiveBalance={(nextBal) => setLiveBalance(nextBal)}
+                  googleEmail={authEmail}
+                  onConnectGoogle={handleConnectGoogleForLeaderboard}
+                  onSaveLiveBalance={(nextBal) => {
+                    setLiveBalance(nextBal);
+                    setAccountMode('live');
+                    setLiveCycleBaseline((prev) => ({
+                      ...prev,
+                      startBalance: nextBal,
+                    }));
+                    try {
+                      localStorage.setItem('qx_live_balance_v1', String(nextBal));
+                      localStorage.setItem('qx_account_mode_v1', 'live');
+                    } catch {
+                      // Ignore storage error
+                    }
+                  }}
                   onSaveLeaderboardSettings={handleSaveVipLeaderboard}
                   onResetLeaderboardSettings={handleResetVipLeaderboard}
                   onSwitchToLive={() => setAccountMode('live')}
@@ -1885,23 +2061,24 @@ function AppWorkspace() {
             </div>
           ) : (
             <>
-              {/* Center Column: Pair Tabs at Top + Full-Height Interactive Chart */}
-              <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+              {/* Center Column: Pair Tabs Floating at Top + Full-Height Interactive Chart */}
+              <main className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
                 <PairTabsBar
                   openTabs={effectiveOpenTabs}
-                  allPairs={ASSET_PAIRS}
+                  allPairs={allPairsWithPayouts}
                   activePairId={activePair.id}
                   favoriteIds={favoriteIds}
                   openTrades={openTradesList}
                   pairLivePrices={pairLivePrices}
                   currencySymbol={currencyCfg.symbol}
+                  utcNowMs={utcNowMs}
                   onToggleFavorite={(id) =>
                     setFavoriteIds((prev) =>
                       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
                     )
                   }
                   onSelectPair={(id) => {
-                    const found = ASSET_PAIRS.find((p) => p.id === id);
+                    const found = allPairsWithPayouts.find((p) => p.id === id);
                     if (found) ensurePairCandles(found, timeframe);
                     setActivePairId(id);
                   }}
@@ -1929,7 +2106,7 @@ function AppWorkspace() {
             <CandlestickChart
               accountMode={accountMode}
               pair={activePair}
-              allPairs={ASSET_PAIRS}
+              allPairs={allPairsWithPayouts}
               currencySymbol={currencyCfg.symbol}
               candles={historyCandles}
               liveCandle={liveCandle}
@@ -2001,7 +2178,7 @@ function AppWorkspace() {
           {/* Right Trading & History Panel (Windows Desktop >= 768px) */}
           <RightTradePanel
             activePair={activePair}
-            allPairs={ASSET_PAIRS}
+            allPairs={allPairsWithPayouts}
             currentPrice={effectiveDisplayPrice}
             utcNowMs={utcNowMs}
             tradeDurationSec={tradeDurationSec}
@@ -2014,9 +2191,19 @@ function AppWorkspace() {
             accountBalance={activeBalance}
             currencySymbol={currencyCfg.symbol}
             dailyLimitBlocked={dailyLimitBlocked}
-            onToggleTimeMode={() => setTimeAsClock((v) => !v)}
+            onToggleTimeMode={() => {
+              setTimeAsClock((prev) => {
+                const next = !prev;
+                if (next) {
+                  setTradeDurationSec((d) => Math.max(60, Math.round(d / 60) * 60));
+                }
+                return next;
+              });
+            }}
             onSetDurationSec={(sec) =>
-              setTradeDurationSec(Math.max(5, Math.min(14400, sec)))
+              setTradeDurationSec(
+                Math.max(timeAsClock ? 60 : 5, Math.min(14400, sec))
+              )
             }
             onChangeDuration={(deltaSec) =>
               setTradeDurationSec((d) =>
@@ -2043,9 +2230,19 @@ function AppWorkspace() {
             activeSection={activeSidebarSection}
             onOpenPairPicker={() => setModal({ type: 'pairPicker' })}
             onTogglePending={() => setPendingTrade((v) => !v)}
-            onToggleTimeMode={() => setTimeAsClock((v) => !v)}
+            onToggleTimeMode={() => {
+              setTimeAsClock((prev) => {
+                const next = !prev;
+                if (next) {
+                  setTradeDurationSec((d) => Math.max(60, Math.round(d / 60) * 60));
+                }
+                return next;
+              });
+            }}
             onSetDurationSec={(sec) =>
-              setTradeDurationSec(Math.max(5, Math.min(14400, sec)))
+              setTradeDurationSec(
+                Math.max(timeAsClock ? 60 : 5, Math.min(14400, sec))
+              )
             }
             onChangeDuration={(deltaSec) =>
               setTradeDurationSec((d) =>
@@ -2065,7 +2262,7 @@ function AppWorkspace() {
       <Modals
         modal={modal}
         activePair={activePair}
-        allPairs={ASSET_PAIRS}
+        allPairs={allPairsWithPayouts}
         openTabIds={openTabs.map((p) => p.id)}
         favoriteIds={favoriteIds}
         currentPrice={effectiveDisplayPrice}

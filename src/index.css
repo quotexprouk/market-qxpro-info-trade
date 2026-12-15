@@ -111,6 +111,30 @@
   background-color: #edf1f7 !important;
 }
 
+[data-theme="light"] .bg-\[\#282D3F\]\/65 {
+  background-color: rgba(237, 241, 247, 0.65) !important;
+}
+
+[data-theme="light"] .chart-tool-btn {
+  background-color: rgba(28, 31, 45, 0.06) !important;
+  border-color: rgba(28, 31, 45, 0.08) !important;
+  color: #1c1f2d !important;
+}
+
+[data-theme="light"] .chart-tool-btn:hover {
+  background-color: rgba(28, 31, 45, 0.12) !important;
+}
+
+[data-theme="light"] .pair-tab-inactive {
+  background-color: rgba(255, 255, 255, 0.92) !important;
+  border-color: #d5dce9 !important;
+  color: #1c1f2d !important;
+}
+
+[data-theme="light"] .pair-tab-inactive:hover {
+  background-color: #ffffff !important;
+}
+
 [data-theme="light"] .bg-\[\#000000\] {
   background-color: #ffffff !important;
   box-shadow: 0 1px 4px rgba(28, 31, 45, 0.12), inset 0 0 0 1px #cfd7e6;
@@ -161,6 +185,8 @@
 /* Preserve bright white text inside colored action buttons & badges */
 [data-theme="light"] .bg-\[\#0095FF\],
 [data-theme="light"] .bg-\[\#0095FF\] *,
+[data-theme="light"] .bg-\[\#026FD3\],
+[data-theme="light"] .bg-\[\#026FD3\] *,
 [data-theme="light"] .bg-\[\#0FAF59\],
 [data-theme="light"] .bg-\[\#0FAF59\] *,
 [data-theme="light"] .bg-\[\#EC5543\],
@@ -174,8 +200,9 @@
   color: #ffffff !important;
 }
 
-[data-theme="light"] .bg-\[\#0095FF\] .bg-white.text-\[\#0095FF\] {
-  color: #0095ff !important;
+[data-theme="light"] .bg-\[\#0095FF\] .bg-white.text-\[\#0095FF\],
+[data-theme="light"] .bg-\[\#026FD3\] .bg-white.text-\[\#026FD3\] {
+  color: #026fd3 !important;
 }
 
 /* Invert monochrome white PNG icons on light surfaces so they stay crisp & visible */
@@ -183,6 +210,7 @@
   filter: brightness(0.22) contrast(1.2);
 }
 [data-theme="light"] .bg-\[\#0095FF\] .theme-invert-icon,
+[data-theme="light"] .bg-\[\#026FD3\] .theme-invert-icon,
 [data-theme="light"] .bg-\[\#0FAF59\] .theme-invert-icon {
   filter: none;
 }
@@ -238,6 +266,10 @@
 [data-theme="twilight"] .bg-\[\#2D3346\]\/95,
 [data-theme="twilight"] .bg-\[\#282E40\]\/95 {
   background-color: #343f5c !important;
+}
+
+[data-theme="twilight"] .bg-\[\#282D3F\]\/65 {
+  background-color: rgba(52, 63, 92, 0.65) !important;
 }
 
 [data-theme="twilight"] .bg-\[\#000000\] {

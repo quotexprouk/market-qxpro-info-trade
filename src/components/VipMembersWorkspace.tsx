@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, Check, ShieldCheck, KeyRound, AlertCircle, RotateCcw, Globe } from 'lucide-react';
 import { AccountMode, CurrencyCode } from '../types/trading';
 import { getCurrencyConfig } from '../data/currencies';
@@ -175,8 +175,12 @@ interface VipMembersPageProps {
   licenseKey: string | null;
   savedLeaderboardOverride: PublicLeaderboardOverride | null;
   isGoogleSignedIn: boolean;
+  googleEmail: string | null;
+  onConnectGoogle: () => Promise<boolean>;
   onSaveLiveBalance: (nextBalance: number) => void;
-  onSaveLeaderboardSettings: (draft: VipLeaderboardDraft) => Promise<'synced' | 'local'>;
+  onSaveLeaderboardSettings: (
+    draft: VipLeaderboardDraft
+  ) => Promise<{ status: 'synced' | 'local' | 'error'; message?: string }>;
   onResetLeaderboardSettings: () => Promise<void>;
   onSwitchToLive: () => void;
   onOpenMyAccount: () => void;
@@ -193,6 +197,8 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
   licenseKey,
   savedLeaderboardOverride,
   isGoogleSignedIn,
+  googleEmail,
+  onConnectGoogle,
   onSaveLiveBalance,
   onSaveLeaderboardSettings,
   onResetLeaderboardSettings,
@@ -212,26 +218,35 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
   const [lbLossInput, setLbLossInput] = useState<string>(() =>
     savedLeaderboardOverride ? savedLeaderboardOverride.lossBalance.toFixed(2) : '0.00'
   );
-  const [lbPositionInput, setLbPositionInput] = useState<string>(() =>
-    savedLeaderboardOverride && savedLeaderboardOverride.position > 0
-      ? String(savedLeaderboardOverride.position)
-      : ''
+  const [lbPosition, setLbPosition] = useState<number>(() =>
+    savedLeaderboardOverride ? savedLeaderboardOverride.position : 0
   );
   const [lbCountry, setLbCountry] = useState<string>(
     () => savedLeaderboardOverride?.country || profile.country || 'Bangladesh'
   );
   const [lbSaving, setLbSaving] = useState(false);
+  const [connectingGoogle, setConnectingGoogle] = useState(false);
   const [lbNotice, setLbNotice] = useState<{ text: string; tone: 'success' | 'warn' | 'error' } | null>(null);
 
+  const lastSyncedSignatureRef = useRef<string | null>(null);
   useEffect(() => {
-    if (savedLeaderboardOverride) {
-      setLbProfitInput(savedLeaderboardOverride.profitBalance.toFixed(2));
-      setLbLossInput(savedLeaderboardOverride.lossBalance.toFixed(2));
-      setLbPositionInput(
-        savedLeaderboardOverride.position > 0 ? String(savedLeaderboardOverride.position) : ''
-      );
-      setLbCountry(savedLeaderboardOverride.country || 'Bangladesh');
+    if (!savedLeaderboardOverride) {
+      lastSyncedSignatureRef.current = null;
+      return;
     }
+    const sig = [
+      savedLeaderboardOverride.id,
+      savedLeaderboardOverride.profitBalance,
+      savedLeaderboardOverride.lossBalance,
+      savedLeaderboardOverride.position,
+      savedLeaderboardOverride.country,
+    ].join('|');
+    if (lastSyncedSignatureRef.current === sig) return;
+    lastSyncedSignatureRef.current = sig;
+    setLbProfitInput(savedLeaderboardOverride.profitBalance.toFixed(2));
+    setLbLossInput(savedLeaderboardOverride.lossBalance.toFixed(2));
+    setLbPosition(savedLeaderboardOverride.position);
+    setLbCountry(savedLeaderboardOverride.country || 'Bangladesh');
   }, [savedLeaderboardOverride]);
 
   useEffect(() => {
@@ -277,28 +292,46 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
     setInputError(null);
     onSaveLiveBalance(clamped);
     setBalanceInput(clamped.toFixed(2));
-    setSavedNotice('Live balance saved successfully.');
-    window.setTimeout(() => setSavedNotice(null), 3000);
+    setSavedNotice('Live balance saved & activated on Live Account.');
+    window.setTimeout(() => setSavedNotice(null), 3500);
   };
 
   const parsedLbProfit = Math.max(0, parseFloat(lbProfitInput.replace(/[^0-9.]/g, '')) || 0);
   const parsedLbLoss = Math.max(0, parseFloat(lbLossInput.replace(/[^0-9.]/g, '')) || 0);
   const previewNetLb = Number((parsedLbProfit - parsedLbLoss).toFixed(2));
 
+  const handleConnectGoogleClick = async () => {
+    setConnectingGoogle(true);
+    setLbNotice(null);
+    try {
+      const ok = await onConnectGoogle();
+      if (ok) {
+        setLbNotice({
+          text: 'Google connected! Leaderboard changes now publish live for all website users.',
+          tone: 'success',
+        });
+      } else {
+        setLbNotice({
+          text: 'Google Sign-In was cancelled or blocked by the browser. Allow popups and try again.',
+          tone: 'warn',
+        });
+      }
+      window.setTimeout(() => setLbNotice(null), 5000);
+    } finally {
+      setConnectingGoogle(false);
+    }
+  };
+
   const handleSaveLeaderboardSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const profitVal = Math.max(0, Math.min(100_000_000, Number(parsedLbProfit.toFixed(2))));
     const lossVal = Math.max(0, Math.min(100_000_000, Number(parsedLbLoss.toFixed(2))));
-    const rawPos = parseInt(lbPositionInput.replace(/[^0-9]/g, ''), 10);
-    const posVal =
-      !lbPositionInput.trim() || Number.isNaN(rawPos) || rawPos <= 0
-        ? 0
-        : Math.min(20, Math.max(1, rawPos));
+    const posVal = Math.max(0, Math.min(20, Math.round(lbPosition)));
 
     setLbSaving(true);
     setLbNotice(null);
     try {
-      const mode = await onSaveLeaderboardSettings({
+      const result = await onSaveLeaderboardSettings({
         profitBalance: profitVal,
         lossBalance: lossVal,
         position: posVal,
@@ -306,19 +339,26 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
       });
       setLbProfitInput(profitVal.toFixed(2));
       setLbLossInput(lossVal.toFixed(2));
-      setLbPositionInput(posVal > 0 ? String(posVal) : '');
-      if (mode === 'synced') {
+      setLbPosition(posVal);
+      if (result.status === 'synced') {
         setLbNotice({
-          text: 'Saved & published to the live website leaderboard for all users.',
+          text: `Saved & published live to all users${posVal > 0 ? ` at Position #${posVal}` : ''}.`,
           tone: 'success',
+        });
+      } else if (result.status === 'local') {
+        setLbNotice({
+          text:
+            result.message ||
+            'Saved on this device. Connect Google above to publish for all website users.',
+          tone: 'warn',
         });
       } else {
         setLbNotice({
-          text: 'Saved on this device. Connect Google Sign-In on Save to publish for all website users.',
-          tone: 'warn',
+          text: result.message || 'Could not publish leaderboard settings to server.',
+          tone: 'error',
         });
       }
-      window.setTimeout(() => setLbNotice(null), 4500);
+      window.setTimeout(() => setLbNotice(null), 5500);
     } catch {
       setLbNotice({
         text: 'Could not save leaderboard settings. Please try again.',
@@ -333,9 +373,10 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
     setLbSaving(true);
     try {
       await onResetLeaderboardSettings();
+      lastSyncedSignatureRef.current = null;
       setLbProfitInput('0.00');
       setLbLossInput('0.00');
-      setLbPositionInput('');
+      setLbPosition(0);
       setLbCountry(profile.country || 'Bangladesh');
       setLbNotice({ text: 'Custom leaderboard settings cleared.', tone: 'success' });
       window.setTimeout(() => setLbNotice(null), 3000);
@@ -474,6 +515,7 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
                       type="text"
                       inputMode="decimal"
                       value={balanceInput}
+                      onFocus={(e) => e.currentTarget.select()}
                       onChange={(e) => {
                         setBalanceInput(e.target.value.replace(/[^0-9.]/g, ''));
                         if (inputError) setInputError(null);
@@ -592,30 +634,35 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
           className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-4 sm:p-5 flex flex-col gap-3.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#2C3348]">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Globe className="w-4 h-4 text-[#0095FF]" />
               <h3 className="text-[13.5px] font-bold text-white">Leaderboard Controls</h3>
-              <span
-                className={`px-2 py-[2px] rounded-[4px] text-[10px] font-bold ${
-                  isGoogleSignedIn && savedLeaderboardOverride && savedLeaderboardOverride.id !== '__local_vip__'
-                    ? 'bg-[#0FAF59]/15 text-[#2CE07F]'
-                    : 'bg-[#282E42] text-[#9BA3BC]'
-                }`}
-              >
-                {isGoogleSignedIn && savedLeaderboardOverride && savedLeaderboardOverride.id !== '__local_vip__'
-                  ? 'Live on Website'
-                  : 'VIP Leaderboard Sync'}
-              </span>
+              {isGoogleSignedIn ? (
+                <span className="px-2 py-[2px] rounded-[4px] text-[10px] font-bold bg-[#0FAF59]/15 text-[#2CE07F]">
+                  Live Sync Active{googleEmail ? ` (${googleEmail})` : ''}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={connectingGoogle}
+                  onClick={handleConnectGoogleClick}
+                  className="px-2.5 py-[3px] rounded-[4px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[10.5px] font-bold cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  {connectingGoogle ? 'Connecting...' : 'Connect Google to Sync All Users'}
+                </button>
+              )}
             </div>
 
             <div className="text-[11.5px] font-bold font-mono-num">
-              <span className="text-[#8E96B0] mr-1.5 font-sans font-medium">Net Result:</span>
+              <span className="text-[#8E96B0] mr-1.5 font-sans font-medium">
+                Leaderboard Display:
+              </span>
               <span className={previewNetLb < 0 ? 'text-[#EC5543]' : 'text-[#0FAF59]'}>
                 {previewNetLb < 0
                   ? `-$${Math.abs(previewNetLb).toLocaleString('en-US', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
-                    })}`
+                    })} (Loss)`
                   : `$${previewNetLb.toLocaleString('en-US', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
@@ -643,10 +690,21 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
                   type="text"
                   inputMode="decimal"
                   value={lbProfitInput}
+                  onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => setLbProfitInput(e.target.value.replace(/[^0-9.]/g, ''))}
                   placeholder="0.00"
-                  className="w-full h-[36px] pl-6 pr-2.5 rounded-[5px] bg-[#161925] border border-[#323A52] focus:border-[#0FAF59] text-[12.5px] font-mono-num font-bold text-white placeholder-[#565E78] focus:outline-none"
+                  className="w-full h-[36px] pl-6 pr-8 rounded-[5px] bg-[#161925] border border-[#323A52] focus:border-[#0FAF59] text-[12.5px] font-mono-num font-bold text-white placeholder-[#565E78] focus:outline-none"
                 />
+                {parsedLbProfit > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setLbProfitInput('0.00')}
+                    title="Set profit to 0"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 px-1.5 py-[1px] rounded bg-[#262C3E] hover:bg-[#343C54] text-[10px] font-bold text-[#9BA3BC] hover:text-white cursor-pointer"
+                  >
+                    0
+                  </button>
+                )}
               </div>
             </div>
 
@@ -667,10 +725,21 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
                   type="text"
                   inputMode="decimal"
                   value={lbLossInput}
+                  onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => setLbLossInput(e.target.value.replace(/[^0-9.]/g, ''))}
                   placeholder="0.00"
-                  className="w-full h-[36px] pl-6 pr-2.5 rounded-[5px] bg-[#161925] border border-[#323A52] focus:border-[#EC5543] text-[12.5px] font-mono-num font-bold text-white placeholder-[#565E78] focus:outline-none"
+                  className="w-full h-[36px] pl-6 pr-8 rounded-[5px] bg-[#161925] border border-[#323A52] focus:border-[#EC5543] text-[12.5px] font-mono-num font-bold text-white placeholder-[#565E78] focus:outline-none"
                 />
+                {parsedLbLoss > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setLbLossInput('0.00')}
+                    title="Set loss to 0"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 px-1.5 py-[1px] rounded bg-[#262C3E] hover:bg-[#343C54] text-[10px] font-bold text-[#9BA3BC] hover:text-white cursor-pointer"
+                  >
+                    0
+                  </button>
+                )}
               </div>
             </div>
 
@@ -680,29 +749,27 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
                 htmlFor="vip-lb-position"
                 className="block text-[11px] font-bold text-[#9BA3BC] mb-1"
               >
-                3. Set leaderboard position number
+                3. Select leaderboard position
               </label>
               <div className="relative">
                 <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11.5px] font-bold text-[#7D859F] pointer-events-none">
                   #
                 </span>
-                <input
+                <select
                   id="vip-lb-position"
-                  type="text"
-                  inputMode="numeric"
-                  value={lbPositionInput}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/[^0-9]/g, '');
-                    if (!digits) {
-                      setLbPositionInput('');
-                      return;
-                    }
-                    const num = Math.min(20, Math.max(1, parseInt(digits, 10)));
-                    setLbPositionInput(String(num));
-                  }}
-                  placeholder="Auto (1–20)"
-                  className="w-full h-[36px] pl-6 pr-2.5 rounded-[5px] bg-[#161925] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] font-mono-num font-bold text-white placeholder-[#565E78] focus:outline-none"
-                />
+                  value={lbPosition}
+                  onChange={(e) => setLbPosition(Number(e.target.value))}
+                  className="w-full h-[36px] pl-6 pr-2.5 rounded-[5px] bg-[#161925] border border-[#323A52] focus:border-[#0095FF] text-[12px] font-bold text-white focus:outline-none cursor-pointer"
+                >
+                  <option value={0} className="bg-[#1B1F2C] text-white">
+                    Auto (By Net Profit)
+                  </option>
+                  {Array.from({ length: 20 }, (_, idx) => idx + 1).map((pos) => (
+                    <option key={pos} value={pos} className="bg-[#1B1F2C] text-white">
+                      Position #{pos}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -738,7 +805,8 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
             <div className="text-[11px] text-[#7D859F]">
-              Saved settings stay active on the website leaderboard for all users until changed.
+              Net Leaderboard = Profit − Loss. Set Profit to 0 to show a pure Loss, and pick any
+              Position #1–#20.
             </div>
 
             <div className="flex items-center gap-2 shrink-0">

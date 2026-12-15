@@ -124,10 +124,13 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
         const nowShifted = utcNowMs + tzMin * 60_000;
         const nowD = new Date(nowShifted);
         let targetShifted = Date.UTC(nowD.getUTCFullYear(), nowD.getUTCMonth(), nowD.getUTCDate(), hh, mm, 0);
-        if (targetShifted <= nowShifted + 4_000) targetShifted += 86_400_000;
+        if (targetShifted <= nowShifted) targetShifted += 86_400_000;
         const targetMs = targetShifted - tzMin * 60_000;
-        const curMinOpen = Math.floor(utcNowMs / 60_000) * 60_000;
-        onSetDurationSec(Math.max(60, Math.min(14400, Math.round((targetMs - curMinOpen) / 1000))));
+        const curMinOpenNow = Math.floor(utcNowMs / 60_000) * 60_000;
+        const rolloverOffsetSec = utcNowMs - curMinOpenNow >= 30_000 ? 60 : 0;
+        onSetDurationSec(
+          Math.max(60, Math.min(14400, Math.round((targetMs - curMinOpenNow) / 1000) - rolloverOffsetSec))
+        );
         return;
       }
     }
@@ -155,6 +158,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
   };
 
   const curMinOpen = Math.floor(utcNowMs / 60_000) * 60_000;
+  const rolloverSlot = utcNowMs - curMinOpen >= 30_000 ? 1 : 0;
 
   return (
     <div className="flex md:hidden flex-col bg-[#1C1F2D] shrink-0 select-none z-30 border-t border-[#262B3D]">
@@ -212,7 +216,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
           {/* Time Box */}
           <div className="relative pt-1.5" ref={timeBoxRef}>
             <span className="absolute left-3 top-0 px-1.5 bg-[#1C1F2D] text-[10.5px] font-semibold text-[#7A829C] z-10 leading-none">
-              {t('timeLabel')}
+              {timeAsClock ? t('timeLabel') : t('timerLabel')}
             </span>
             <div
               onClick={() => setTimePickerOpen(true)}
@@ -222,7 +226,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onChangeDuration(-60);
+                  onChangeDuration(timeAsClock ? -60 : tradeDurationSec > 60 ? -60 : -15);
                 }}
                 aria-label="Decrease time"
                 className="w-[21px] h-[21px] rounded-full bg-[#2E3449] text-[#A4ACC4] flex items-center justify-center cursor-pointer shrink-0"
@@ -254,7 +258,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onChangeDuration(60);
+                  onChangeDuration(timeAsClock ? 60 : tradeDurationSec >= 60 ? 60 : 15);
                 }}
                 aria-label="Increase time"
                 className="w-[21px] h-[21px] rounded-full bg-[#2E3449] text-[#A4ACC4] flex items-center justify-center cursor-pointer shrink-0"
@@ -279,7 +283,10 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                   {MOBILE_TIME_PRESETS.map((sec, idx) => {
                     const isLast = idx === MOBILE_TIME_PRESETS.length - 1;
                     const label = timeAsClock
-                      ? formatTzHm(curMinOpen + Math.round(sec / 60) * 60_000, settings.timezoneOffsetMin)
+                      ? formatTzHm(
+                          curMinOpen + (Math.round(sec / 60) + rolloverSlot) * 60_000,
+                          settings.timezoneOffsetMin
+                        )
                       : formatDuration(sec);
                     return (
                       <button

@@ -184,14 +184,6 @@ export function getDemoLeaderboardForCycle(cycleIndex: number): LeaderboardTrade
   });
 }
 
-function formatExactUsd(amount: number): string {
-  const abs = Math.abs(amount).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  return amount < 0 ? `-$${abs}` : `$${abs}`;
-}
-
 export interface MergeLeaderboardParams {
   demoTraders: LeaderboardTrader[];
   vipOverrides: PublicLeaderboardOverride[];
@@ -226,12 +218,11 @@ export function mergeLeaderboardWithVipOverrides({
   const slots: Array<LeaderboardTrader | null> = Array.from({ length: 20 }, () => null);
   const autoCandidates: LeaderboardTrader[] = [...demoTraders];
 
-  const myOverride = vipOverrides.find(
-    (ov) =>
-      (currentAuthUid && ov.ownerUid === currentAuthUid) ||
-      ov.id === '__local_vip__' ||
-      ov.accountUid === currentUser.accountId
-  );
+  const isOverrideMine = (ov: PublicLeaderboardOverride) =>
+    Boolean(currentAuthUid && ov.ownerUid === currentAuthUid) ||
+    ov.id === '__local_vip__';
+
+  const myOverride = vipOverrides.find(isOverrideMine);
 
   // Sort overrides so newest update gets priority if two claim the same fixed slot
   const sortedOverrides = [...vipOverrides].sort(
@@ -239,10 +230,17 @@ export function mergeLeaderboardWithVipOverrides({
   );
 
   for (const ov of sortedOverrides) {
-    const isMe =
-      Boolean(currentAuthUid && ov.ownerUid === currentAuthUid) ||
-      ov.id === '__local_vip__' ||
-      ov.accountUid === currentUser.accountId;
+    const isMe = isOverrideMine(ov);
+    const hasLiveTrades = isMe && currentUser.tradesCount > 0;
+    const tradesCount = hasLiveTrades ? currentUser.tradesCount : 42;
+    const profitableTrades = hasLiveTrades
+      ? currentUser.profitableTrades
+      : ov.netProfit < 0
+      ? 12
+      : 29;
+    const avgProfit = hasLiveTrades
+      ? currentUser.avgProfit
+      : Number((ov.netProfit / Math.max(1, profitableTrades)).toFixed(2));
 
     const trader: LeaderboardTrader = {
       rank: 0,
@@ -251,10 +249,10 @@ export function mergeLeaderboardWithVipOverrides({
       flagIcon: getLeaderboardFlagIcon(ov.country),
       avatarIcon: ov.avatarUrl || '/assets/icons/more/lb_user_default.png',
       profit: ov.netProfit,
-      profitDisplay: formatExactUsd(ov.netProfit),
-      tradesCount: isMe && currentUser.tradesCount > 0 ? currentUser.tradesCount : 42,
-      profitableTrades: isMe && currentUser.profitableTrades > 0 ? currentUser.profitableTrades : 29,
-      avgProfit: Number((Math.abs(ov.netProfit) / 29).toFixed(2)),
+      profitDisplay: undefined,
+      tradesCount,
+      profitableTrades,
+      avgProfit,
       minTrade: isMe && currentUser.minTrade > 0 ? currentUser.minTrade : 25,
       maxTrade: isMe && currentUser.maxTrade > 0 ? currentUser.maxTrade : 1500,
       isCurrentUser: isMe,

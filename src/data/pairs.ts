@@ -1,4 +1,5 @@
-import { AssetPair, Candle } from '../types/trading';
+import { AssetPair, Candle, TimeframeKey } from '../types/trading';
+import { TIMEFRAME_MS } from './chartTools';
 
 export const ASSET_PAIRS: AssetPair[] = [
   // CURRENCIES (matching Screenshot_2026-12-15_002804_30ee0c93.png + open tabs)
@@ -692,25 +693,45 @@ function seededRand(seed: number): () => number {
   };
 }
 
-const HIST_SIZE_TIERS = [0.05, 0.10, 0.20, 0.40, 0.65, 0.90, 1.0];
+const HIST_SIZE_TIERS = [0.04, 0.22, 0.44, 0.72, 1.10, 1.48, 1.85];
 
 function pickHistSizeFactor(rng: () => number): number {
   const r = rng();
   const base =
-    r < 0.14
-      ? HIST_SIZE_TIERS[0] // 5%
-      : r < 0.30
-      ? HIST_SIZE_TIERS[1] // 10%
-      : r < 0.48
-      ? HIST_SIZE_TIERS[2] // 20%
-      : r < 0.68
-      ? HIST_SIZE_TIERS[3] // 40%
-      : r < 0.83
-      ? HIST_SIZE_TIERS[4] // 65%
-      : r < 0.93
-      ? HIST_SIZE_TIERS[5] // 90%
-      : HIST_SIZE_TIERS[6]; // 100%
-  return base * (0.88 + rng() * 0.24);
+    r < 0.16
+      ? HIST_SIZE_TIERS[0] // flat doji / micro body
+      : r < 0.34
+      ? HIST_SIZE_TIERS[1] // small body
+      : r < 0.56
+      ? HIST_SIZE_TIERS[2] // medium-small body
+      : r < 0.76
+      ? HIST_SIZE_TIERS[3] // medium body
+      : r < 0.90
+      ? HIST_SIZE_TIERS[4] // tall body
+      : r < 0.96
+      ? HIST_SIZE_TIERS[5] // strong impulse body
+      : HIST_SIZE_TIERS[6]; // extra tall candle
+  return base * (0.85 + rng() * 0.30);
+}
+
+function pickHistWick(rng: () => number, baseUnit: number, sizeFactor: number): number {
+  const r = rng();
+  if (sizeFactor >= 1.0) {
+    // Tall/impulse candles in Quotex typically have zero, short, or modest wicks
+    if (r < 0.36) return baseUnit * (0.0 + rng() * 0.08);
+    if (r < 0.80) return baseUnit * (0.10 + rng() * 0.32);
+    return baseUnit * (0.35 + rng() * 0.48);
+  }
+  if (sizeFactor <= 0.15) {
+    // Doji/micro candles often carry medium to dramatic long wicks
+    if (r < 0.15) return baseUnit * (0.05 + rng() * 0.15);
+    if (r < 0.65) return baseUnit * (0.28 + rng() * 0.52);
+    return baseUnit * (0.85 + rng() * 1.15);
+  }
+  // Small & medium candles: mix of tight, medium, and occasional long pin-bar wicks
+  if (r < 0.28) return baseUnit * (0.0 + rng() * 0.12);
+  if (r < 0.72) return baseUnit * (0.18 + rng() * 0.48);
+  return baseUnit * (0.70 + rng() * 0.95);
 }
 
 function pickHistLegLength(rng: () => number): number {
@@ -722,14 +743,21 @@ function pickHistLegLength(rng: () => number): number {
 
 /**
  * Generates initial historical candles (default 4,320 = 3 full days of 1m candles)
- * with randomized candle sizes (5%, 10%, 40%, 90%, 100%) and mixed zigzag legs per pair.
- * For USD/BDT (OTC), the most recent ~35 candles match the exact screenshot profile.
+ * with randomized candle sizes (small to mega) and randomized small/big wicks per pair.
+ * For USD/PKR (OTC) and USD/BDT (OTC), the most recent pattern candles stay exact.
  */
-export function generateInitialCandles(pair: AssetPair, currentMinuteMs: number, count = 4320): Candle[] {
+export function generateInitialCandles(
+  pair: AssetPair,
+  currentMinuteMs: number,
+  count = 4320,
+  timeframe: TimeframeKey = '1m',
+  randomSeed?: number
+): Candle[] {
   const candles: Candle[] = [];
-  const stepMs = 60_000;
+  const stepMs = TIMEFRAME_MS[timeframe] ?? 60_000;
+  const usePresetPattern = timeframe === '1m' && randomSeed === undefined;
 
-  if (pair.id === 'usd-pkr') {
+  if (usePresetPattern && pair.id === 'usd-pkr') {
     const pattern: Array<[number, number, number, number]> = [
       [289.608, 289.627, 289.596, 289.616],
       [289.614, 289.617, 289.595, 289.599],
@@ -767,15 +795,14 @@ export function generateInitialCandles(pair: AssetPair, currentMinuteMs: number,
 
       const candleDir = legLeft >= 2 && rng() < 0.16 ? -legDir : legDir;
       const sizeFactor = pickHistSizeFactor(rng);
-      const bodySpan = 0.022 * sizeFactor;
+      const bodySpan = 0.026 * sizeFactor;
       const meanPull = (289.62 - endPrice) * 0.015;
       const stepDelta = candleDir * bodySpan + meanPull;
 
       const open = Number(Math.max(289.20, Math.min(290.10, endPrice - stepDelta)).toFixed(3));
       const close = endPrice;
-      const wickScale = 0.003 + sizeFactor * 0.014;
-      const wickUp = rng() * wickScale;
-      const wickDown = rng() * wickScale;
+      const wickUp = pickHistWick(rng, 0.015, sizeFactor);
+      const wickDown = pickHistWick(rng, 0.015, sizeFactor);
       const high = Number((Math.max(open, close) + wickUp).toFixed(3));
       const low = Number((Math.min(open, close) - wickDown).toFixed(3));
       reversedHist.push({ open, high, low, close });
@@ -804,7 +831,7 @@ export function generateInitialCandles(pair: AssetPair, currentMinuteMs: number,
     return candles;
   }
 
-  if (pair.id === 'usd-bdt') {
+  if (usePresetPattern && pair.id === 'usd-bdt') {
     const pattern: Array<[number, number, number, number]> = [
       [131.469, 131.472, 131.425, 131.459],
       [131.459, 131.488, 131.456, 131.461],
@@ -859,15 +886,14 @@ export function generateInitialCandles(pair: AssetPair, currentMinuteMs: number,
       // Occasional minor counter-candle inside longer legs
       const candleDir = legLeft >= 2 && rng() < 0.16 ? -legDir : legDir;
       const sizeFactor = pickHistSizeFactor(rng);
-      const bodySpan = 0.036 * sizeFactor;
+      const bodySpan = 0.042 * sizeFactor;
       const meanPull = (131.45 - endPrice) * 0.014;
       const stepDelta = candleDir * bodySpan + meanPull;
 
       const open = Number(Math.max(131.02, Math.min(131.92, endPrice - stepDelta)).toFixed(3));
       const close = endPrice;
-      const wickScale = 0.004 + sizeFactor * 0.018;
-      const wickUp = rng() * wickScale;
-      const wickDown = rng() * wickScale;
+      const wickUp = pickHistWick(rng, 0.020, sizeFactor);
+      const wickDown = pickHistWick(rng, 0.020, sizeFactor);
       const high = Number((Math.max(open, close) + wickUp).toFixed(3));
       const low = Number((Math.min(open, close) - wickDown).toFixed(3));
       reversedHist.push({ open, high, low, close });
@@ -896,14 +922,23 @@ export function generateInitialCandles(pair: AssetPair, currentMinuteMs: number,
     return candles;
   }
 
-  const seedNum = pair.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7);
+  const tfOffset = timeframe
+    .split('')
+    .reduce((acc, ch) => acc * 17 + ch.charCodeAt(0), 13);
+  const seedNum =
+    randomSeed !== undefined
+      ? randomSeed
+      : pair.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7) ^ (tfOffset * 997);
   const rng = seededRand(seedNum);
+  const tfScale = Math.max(0.55, Math.min(2.6, Math.pow(stepMs / 60_000, 0.25)));
   const temp: Omit<Candle, 'time'>[] = [];
-  let p = pair.basePrice;
+  const anchorOffset =
+    usePresetPattern ? 0 : (rng() - 0.5) * pair.volatility * 18 * tfScale;
+  let p = Number(Math.max(pair.priceStep * 6, pair.basePrice + anchorOffset).toFixed(pair.decimals));
   let legDir = rng() < 0.5 ? 1 : -1;
   let legLeft = pickHistLegLength(rng);
 
-  // Walk backwards from basePrice with independent per-pair zigzag & mixed candle sizes
+  // Walk backwards from basePrice with independent per-pair/per-timeframe zigzag & mixed candle sizes
   const reversed: Omit<Candle, 'time'>[] = [];
   for (let i = 0; i < count; i++) {
     if (legLeft <= 0) {
@@ -914,15 +949,16 @@ export function generateInitialCandles(pair: AssetPair, currentMinuteMs: number,
 
     const candleDir = legLeft >= 2 && rng() < 0.16 ? -legDir : legDir;
     const sizeFactor = pickHistSizeFactor(rng);
-    const bodySpan = pair.volatility * 2.4 * sizeFactor;
+    const bodySpan = pair.volatility * 3.1 * tfScale * sizeFactor;
     const meanPull = (pair.basePrice - p) * 0.012;
     const move = candleDir * bodySpan + meanPull;
 
     const open = Number(Math.max(pair.priceStep * 5, p - move).toFixed(pair.decimals));
     const close = p;
-    const wickScale = pair.volatility * (0.25 + sizeFactor * 1.05);
-    const high = Number((Math.max(open, close) + rng() * wickScale).toFixed(pair.decimals));
-    const low = Number((Math.min(open, close) - rng() * wickScale).toFixed(pair.decimals));
+    const wickUp = pickHistWick(rng, pair.volatility * 1.1 * tfScale, sizeFactor);
+    const wickDown = pickHistWick(rng, pair.volatility * 1.1 * tfScale, sizeFactor);
+    const high = Number((Math.max(open, close) + wickUp).toFixed(pair.decimals));
+    const low = Number((Math.min(open, close) - wickDown).toFixed(pair.decimals));
     reversed.push({ open, high, low, close });
     p = open;
   }
