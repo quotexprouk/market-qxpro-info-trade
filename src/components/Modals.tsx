@@ -1,0 +1,919 @@
+import React, { useState } from 'react';
+import {
+  X,
+  CheckCircle2,
+  Trophy,
+  ShieldCheck,
+  Bell,
+  MessageSquare,
+  Sparkles,
+  ArrowUp,
+  ArrowDown,
+  ChevronDown,
+  ArrowRight,
+  Check,
+  ShieldAlert,
+} from 'lucide-react';
+import { AssetPair, CurrencyCode, TradeOrder } from '../types/trading';
+import { CURRENCIES, getCurrencyConfig, getExchangeRate } from '../data/currencies';
+import { SidebarSection } from './LeftSidebar';
+import { SelectPairPanel } from './SelectPairPanel';
+
+export type ActiveModal =
+  | null
+  | { type: 'deposit' }
+  | { type: 'withdrawal' }
+  | { type: 'notifications' }
+  | { type: 'pairInfo' }
+  | { type: 'pairPicker' }
+  | { type: 'mobileOrders' }
+  | { type: 'transactions' }
+  | { type: 'about' }
+  | { type: 'logout' }
+  | { type: 'exchangeCurrency' }
+  | { type: 'dailyLimit' }
+  | { type: 'sidebar'; section: Exclude<SidebarSection, 'trade'> };
+
+interface ModalsProps {
+  modal: ActiveModal;
+  activePair: AssetPair;
+  allPairs: AssetPair[];
+  openTabIds: string[];
+  favoriteIds: string[];
+  currentPrice: number;
+  utcNowMs: number;
+  liveBalance: number;
+  accountCurrency: CurrencyCode;
+  dailyLossLimit: number | null;
+  dailyNetLoss: number;
+  alerts: Array<{ id: string; symbol: string; price: number }>;
+  trades: TradeOrder[];
+  onClose: () => void;
+  onSelectPair: (pair: AssetPair) => void;
+  onToggleFavorite: (pairId: string) => void;
+  onDeposit: (amount: number) => void;
+  onWithdraw: (amount: number) => void;
+  onExchangeCurrency: (targetCurrency: CurrencyCode) => void;
+  onSetDailyLimit: (limit: number | null) => void;
+  onClearNotifications: () => void;
+}
+
+export const Modals: React.FC<ModalsProps> = ({
+  modal,
+  activePair,
+  allPairs,
+  openTabIds,
+  favoriteIds,
+  currentPrice,
+  utcNowMs,
+  liveBalance,
+  accountCurrency,
+  dailyLossLimit,
+  dailyNetLoss,
+  alerts,
+  trades,
+  onClose,
+  onSelectPair,
+  onToggleFavorite,
+  onDeposit,
+  onWithdraw,
+  onExchangeCurrency,
+  onSetDailyLimit,
+  onClearNotifications,
+}) => {
+  const [amountInput, setAmountInput] = useState('100');
+  const [doneMessage, setDoneMessage] = useState<string | null>(null);
+  const [mobileOrderTab, setMobileOrderTab] = useState<'trades' | 'orders'>('trades');
+
+  const availableTargets = CURRENCIES.filter((c) => c.code !== accountCurrency);
+  const defaultTarget =
+    availableTargets.find((c) => c.code === 'BDT')?.code ??
+    availableTargets[0]?.code ??
+    'GBP';
+  const [targetCurrency, setTargetCurrency] = useState<CurrencyCode>(defaultTarget);
+  const [currencyMenuOpen, setCurrencyMenuOpen] = useState(false);
+  const [limitInput, setLimitInput] = useState(
+    dailyLossLimit !== null ? String(dailyLossLimit) : '100'
+  );
+
+  React.useEffect(() => {
+    if (modal?.type === 'exchangeCurrency') {
+      const nextDefault =
+        CURRENCIES.find((c) => c.code !== accountCurrency && c.code === 'BDT')?.code ??
+        CURRENCIES.find((c) => c.code !== accountCurrency)?.code ??
+        'GBP';
+      setTargetCurrency(nextDefault);
+      setCurrencyMenuOpen(false);
+    } else if (modal?.type === 'dailyLimit') {
+      setLimitInput(dailyLossLimit !== null ? String(dailyLossLimit) : '100');
+    }
+  }, [modal, accountCurrency, dailyLossLimit]);
+
+  if (!modal) return null;
+
+  const fromCfg = getCurrencyConfig(accountCurrency);
+  const toCfg = getCurrencyConfig(targetCurrency);
+  const exchangeRate = getExchangeRate(accountCurrency, targetCurrency);
+  const exchangeReceiveAmount = Number((liveBalance * exchangeRate * 0.97).toFixed(2));
+
+  const closeAndReset = () => {
+    setDoneMessage(null);
+    setCurrencyMenuOpen(false);
+    onClose();
+  };
+
+  const mobileOrdersList = trades.filter((t) =>
+    mobileOrderTab === 'orders' ? t.status === 'pending' : t.status !== 'pending'
+  );
+
+  const modalMaxWidthClass =
+    modal.type === 'pairPicker'
+      ? 'max-w-[540px]'
+      : modal.type === 'exchangeCurrency'
+      ? 'max-w-[492px] bg-[#242838] border border-[#343A4F] rounded-[8px] overflow-visible'
+      : 'max-w-[440px] bg-[#23273A] border border-[#383F56] rounded-[10px] overflow-hidden';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+      onClick={closeAndReset}
+    >
+      <div
+        className={`w-full ${modalMaxWidthClass} shadow-2xl text-white`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Mobile Pair Picker Modal */}
+        {modal.type === 'pairPicker' && (
+          <SelectPairPanel
+            allPairs={allPairs}
+            openTabIds={openTabIds}
+            activePairId={activePair.id}
+            favoriteIds={favoriteIds}
+            onToggleFavorite={onToggleFavorite}
+            onSelectPair={(pair) => {
+              onSelectPair(pair);
+              closeAndReset();
+            }}
+            onClose={closeAndReset}
+            mobileModal
+          />
+        )}
+
+        {/* Mobile Trades / Orders Drawer Modal */}
+        {modal.type === 'mobileOrders' && (
+          <div className="p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-bold">Trades & Orders</h2>
+              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#1C1F2D] rounded-[6px] mb-3">
+              <button
+                onClick={() => setMobileOrderTab('trades')}
+                className={`py-1.5 rounded-[4px] text-[12px] font-bold cursor-pointer ${
+                  mobileOrderTab === 'trades' ? 'bg-[#2B3040] text-white' : 'text-[#8E96B0]'
+                }`}
+              >
+                Trades ({trades.filter((t) => t.status !== 'pending').length})
+              </button>
+              <button
+                onClick={() => setMobileOrderTab('orders')}
+                className={`py-1.5 rounded-[4px] text-[12px] font-bold cursor-pointer ${
+                  mobileOrderTab === 'orders' ? 'bg-[#2B3040] text-white' : 'text-[#8E96B0]'
+                }`}
+              >
+                Orders ({trades.filter((t) => t.status === 'pending').length})
+              </button>
+            </div>
+            <div className="max-h-[300px] overflow-y-auto dark-scroll flex flex-col gap-2">
+              {mobileOrdersList.length === 0 ? (
+                <div className="py-8 flex flex-col items-center justify-center gap-2 text-center">
+                  <div className="w-[46px] h-[46px] rounded-full bg-[#353C52] flex items-center justify-center">
+                    <img
+                      src="/assets/icons/icon_orders_empty.png"
+                      alt="Empty"
+                      className="w-[22px] h-[20px] object-contain"
+                    />
+                  </div>
+                  <p className="text-[12px] text-[#8E96B0] max-w-[210px]">
+                    {mobileOrderTab === 'orders'
+                      ? 'Order list is empty. Create a pending trade using the form.'
+                      : 'No trades yet. Tap Buy or Sell to open a trade.'}
+                  </p>
+                </div>
+              ) : (
+                mobileOrdersList.map((t) => {
+                  const pairObj = allPairs.find((p) => p.id === t.pairId) ?? activePair;
+                  const refPrice = t.pairId === activePair.id ? currentPrice : t.entryPrice;
+                  const isOpen = t.status === 'open';
+                  const isWinning =
+                    t.status === 'won' ||
+                    (isOpen &&
+                      ((t.direction === 'buy' && refPrice > t.entryPrice) ||
+                        (t.direction === 'sell' && refPrice < t.entryPrice)));
+                  const totalRet = (t.amount * (1 + t.payoutRate / 100)).toFixed(2);
+                  const liveProfit =
+                    t.status === 'won'
+                      ? `+${totalRet} $`
+                      : t.status === 'lost'
+                      ? `-${t.amount.toFixed(2)} $`
+                      : isWinning
+                      ? `+${totalRet} $`
+                      : `-${t.amount.toFixed(2)} $`;
+                  const remSec = Math.max(0, Math.ceil((t.expiryTime - utcNowMs) / 1000));
+                  const remLabel = isOpen
+                    ? remSec < 60
+                      ? `00:${String(remSec).padStart(2, '0')}`
+                      : `00:${String(Math.floor(remSec / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`
+                    : 'Closed';
+
+                  return (
+                    <div
+                      key={t.id}
+                      className="rounded-[6px] bg-[#1C1F2D] border border-[#32384E] p-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <img
+                          src={pairObj.icon}
+                          alt={t.symbol}
+                          className="w-[18px] h-[17px] object-contain shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[12px] font-bold truncate">{t.symbol}</div>
+                          <div className="flex items-center gap-1.5 text-[10.5px] text-[#8E96B0] tabular-nums mt-0.5">
+                            <span
+                              className={`w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0 ${
+                                t.direction === 'buy' ? 'bg-[#0FAF59]' : 'bg-[#EC5543]'
+                              }`}
+                            >
+                              {t.direction === 'buy' ? (
+                                <ArrowUp className="w-2.5 h-2.5 text-white" />
+                              ) : (
+                                <ArrowDown className="w-2.5 h-2.5 text-white" />
+                              )}
+                            </span>
+                            <span className="text-white font-semibold">{t.amount} $</span>
+                            <span>· {t.entryPrice.toFixed(pairObj.decimals)}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end shrink-0 tabular-nums">
+                        <span className="text-[11px] font-mono-num text-white">{remLabel}</span>
+                        <span
+                          className={`text-[12px] font-bold ${
+                            t.status === 'lost' || (!isWinning && isOpen)
+                              ? 'text-[#EC5543]'
+                              : isWinning
+                              ? 'text-[#0FAF59]'
+                              : 'text-[#8E96B0]'
+                          }`}
+                        >
+                          {liveProfit}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Deposit Modal */}
+        {modal.type === 'deposit' && (
+          <div className="p-5">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-[16px] font-bold">Deposit to Live Account</h2>
+              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {doneMessage ? (
+              <div className="py-6 flex flex-col items-center text-center gap-3">
+                <CheckCircle2 className="w-10 h-10 text-[#0FAF59]" />
+                <p className="text-[14px] font-semibold">{doneMessage}</p>
+                <button
+                  onClick={closeAndReset}
+                  className="mt-2 px-5 py-2 rounded-[6px] bg-[#0FAF59] font-bold text-[13px] cursor-pointer"
+                >
+                  Back to Chart
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-4 gap-2 mb-3">
+                  {['50', '100', '250', '500'].map((val) => (
+                    <button
+                      key={val}
+                      onClick={() => setAmountInput(val)}
+                      className={`py-2 rounded-[6px] text-[13px] font-bold tabular-nums border cursor-pointer ${
+                        amountInput === val
+                          ? 'bg-[#0FAF59]/20 border-[#0FAF59] text-[#0FAF59]'
+                          : 'bg-[#1C1F2D] border-[#343B52] text-[#D6DBE8] hover:border-[#4B5575]'
+                      }`}
+                    >
+                      ${val}
+                    </button>
+                  ))}
+                </div>
+                <label className="block text-[11.5px] text-[#8E96B0] mb-1.5">
+                  Amount ({accountCurrency})
+                </label>
+                <input
+                  type="number"
+                  min={10}
+                  value={amountInput}
+                  onChange={(e) => setAmountInput(e.target.value)}
+                  className="w-full h-[42px] px-3 rounded-[6px] bg-[#1C1F2D] border border-[#383F56] text-[15px] font-bold tabular-nums focus:outline-none focus:border-[#0FAF59] mb-4"
+                />
+                <button
+                  onClick={() => {
+                    const n = Math.max(10, Number(amountInput) || 100);
+                    onDeposit(n);
+                    setDoneMessage(`${fromCfg.symbol}${n.toFixed(2)} credited to your Live Account.`);
+                  }}
+                  className="w-full h-[42px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] font-bold text-[14px] cursor-pointer"
+                >
+                  Confirm Deposit
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Withdrawal Modal */}
+        {modal.type === 'withdrawal' && (
+          <div className="p-5">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-[16px] font-bold">Withdraw Funds</h2>
+              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {doneMessage ? (
+              <div className="py-6 flex flex-col items-center text-center gap-3">
+                <CheckCircle2 className="w-10 h-10 text-[#0095FF]" />
+                <p className="text-[14px] font-semibold">{doneMessage}</p>
+                <button
+                  onClick={closeAndReset}
+                  className="mt-2 px-5 py-2 rounded-[6px] bg-[#0095FF] font-bold text-[13px] cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <>
+                <p className="text-[12.5px] text-[#8E96B0] mb-3">
+                  Available Live Balance:{' '}
+                  <span className="text-white font-bold tabular-nums">
+                    {fromCfg.symbol}{liveBalance.toFixed(2)}
+                  </span>
+                </p>
+                <input
+                  type="number"
+                  min={10}
+                  max={liveBalance}
+                  value={amountInput}
+                  onChange={(e) => setAmountInput(e.target.value)}
+                  className="w-full h-[42px] px-3 rounded-[6px] bg-[#1C1F2D] border border-[#383F56] text-[15px] font-bold tabular-nums focus:outline-none focus:border-[#0095FF] mb-4"
+                />
+                <button
+                  onClick={() => {
+                    const n = Math.min(liveBalance, Math.max(10, Number(amountInput) || 50));
+                    onWithdraw(n);
+                    setDoneMessage(`Withdrawal request for ${fromCfg.symbol}${n.toFixed(2)} submitted.`);
+                  }}
+                  className="w-full h-[42px] rounded-[6px] bg-[#454D66] hover:bg-[#525B78] font-bold text-[14px] cursor-pointer"
+                >
+                  Request Withdrawal
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Notifications Modal */}
+        {modal.type === 'notifications' && (
+          <div className="p-5">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-[#0095FF]" />
+                <h2 className="text-[15px] font-bold">Platform Notifications</h2>
+              </div>
+              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="max-h-[280px] overflow-y-auto dark-scroll flex flex-col gap-2 mb-3">
+              {alerts.map((al) => (
+                <div
+                  key={al.id}
+                  className="p-2.5 rounded-[6px] bg-[#1C1F2D] border border-[#32384E] flex items-center justify-between text-[12px]"
+                >
+                  <span className="font-semibold">Price Alert Set: {al.symbol}</span>
+                  <span className="font-mono-num text-[#0095FF] font-bold">{al.price}</span>
+                </div>
+              ))}
+              <div className="p-2.5 rounded-[6px] bg-[#1C1F2D] border border-[#32384E] text-[12px]">
+                <div className="font-bold text-white">USD/BDT (OTC) Payout Boosted</div>
+                <div className="text-[#8E96B0] mt-0.5">Payout increased to 95% for active traders.</div>
+              </div>
+              <div className="p-2.5 rounded-[6px] bg-[#1C1F2D] border border-[#32384E] text-[12px]">
+                <div className="font-bold text-white">Trader of the Year 2026</div>
+                <div className="text-[#8E96B0] mt-0.5">Seasonal tournament leaderboard is now live.</div>
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                onClearNotifications();
+                closeAndReset();
+              }}
+              className="w-full h-[36px] rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] text-[12.5px] font-bold cursor-pointer"
+            >
+              Mark all as read
+            </button>
+          </div>
+        )}
+
+        {/* Pair Information Modal */}
+        {modal.type === 'pairInfo' && (
+          <div className="p-5">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2.5">
+                <img
+                  src={activePair.largeIcon ?? activePair.icon}
+                  alt={activePair.symbol}
+                  className="w-6 h-6 object-contain"
+                />
+                <h2 className="text-[16px] font-bold">{activePair.symbol}</h2>
+              </div>
+              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-2.5 text-[13px]">
+              <div className="flex justify-between py-1.5 border-b border-[#32384E]">
+                <span className="text-[#8E96B0]">Current Rate</span>
+                <span className="font-mono-num font-bold">{currentPrice.toFixed(activePair.decimals)}</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-[#32384E]">
+                <span className="text-[#8E96B0]">Profitability</span>
+                <span className="font-bold text-[#F5A623] tabular-nums">{activePair.payout}%</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-[#32384E]">
+                <span className="text-[#8E96B0]">Market Type</span>
+                <span className="font-semibold">{activePair.isOtc ? 'OTC 24/7 Quote' : 'Interbank Spot'}</span>
+              </div>
+              <div className="flex justify-between py-1.5">
+                <span className="text-[#8E96B0]">Min / Max Trade</span>
+                <span className="font-mono-num font-semibold">$1 — $1,000</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Sidebar Feature Modals */}
+        {modal.type === 'sidebar' && (
+          <div className="p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[16px] font-bold uppercase tracking-wide">
+                {modal.section === 'trader2026'
+                  ? 'Trader of the Year 2026'
+                  : modal.section === 'joinus'
+                  ? 'Join QUOTEX PRO Community'
+                  : modal.section}
+              </h2>
+              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {modal.section === 'trader2026' && (
+              <div className="flex flex-col items-center text-center gap-3 py-2">
+                <img
+                  src="/assets/icons/trader_2026.png"
+                  alt="Trader of the Year 2026"
+                  className="w-[96px] rounded-[10px] border border-[#3B4258]"
+                />
+                <p className="text-[13px] text-[#C4CBE0] leading-relaxed">
+                  Compete across 1-minute sessions on <span className="font-bold text-white">QUOTEX PRO</span> to climb the 2026 seasonal championship standings.
+                </p>
+              </div>
+            )}
+
+            {modal.section === 'tournaments' && (
+              <div className="space-y-2.5 text-[13px]">
+                {[
+                  ['Daily Sprint Cup', '$5,000 Prize Pool', 'Free Entry'],
+                  ['Weekend OTC Masters', '$15,000 Prize Pool', '$10 Entry'],
+                  ['Pro Scalper Arena', '$25,000 Prize Pool', '$25 Entry'],
+                  ['QUOTEX PRO Championship', '$100,000 Prize Pool', 'Qualified'],
+                ].map(([name, prize, entry]) => (
+                  <div
+                    key={name}
+                    className="p-3 rounded-[6px] bg-[#1C1F2D] border border-[#32384E] flex items-center justify-between"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Trophy className="w-4 h-4 text-[#F5A623]" />
+                      <div>
+                        <div className="font-bold text-white">{name}</div>
+                        <div className="text-[11px] text-[#8E96B0]">{prize}</div>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-bold text-[#0095FF]">{entry}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {modal.section === 'market' && (
+              <div className="space-y-2.5 text-[13px]">
+                {[
+                  ['Risk-Free Trade $10', 'Protect one losing trade', '1,200 pts'],
+                  ['+3% Payout Booster (24h)', 'Boost asset returns', '2,500 pts'],
+                  ['Cashback 10% Weekly', 'Automatic rebate', '4,000 pts'],
+                  ['VIP Signal Pack', 'Live momentum alerts', '5,500 pts'],
+                ].map(([title, desc, cost]) => (
+                  <div
+                    key={title}
+                    className="p-3 rounded-[6px] bg-[#1C1F2D] border border-[#32384E] flex items-center justify-between"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Sparkles className="w-4 h-4 text-[#0095FF]" />
+                      <div>
+                        <div className="font-bold text-white">{title}</div>
+                        <div className="text-[11px] text-[#8E96B0]">{desc}</div>
+                      </div>
+                    </div>
+                    <span className="text-[11.5px] font-bold text-[#0FAF59]">{cost}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {modal.section === 'account' && (
+              <div className="space-y-2.5 text-[13px]">
+                <div className="p-3 rounded-[6px] bg-[#1C1F2D] border border-[#32384E] flex items-center gap-3">
+                  <ShieldCheck className="w-5 h-5 text-[#0FAF59]" />
+                  <div>
+                    <div className="font-bold">Verified Trader Profile</div>
+                    <div className="text-[11.5px] text-[#8E96B0]">quotexpro@support.mail</div>
+                    <div className="text-[11.5px] text-[#0FAF59] font-semibold mt-0.5 tabular-nums">
+                      Live Balance: {fromCfg.symbol}{liveBalance.toFixed(2)} ({accountCurrency})
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {(modal.section === 'support' || modal.section === 'help' || modal.section === 'joinus' || modal.section === 'more' || modal.section === 'settings') && (
+              <div className="p-3.5 rounded-[6px] bg-[#1C1F2D] border border-[#32384E] flex items-start gap-3 text-[13px] text-[#C4CBE0]">
+                <MessageSquare className="w-5 h-5 text-[#0FAF59] shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-white mb-1">QUOTEX PRO Desk</div>
+                  <p className="leading-relaxed">
+                    Chart controls: drag in any direction (up, down, left, right) to pan smoothly, pinch/scroll or use - / + to zoom, and double-click to return to the live 1-minute candle.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <button
+              onClick={closeAndReset}
+              className="mt-4 w-full h-[38px] rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] font-bold text-[13px] cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        )}
+
+        {/* Transactions Modal */}
+        {modal.type === 'transactions' && (
+          <div className="p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-bold">Transactions History</h2>
+              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3 rounded-[6px] bg-[#1C1F2D] border border-[#32384E] flex items-center justify-between text-[12.5px] mb-2">
+              <div>
+                <div className="font-bold text-white">Live Account Opening Balance</div>
+                <div className="text-[11px] text-[#8E96B0]">quotexpro@support.mail</div>
+              </div>
+              <span className="font-mono-num font-bold text-[#0FAF59]">+{fromCfg.symbol}{liveBalance.toFixed(2)}</span>
+            </div>
+            <button
+              onClick={closeAndReset}
+              className="mt-3 w-full h-[36px] rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] font-bold text-[12.5px] cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        )}
+
+        {/* About Us Modal */}
+        {modal.type === 'about' && (
+          <div className="p-5">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <img src="/assets/icons/logo_mark.png" alt="QUOTEX PRO" className="w-5 h-5 object-contain" />
+                <h2 className="text-[15px] font-bold">About QUOTEX PRO</h2>
+              </div>
+              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-[13px] text-[#C4CBE0] leading-relaxed mb-3">
+              QUOTEX PRO is a high-speed digital options web trading terminal built for real-time 1-minute chart execution, multi-pair OTC monitoring, and instant order tracking.
+            </p>
+            <div className="text-[12px] text-[#8E96B0] mb-4">Support: quotexpro@support.mail</div>
+            <button
+              onClick={closeAndReset}
+              className="w-full h-[36px] rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] font-bold text-[12.5px] cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        )}
+
+        {/* Logout Confirmation Modal */}
+        {modal.type === 'logout' && (
+          <div className="p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-bold">Sign Out</h2>
+              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-[13px] text-[#C4CBE0] mb-4">
+              You are currently signed in as <span className="text-white font-semibold">quotexpro@support.mail</span>. Stay connected to keep trading on QUOTEX PRO.
+            </p>
+            <div className="flex gap-2">
+              <button
+                onClick={closeAndReset}
+                className="flex-1 h-[36px] rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] font-bold text-[12.5px] cursor-pointer"
+              >
+                Stay Signed In
+              </button>
+              <button
+                onClick={closeAndReset}
+                className="flex-1 h-[36px] rounded-[6px] bg-[#DE4A3F] hover:bg-[#EC5543] font-bold text-[12.5px] cursor-pointer"
+              >
+                Confirm Logout
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Exchange Form Modal (exact replica of uploaded Currency Exchange screenshots) */}
+        {modal.type === 'exchangeCurrency' && (
+          <div className="p-6 relative select-none" onClick={() => setCurrencyMenuOpen(false)}>
+            <div className="flex items-center justify-between mb-6">
+              <h2 className="text-[17px] font-bold text-white">Exchange Form</h2>
+              <button
+                type="button"
+                onClick={closeAndReset}
+                aria-label="Close Exchange Form"
+                className="text-[#8E96B0] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Currency Selectors Row */}
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+              {/* My Currency (read-only) */}
+              <div className="relative pt-1.5">
+                <span className="absolute left-3 top-0 px-1 bg-[#242838] text-[10.5px] font-medium text-[#7D859F] z-10 leading-none">
+                  My Currency:
+                </span>
+                <div className="h-[44px] rounded-[5px] border border-[#3E455C] px-3 flex items-center gap-2.5 bg-[#242838]">
+                  <img
+                    src={fromCfg.flag}
+                    alt={fromCfg.code}
+                    className="w-[22px] h-[22px] rounded-full object-contain shrink-0"
+                  />
+                  <span className="text-[13.5px] font-bold text-white">{fromCfg.code}</span>
+                </div>
+              </div>
+
+              <div className="w-[1px] h-[44px] mt-1.5 bg-[#363D52]" />
+
+              {/* New Currency Custom Dropdown */}
+              <div className="relative pt-1.5" onClick={(e) => e.stopPropagation()}>
+                <span className="absolute left-3 top-0 px-1 bg-[#242838] text-[10.5px] font-medium text-[#7D859F] z-10 leading-none">
+                  New Currency:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCurrencyMenuOpen((v) => !v)}
+                  className={`w-full h-[44px] rounded-[5px] border px-3 flex items-center justify-between bg-[#242838] transition-colors cursor-pointer ${
+                    currencyMenuOpen
+                      ? 'border-[#9BA3BC]'
+                      : 'border-[#3E455C] hover:border-[#5D6687]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src={toCfg.flag}
+                      alt={toCfg.code}
+                      className="w-[22px] h-[22px] rounded-full object-contain shrink-0"
+                    />
+                    <span className="text-[13.5px] font-bold text-white">{toCfg.code}</span>
+                  </div>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[#9BA3BC] transition-transform ${
+                      currencyMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {currencyMenuOpen && (
+                  <div className="absolute left-0 right-0 top-[56px] bg-[#2B3042] border border-[#3E455C] rounded-[5px] shadow-[0_18px_40px_rgba(0,0,0,0.75)] max-h-[246px] overflow-y-auto dark-scroll z-30">
+                    {availableTargets.map((cur) => {
+                      const isSelected = cur.code === targetCurrency;
+                      return (
+                        <button
+                          key={cur.code}
+                          type="button"
+                          onClick={() => {
+                            setTargetCurrency(cur.code);
+                            setCurrencyMenuOpen(false);
+                          }}
+                          className={`w-full h-[49px] px-3.5 flex items-center gap-3 border-b border-[#363D54] last:border-b-0 transition-colors cursor-pointer ${
+                            isSelected ? 'bg-[#32384E]' : 'hover:bg-[#353C54]'
+                          }`}
+                        >
+                          <img
+                            src={cur.flag}
+                            alt={cur.code}
+                            className="w-[22px] h-[22px] rounded-full object-contain shrink-0"
+                          />
+                          <span
+                            className={`text-[13.5px] font-bold ${
+                              isSelected ? 'text-[#7D859F]' : 'text-white'
+                            }`}
+                          >
+                            {cur.code}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Exchange Preview Middle Graphic */}
+            <div className="flex items-center justify-center gap-3.5 sm:gap-4 mt-7">
+              <div className="text-right min-w-[96px]">
+                <div className="text-[11px] text-[#7D859F]">You are exchanging:</div>
+                <div className="text-[14.5px] font-extrabold text-white tabular-nums mt-0.5">
+                  {liveBalance.toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{' '}
+                  {fromCfg.code}
+                </div>
+              </div>
+
+              <div className="w-[38px] h-[38px] rounded-full bg-[#E64D3D] flex items-center justify-center text-white text-[17px] font-bold shrink-0 shadow-sm">
+                {fromCfg.symbol}
+              </div>
+
+              <ArrowRight className="w-5 h-5 text-[#7D859F] shrink-0 stroke-[1.6]" />
+
+              <div className="w-[38px] h-[38px] rounded-full bg-[#0095FF] flex items-center justify-center text-white text-[17px] font-bold shrink-0 shadow-sm">
+                {toCfg.symbol}
+              </div>
+
+              <div className="text-left min-w-[96px]">
+                <div className="text-[11px] text-[#7D859F]">You will receive:</div>
+                <div className="text-[14.5px] font-extrabold text-white tabular-nums mt-0.5">
+                  {exchangeReceiveAmount.toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{' '}
+                  {toCfg.code}
+                </div>
+              </div>
+            </div>
+
+            {/* Fee & Rate Note */}
+            <div className="text-center text-[11.5px] text-[#7D859F] mt-5 tabular-nums">
+              Exchange Fee: 3%. 1 {fromCfg.code} ={' '}
+              {exchangeRate >= 100
+                ? exchangeRate.toFixed(0)
+                : exchangeRate.toFixed(2)}{' '}
+              {toCfg.code}
+            </div>
+
+            {/* Action Buttons */}
+            <div className="grid grid-cols-2 gap-3 mt-5">
+              <button
+                type="button"
+                onClick={() => {
+                  onExchangeCurrency(targetCurrency);
+                  closeAndReset();
+                }}
+                className="h-[40px] rounded-[5px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.985] transition-all text-white text-[13px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-4 h-4 stroke-[2.8]" />
+                <span>Yes, proceed</span>
+              </button>
+              <button
+                type="button"
+                onClick={closeAndReset}
+                className="h-[40px] rounded-[5px] bg-[#3E4352] hover:bg-[#4B5163] active:scale-[0.985] transition-all text-white text-[13px] font-bold flex items-center justify-center cursor-pointer"
+              >
+                No, go back
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Live Account Daily Stop-Loss Limit Modal */}
+        {modal.type === 'dailyLimit' && (
+          <div className="p-5 select-none">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-[#0095FF]" />
+                <h2 className="text-[15.5px] font-bold">Live Daily Stop-Loss Limit</h2>
+              </div>
+              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-[12px] text-[#8E96B0] leading-relaxed mb-4">
+              Set the maximum daily net loss allowed on your Live Account. Once reached, new Live trades are paused automatically to protect your capital.
+            </p>
+
+            <div className="grid grid-cols-4 gap-2 mb-3">
+              {['50', '100', '250', '500'].map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setLimitInput(val)}
+                  className={`py-2 rounded-[5px] text-[12.5px] font-bold tabular-nums border cursor-pointer ${
+                    limitInput === val
+                      ? 'bg-[#0095FF]/20 border-[#0095FF] text-[#0095FF]'
+                      : 'bg-[#1C1F2D] border-[#343B52] text-[#D6DBE8] hover:border-[#4B5575]'
+                  }`}
+                >
+                  {fromCfg.symbol}{val}
+                </button>
+              ))}
+            </div>
+
+            <label className="block text-[11px] text-[#8E96B0] mb-1">
+              Daily Loss Limit ({accountCurrency})
+            </label>
+            <input
+              type="number"
+              min={5}
+              value={limitInput}
+              onChange={(e) => setLimitInput(e.target.value)}
+              className="w-full h-[40px] px-3 rounded-[6px] bg-[#1C1F2D] border border-[#383F56] text-[14.5px] font-bold tabular-nums focus:outline-none focus:border-[#0095FF] mb-3"
+            />
+
+            <div className="text-[11.5px] text-[#8E96B0] mb-4 flex items-center justify-between">
+              <span>Today&apos;s Live Net Loss:</span>
+              <span className="font-bold text-white tabular-nums">
+                {fromCfg.symbol}{dailyNetLoss.toFixed(2)}
+              </span>
+            </div>
+
+            <div className="flex gap-2">
+              {dailyLossLimit !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetDailyLimit(null);
+                    closeAndReset();
+                  }}
+                  className="px-4 h-[38px] rounded-[6px] bg-[#363D52] hover:bg-[#444C66] text-[12.5px] font-bold cursor-pointer"
+                >
+                  Remove Limit
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const n = Math.max(5, Number(limitInput) || 100);
+                  onSetDailyLimit(Number(n.toFixed(2)));
+                  closeAndReset();
+                }}
+                className="flex-1 h-[38px] rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] text-[13px] font-bold cursor-pointer"
+              >
+                Save Daily Limit
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

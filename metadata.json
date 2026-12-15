@@ -1,0 +1,6 @@
+{
+  "name": "QUOTEX PRO",
+  "description": "QUOTEX PRO — Web Trading Platform with interactive real-time candlestick charting and multi-asset execution.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
