@@ -11,6 +11,20 @@
     background-color: #1c1f2d;
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
+
+  html:fullscreen,
+  html:-webkit-full-screen,
+  body:fullscreen,
+  body:-webkit-full-screen,
+  #root:fullscreen,
+  #root:-webkit-full-screen {
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
 }
 
 .tabular-nums {
@@ -42,4 +56,216 @@
 .dark-scroll::-webkit-scrollbar-thumb {
   background: #353c54;
   border-radius: 9999px;
+}
+
+/* ============================================================================
+   GLOBAL THEME MODES (Light Mode & Twilight)
+   Full Night ('night') uses the exact default styles with zero overrides.
+   ============================================================================ */
+
+/* --- LIGHT MODE --- */
+[data-theme="light"] {
+  background-color: #f4f6fa !important;
+  color: #1c1f2d !important;
+}
+
+[data-theme="light"] .bg-\[\#1C1F2D\],
+[data-theme="light"] .bg-\[\#1c1f2d\],
+[data-theme="light"] .bg-\[\#1E2231\],
+[data-theme="light"] .bg-\[\#212534\],
+[data-theme="light"] .bg-\[\#202432\],
+[data-theme="light"] .bg-\[\#1F2433\],
+[data-theme="light"] .bg-\[\#181B26\],
+[data-theme="light"] .bg-\[\#161925\],
+[data-theme="light"] .bg-\[\#1A1D29\],
+[data-theme="light"] .bg-\[\#171A26\],
+[data-theme="light"] .bg-\[\#0A0C12\] {
+  background-color: #ffffff !important;
+}
+
+[data-theme="light"] .bg-\[\#2B3040\],
+[data-theme="light"] .bg-\[\#282D3E\],
+[data-theme="light"] .bg-\[\#252A3C\],
+[data-theme="light"] .bg-\[\#262B3D\],
+[data-theme="light"] .bg-\[\#262C3E\],
+[data-theme="light"] .bg-\[\#272C3F\],
+[data-theme="light"] .bg-\[\#272D40\],
+[data-theme="light"] .bg-\[\#24293A\],
+[data-theme="light"] .bg-\[\#303140\],
+[data-theme="light"] .bg-\[\#32394E\],
+[data-theme="light"] .bg-\[\#363C51\],
+[data-theme="light"] .bg-\[\#3A4155\],
+[data-theme="light"] .bg-\[\#454D66\],
+[data-theme="light"] .bg-\[\#494F65\],
+[data-theme="light"] .bg-\[\#1F273B\],
+[data-theme="light"] .bg-\[\#24293B\],
+[data-theme="light"] .bg-\[\#4A5062\] {
+  background-color: #ffffff !important;
+  border: 1px solid #d5dce9 !important;
+}
+
+[data-theme="light"] .bg-\[\#282D3F\]\/95,
+[data-theme="light"] .bg-\[\#262B3D\]\/95,
+[data-theme="light"] .bg-\[\#2D3346\]\/95,
+[data-theme="light"] .bg-\[\#282E40\]\/95 {
+  background-color: #edf1f7 !important;
+}
+
+[data-theme="light"] .bg-\[\#000000\] {
+  background-color: #ffffff !important;
+  box-shadow: 0 1px 4px rgba(28, 31, 45, 0.12), inset 0 0 0 1px #cfd7e6;
+}
+
+[data-theme="light"] .border-\[\#262B3D\],
+[data-theme="light"] .border-\[\#2C3144\],
+[data-theme="light"] .border-\[\#2F364B\],
+[data-theme="light"] .border-\[\#2F364C\],
+[data-theme="light"] .border-\[\#2E3448\],
+[data-theme="light"] .border-\[\#2E354A\],
+[data-theme="light"] .border-\[\#31384D\],
+[data-theme="light"] .border-\[\#32384E\],
+[data-theme="light"] .border-\[\#32384F\],
+[data-theme="light"] .border-\[\#333B52\],
+[data-theme="light"] .border-\[\#343B50\],
+[data-theme="light"] .border-\[\#353C54\],
+[data-theme="light"] .border-\[\#363D54\],
+[data-theme="light"] .border-\[\#384058\],
+[data-theme="light"] .border-\[\#384463\],
+[data-theme="light"] .border-\[\#3A4159\],
+[data-theme="light"] .border-\[\#3B4258\],
+[data-theme="light"] .border-\[\#252A3B\],
+[data-theme="light"] .border-\[\#383F56\],
+[data-theme="light"] .border-\[\#333642\] {
+  border-color: #dce2ee !important;
+}
+
+[data-theme="light"] .text-white,
+[data-theme="light"] .text-\[\#E4E7F0\],
+[data-theme="light"] .text-\[\#E8ECF7\],
+[data-theme="light"] .text-\[\#D6DBE8\],
+[data-theme="light"] .text-\[\#C4CBE0\],
+[data-theme="light"] .text-\[\#B6BED4\],
+[data-theme="light"] .text-\[\#AEB6CC\] {
+  color: #1c1f2d !important;
+}
+
+[data-theme="light"] .text-\[\#9BA3BC\],
+[data-theme="light"] .text-\[\#8E96B0\],
+[data-theme="light"] .text-\[\#7D859F\],
+[data-theme="light"] .text-\[\#78809B\],
+[data-theme="light"] .text-\[\#687089\],
+[data-theme="light"] .text-\[\#6D758F\] {
+  color: #5b6580 !important;
+}
+
+/* Preserve bright white text inside colored action buttons & badges */
+[data-theme="light"] .bg-\[\#0095FF\],
+[data-theme="light"] .bg-\[\#0095FF\] *,
+[data-theme="light"] .bg-\[\#0FAF59\],
+[data-theme="light"] .bg-\[\#0FAF59\] *,
+[data-theme="light"] .bg-\[\#EC5543\],
+[data-theme="light"] .bg-\[\#EC5543\] *,
+[data-theme="light"] .bg-\[\#E64D3D\],
+[data-theme="light"] .bg-\[\#E64D3D\] *,
+[data-theme="light"] .bg-\[\#DB4635\],
+[data-theme="light"] .bg-\[\#DB4635\] *,
+[data-theme="light"] .keep-light-text,
+[data-theme="light"] .keep-light-text * {
+  color: #ffffff !important;
+}
+
+[data-theme="light"] .bg-\[\#0095FF\] .bg-white.text-\[\#0095FF\] {
+  color: #0095ff !important;
+}
+
+/* Invert monochrome white PNG icons on light surfaces so they stay crisp & visible */
+[data-theme="light"] .theme-invert-icon {
+  filter: brightness(0.22) contrast(1.2);
+}
+[data-theme="light"] .bg-\[\#0095FF\] .theme-invert-icon,
+[data-theme="light"] .bg-\[\#0FAF59\] .theme-invert-icon {
+  filter: none;
+}
+
+[data-theme="light"] .dark-scroll::-webkit-scrollbar-track {
+  background: #f1f4f9;
+}
+[data-theme="light"] .dark-scroll::-webkit-scrollbar-thumb {
+  background: #c5cde0;
+}
+
+/* --- TWILIGHT MODE (Dusk Indigo-Slate Atmosphere) --- */
+[data-theme="twilight"] {
+  background-color: #232a3e !important;
+  color: #f0f4ff !important;
+}
+
+[data-theme="twilight"] .bg-\[\#1C1F2D\],
+[data-theme="twilight"] .bg-\[\#1c1f2d\],
+[data-theme="twilight"] .bg-\[\#1E2231\],
+[data-theme="twilight"] .bg-\[\#212534\],
+[data-theme="twilight"] .bg-\[\#202432\],
+[data-theme="twilight"] .bg-\[\#1F2433\],
+[data-theme="twilight"] .bg-\[\#181B26\],
+[data-theme="twilight"] .bg-\[\#161925\],
+[data-theme="twilight"] .bg-\[\#1A1D29\],
+[data-theme="twilight"] .bg-\[\#171A26\] {
+  background-color: #262e45 !important;
+}
+
+[data-theme="twilight"] .bg-\[\#2B3040\],
+[data-theme="twilight"] .bg-\[\#282D3E\],
+[data-theme="twilight"] .bg-\[\#252A3C\],
+[data-theme="twilight"] .bg-\[\#262B3D\],
+[data-theme="twilight"] .bg-\[\#262C3E\],
+[data-theme="twilight"] .bg-\[\#272C3F\],
+[data-theme="twilight"] .bg-\[\#272D40\],
+[data-theme="twilight"] .bg-\[\#24293A\],
+[data-theme="twilight"] .bg-\[\#303140\],
+[data-theme="twilight"] .bg-\[\#32394E\],
+[data-theme="twilight"] .bg-\[\#363C51\],
+[data-theme="twilight"] .bg-\[\#3A4155\],
+[data-theme="twilight"] .bg-\[\#454D66\],
+[data-theme="twilight"] .bg-\[\#494F65\],
+[data-theme="twilight"] .bg-\[\#1F273B\],
+[data-theme="twilight"] .bg-\[\#24293B\],
+[data-theme="twilight"] .bg-\[\#4A5062\] {
+  background-color: #3f4b6e !important;
+}
+
+[data-theme="twilight"] .bg-\[\#282D3F\]\/95,
+[data-theme="twilight"] .bg-\[\#262B3D\]\/95,
+[data-theme="twilight"] .bg-\[\#2D3346\]\/95,
+[data-theme="twilight"] .bg-\[\#282E40\]\/95 {
+  background-color: #343f5c !important;
+}
+
+[data-theme="twilight"] .bg-\[\#000000\] {
+  background-color: #192033 !important;
+}
+
+[data-theme="twilight"] .bg-\[\#0A0C12\] {
+  background-color: #1b2236 !important;
+}
+
+[data-theme="twilight"] .border-\[\#262B3D\],
+[data-theme="twilight"] .border-\[\#2C3144\],
+[data-theme="twilight"] .border-\[\#2F364B\],
+[data-theme="twilight"] .border-\[\#2F364C\],
+[data-theme="twilight"] .border-\[\#2E3448\],
+[data-theme="twilight"] .border-\[\#31384D\],
+[data-theme="twilight"] .border-\[\#32384E\],
+[data-theme="twilight"] .border-\[\#353C54\],
+[data-theme="twilight"] .border-\[\#384058\],
+[data-theme="twilight"] .border-\[\#384463\],
+[data-theme="twilight"] .border-\[\#3A4159\],
+[data-theme="twilight"] .border-\[\#3B4258\] {
+  border-color: #424e70 !important;
+}
+
+[data-theme="twilight"] .dark-scroll::-webkit-scrollbar-track {
+  background: #232a3e;
+}
+[data-theme="twilight"] .dark-scroll::-webkit-scrollbar-thumb {
+  background: #465378;
 }

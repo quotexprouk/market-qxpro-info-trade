@@ -1,4 +1,5 @@
 import React from 'react';
+import { useSettings } from '../context/SettingsContext';
 
 export type SidebarSection =
   | 'trade'
@@ -11,11 +12,14 @@ export type SidebarSection =
   | 'trader2026'
   | 'joinus'
   | 'help'
-  | 'settings';
+  | 'settings'
+  | 'vipIndicators'
+  | 'vipMembers';
 
 interface LeftSidebarProps {
   collapsed: boolean;
   activeSection: SidebarSection;
+  settingsOpen?: boolean;
   soundMuted: boolean;
   isFullscreen: boolean;
   onSelectSection: (section: SidebarSection) => void;
@@ -27,6 +31,7 @@ interface LeftSidebarProps {
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   collapsed,
   activeSection,
+  settingsOpen,
   soundMuted,
   isFullscreen,
   onSelectSection,
@@ -34,6 +39,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onToggleMute,
   onToggleFullscreen,
 }) => {
+  const { t } = useSettings();
   if (collapsed) {
     return null;
   }
@@ -54,10 +60,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           <img
             src="/assets/icons/icon_trade.png"
             alt="Trade"
-            className="w-[19px] h-[17px] [@media(min-height:860px)]:w-[21px] [@media(min-height:860px)]:h-[19px] object-contain"
+            className="w-[19px] h-[17px] [@media(min-height:860px)]:w-[21px] [@media(min-height:860px)]:h-[19px] object-contain theme-invert-icon"
           />
           <span className="text-[9px] sm:text-[9.5px] font-bold tracking-[0.04em] leading-none">
-            TRADE
+            {t('navTrade')}
           </span>
         </button>
 
@@ -73,10 +79,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           <img
             src="/assets/icons/icon_support.png"
             alt="Support"
-            className="w-[18px] h-[18px] [@media(min-height:860px)]:w-[19px] [@media(min-height:860px)]:h-[19px] object-contain"
+            className="w-[18px] h-[18px] [@media(min-height:860px)]:w-[19px] [@media(min-height:860px)]:h-[19px] object-contain theme-invert-icon"
           />
           <span className="text-[9px] sm:text-[9.5px] font-bold tracking-[0.03em] leading-none">
-            SUPPORT
+            {t('navSupport')}
           </span>
         </button>
 
@@ -92,10 +98,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           <img
             src="/assets/icons/icon_account.png"
             alt="Account"
-            className="w-[18px] h-[18px] [@media(min-height:860px)]:w-[19px] [@media(min-height:860px)]:h-[19px] object-contain"
+            className="w-[18px] h-[18px] [@media(min-height:860px)]:w-[19px] [@media(min-height:860px)]:h-[19px] object-contain theme-invert-icon"
           />
           <span className="text-[9px] sm:text-[9.5px] font-bold tracking-[0.03em] leading-none">
-            ACCOUNT
+            {t('navAccount')}
           </span>
         </button>
 
@@ -120,12 +126,18 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           <img
             src="/assets/icons/icon_tournaments.png"
             alt="Tournaments"
-            className="w-[19px] h-[18px] [@media(min-height:860px)]:w-[21px] [@media(min-height:860px)]:h-[20px] object-contain"
+            className="w-[19px] h-[18px] [@media(min-height:860px)]:w-[21px] [@media(min-height:860px)]:h-[20px] object-contain theme-invert-icon"
           />
-          <span className="text-[8.5px] sm:text-[9px] font-bold tracking-[0.02em] leading-[1.15] text-center">
-            TOURNA-
-            <br />
-            MENTS
+          <span className="text-[8.5px] sm:text-[9px] font-bold tracking-[0.02em] leading-[1.15] text-center break-words max-w-[54px]">
+            {t('navTournaments') === 'TOURNAMENTS' ? (
+              <>
+                TOURNA-
+                <br />
+                MENTS
+              </>
+            ) : (
+              t('navTournaments')
+            )}
           </span>
         </button>
 
@@ -150,10 +162,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           <img
             src="/assets/icons/icon_market.png"
             alt="Market"
-            className="w-[19px] h-[19px] [@media(min-height:860px)]:w-[21px] [@media(min-height:860px)]:h-[21px] object-contain"
+            className="w-[19px] h-[19px] [@media(min-height:860px)]:w-[21px] [@media(min-height:860px)]:h-[21px] object-contain theme-invert-icon"
           />
           <span className="text-[9px] sm:text-[9.5px] font-bold tracking-[0.03em] leading-none">
-            MARKET
+            {t('navMarket')}
           </span>
         </button>
 
@@ -169,10 +181,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           <img
             src="/assets/icons/icon_more.png"
             alt="More"
-            className="w-[18px] h-[7px] [@media(min-height:860px)]:w-[20px] [@media(min-height:860px)]:h-[8px] object-contain my-0.5"
+            className="w-[18px] h-[7px] [@media(min-height:860px)]:w-[20px] [@media(min-height:860px)]:h-[8px] object-contain my-0.5 theme-invert-icon"
           />
           <span className="text-[9px] sm:text-[9.5px] font-bold tracking-[0.03em] leading-none">
-            MORE
+            {t('navMore')}
           </span>
         </button>
 
@@ -195,14 +207,22 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         {/* 2x2 utility icons */}
         <div className="grid grid-cols-2 gap-x-2.5 gap-y-1.5 [@media(min-height:860px)]:gap-x-3 [@media(min-height:860px)]:gap-y-2.5 items-center justify-items-center">
           <button
+            type="button"
             onClick={onToggleFullscreen}
-            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-            className="w-[22px] h-[22px] flex items-center justify-center opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
+            title={isFullscreen ? 'Restore screen' : 'Fullscreen'}
+            aria-pressed={isFullscreen}
+            className={`w-[22px] h-[22px] rounded-[4px] flex items-center justify-center transition-all cursor-pointer ${
+              isFullscreen
+                ? 'opacity-100 bg-[#0095FF] ring-1 ring-[#3DB1FF] shadow-sm'
+                : 'opacity-70 hover:opacity-100'
+            }`}
           >
             <img
               src="/assets/icons/icon_expand.png"
               alt="Fullscreen"
-              className="w-[15px] h-[15px] object-contain"
+              className={`w-[15px] h-[15px] object-contain ${
+                isFullscreen ? 'brightness-125' : 'theme-invert-icon'
+              }`}
             />
           </button>
 
@@ -214,19 +234,23 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             <img
               src="/assets/icons/icon_collapse.png"
               alt="Collapse"
-              className="w-[16px] h-[15px] object-contain"
+              className="w-[16px] h-[15px] object-contain theme-invert-icon"
             />
           </button>
 
           <button
             onClick={() => onSelectSection('settings')}
             title="Platform settings"
-            className="w-[22px] h-[22px] flex items-center justify-center opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
+            className={`w-[22px] h-[22px] rounded-[4px] flex items-center justify-center transition-opacity cursor-pointer ${
+              settingsOpen
+                ? 'opacity-100 bg-[#0095FF]/20 ring-1 ring-[#0095FF]'
+                : 'opacity-70 hover:opacity-100'
+            }`}
           >
             <img
               src="/assets/icons/icon_settings.png"
               alt="Settings"
-              className="w-[16px] h-[16px] object-contain"
+              className="w-[16px] h-[16px] object-contain theme-invert-icon"
             />
           </button>
 
@@ -240,7 +264,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             <img
               src="/assets/icons/icon_mute.png"
               alt="Audio"
-              className="w-[17px] h-[15px] object-contain"
+              className="w-[17px] h-[15px] object-contain theme-invert-icon"
             />
           </button>
         </div>
@@ -253,10 +277,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           <img
             src="/assets/icons/icon_joinus.png"
             alt="Join Us"
-            className="w-[18px] h-[15px] object-contain"
+            className="w-[18px] h-[15px] object-contain theme-invert-icon"
           />
           <span className="text-[9px] font-bold tracking-[0.04em] text-white leading-none">
-            JOIN US
+            {t('navJoinUs')}
           </span>
         </button>
 
@@ -271,7 +295,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             className="w-[16px] h-[16px] object-contain"
           />
           <span className="text-[10.5px] font-bold text-white leading-none">
-            Help
+            {t('navHelp')}
           </span>
         </button>
       </div>

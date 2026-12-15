@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ChevronDown, Clock, Minus, Plus, ArrowUp, ArrowDown } from 'lucide-react';
 import { AssetPair } from '../types/trading';
 import { SidebarSection } from './LeftSidebar';
+import { useSettings, formatTzHm } from '../context/SettingsContext';
 
 const MOBILE_TIME_PRESETS = [
   60, 120, 180, 240,
@@ -53,6 +54,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
   onPlaceTrade,
   onSelectSection,
 }) => {
+  const { settings, t } = useSettings();
   const [investPercentMode, setInvestPercentMode] = useState(false);
   const [timePickerOpen, setTimePickerOpen] = useState(false);
   const [timeEditing, setTimeEditing] = useState(false);
@@ -61,13 +63,6 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
   const payoutAmount = (investment * (1 + activePair.payout / 100)).toFixed(
     investment % 1 === 0 && (investment * activePair.payout) % 100 === 0 ? 0 : 2
   );
-
-  const formatClockTime = (ms: number) => {
-    const d = new Date(ms);
-    const hh = String(d.getUTCHours()).padStart(2, '0');
-    const mm = String(d.getUTCMinutes()).padStart(2, '0');
-    return `${hh}:${mm}`;
-  };
 
   const formatDuration = (sec: number) => {
     const s = Math.max(0, Math.floor(sec));
@@ -81,7 +76,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
   };
 
   const displayTime = timeAsClock
-    ? formatClockTime(expiryTimestampMs)
+    ? formatTzHm(expiryTimestampMs, settings.timezoneOffsetMin)
     : formatDuration(tradeDurationSec);
 
   const investPercent =
@@ -125,9 +120,12 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
       if (m) {
         const hh = Math.min(23, Math.max(0, parseInt(m[1], 10)));
         const mm = Math.min(59, Math.max(0, parseInt(m[2], 10)));
-        const nowD = new Date(utcNowMs);
-        let targetMs = Date.UTC(nowD.getUTCFullYear(), nowD.getUTCMonth(), nowD.getUTCDate(), hh, mm, 0);
-        if (targetMs <= utcNowMs + 4_000) targetMs += 86_400_000;
+        const tzMin = settings.timezoneOffsetMin;
+        const nowShifted = utcNowMs + tzMin * 60_000;
+        const nowD = new Date(nowShifted);
+        let targetShifted = Date.UTC(nowD.getUTCFullYear(), nowD.getUTCMonth(), nowD.getUTCDate(), hh, mm, 0);
+        if (targetShifted <= nowShifted + 4_000) targetShifted += 86_400_000;
+        const targetMs = targetShifted - tzMin * 60_000;
         const curMinOpen = Math.floor(utcNowMs / 60_000) * 60_000;
         onSetDurationSec(Math.max(60, Math.min(14400, Math.round((targetMs - curMinOpen) / 1000))));
         return;
@@ -148,11 +146,11 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
   const handleInvestStep = (dir: -1 | 1) => {
     if (investPercentMode) {
       const nextPct = Math.max(1, Math.min(100, investPercent + dir));
-      const nextAmt = Math.max(1, Math.round((accountBalance * nextPct) / 100));
+      const nextAmt = Math.max(1, Math.min(3000, Math.round((accountBalance * nextPct) / 100)));
       onChangeInvestment(nextAmt);
     } else {
       const step = investment >= 100 ? 10 : investment >= 20 ? 5 : 1;
-      onChangeInvestment(Math.max(1, investment + dir * step));
+      onChangeInvestment(Math.max(1, Math.min(3000, investment + dir * step)));
     }
   };
 
@@ -185,7 +183,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-[10.5px] font-bold tracking-[0.04em] text-[#0095FF]">
-              PENDING TRADE
+              {t('pendingTrade')}
             </span>
             <button
               type="button"
@@ -214,7 +212,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
           {/* Time Box */}
           <div className="relative pt-1.5" ref={timeBoxRef}>
             <span className="absolute left-3 top-0 px-1.5 bg-[#1C1F2D] text-[10.5px] font-semibold text-[#7A829C] z-10 leading-none">
-              Time
+              {t('timeLabel')}
             </span>
             <div
               onClick={() => setTimePickerOpen(true)}
@@ -271,7 +269,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                 className="px-1.5 bg-[#1C1F2D] text-[9px] font-bold tracking-[0.04em] text-[#0095FF] flex items-center gap-0.5 cursor-pointer"
               >
                 <Clock className="w-2.5 h-2.5" />
-                <span>SWITCH</span>
+                <span>{t('switchLabel')}</span>
               </button>
             </div>
 
@@ -281,7 +279,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                   {MOBILE_TIME_PRESETS.map((sec, idx) => {
                     const isLast = idx === MOBILE_TIME_PRESETS.length - 1;
                     const label = timeAsClock
-                      ? formatClockTime(curMinOpen + Math.round(sec / 60) * 60_000)
+                      ? formatTzHm(curMinOpen + Math.round(sec / 60) * 60_000, settings.timezoneOffsetMin)
                       : formatDuration(sec);
                     return (
                       <button
@@ -310,7 +308,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
           {/* Investment Box */}
           <div className="relative pt-1.5">
             <span className="absolute left-3 top-0 px-1.5 bg-[#1C1F2D] text-[10.5px] font-semibold text-[#7A829C] z-10 leading-none">
-              Investment
+              {t('investment')}
             </span>
             <div className="border border-[#383F56] rounded-[6px] h-[40px] px-2 flex items-center justify-between">
               <button
@@ -338,9 +336,11 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                     if (!Number.isNaN(n) && n > 0) {
                       if (investPercentMode) {
                         const pct = Math.max(1, Math.min(100, Math.round(n)));
-                        onChangeInvestment(Math.max(1, Math.round((accountBalance * pct) / 100)));
+                        onChangeInvestment(
+                          Math.max(1, Math.min(3000, Math.round((accountBalance * pct) / 100)))
+                        );
                       } else {
-                        onChangeInvestment(Math.min(100000, n));
+                        onChangeInvestment(Math.max(1, Math.min(3000, n)));
                       }
                     }
                   }}
@@ -349,6 +349,10 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                     const n = parseFloat(investDraft);
                     if (Number.isNaN(n) || n <= 0) {
                       setInvestDraft(investPercentMode ? String(investPercent) : String(investment));
+                    } else if (!investPercentMode) {
+                      const clamped = Math.max(1, Math.min(3000, Number(n.toFixed(2))));
+                      onChangeInvestment(clamped);
+                      setInvestDraft(String(clamped));
                     }
                   }}
                   aria-label="Mobile investment amount"
@@ -373,19 +377,31 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                 onClick={() => setInvestPercentMode((v) => !v)}
                 className="px-2 bg-[#1C1F2D] text-[9.5px] font-bold tracking-[0.04em] text-[#0095FF] cursor-pointer"
               >
-                SWITCH
+                {t('switchLabel')}
               </button>
             </div>
           </div>
         </div>
 
-        {/* Row 3: Payout */}
-        <div className="flex items-end justify-between text-[12px]">
-          <span className="text-[#8E96B0] font-medium">Payout</span>
-          <span className="flex-1 border-b border-dotted border-[#3E455C] mx-2 mb-[4px]" />
-          <span className="text-white font-bold tabular-nums text-[12.5px]">
-            {payoutAmount} {currencySymbol}
-          </span>
+        {/* Row 3: Payout & Investment */}
+        <div className="flex flex-col gap-1">
+          <div className="flex items-end justify-between text-[12px]">
+            <span className="text-[#8E96B0] font-medium">{t('payout')}</span>
+            <span className="flex-1 border-b border-dotted border-[#3E455C] mx-2 mb-[4px]" />
+            <span className="text-white font-bold tabular-nums text-[12px]">
+              {payoutAmount} {currencySymbol}
+            </span>
+          </div>
+          <div className="flex items-end justify-between text-[12px]">
+            <span className="text-[#8E96B0] font-medium">{t('investment')}</span>
+            <span className="flex-1 border-b border-dotted border-[#3E455C] mx-2 mb-[4px]" />
+            <span className="text-white font-bold tabular-nums text-[12px]">
+              {Math.abs(investment - Math.round(investment)) < 0.005
+                ? Math.round(investment)
+                : investment.toFixed(2)}{' '}
+              {currencySymbol}
+            </span>
+          </div>
         </div>
 
         {/* Row 4: Side-by-side Buy & Sell */}
@@ -396,8 +412,8 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             onClick={() => onPlaceTrade('buy')}
             className="h-[40px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] transition-all px-3.5 flex items-center justify-between text-white font-bold text-[14.5px] cursor-pointer"
           >
-            <span>Buy</span>
-            <span className="w-[21px] h-[21px] rounded-full bg-white/25 flex items-center justify-center">
+            <span>{t('buy')}</span>
+            <span className="w-[21px] h-[21px] rounded-full bg-white/30 flex items-center justify-center">
               <ArrowUp className="w-3.5 h-3.5 stroke-[2.8]" />
             </span>
           </button>
@@ -406,10 +422,10 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             type="button"
             disabled={dailyLimitBlocked}
             onClick={() => onPlaceTrade('sell')}
-            className="h-[40px] rounded-[6px] bg-[#EC5543] hover:bg-[#F76452] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] transition-all px-3.5 flex items-center justify-between text-white font-bold text-[14.5px] cursor-pointer"
+            className="h-[40px] rounded-[6px] bg-[#DB4635] hover:bg-[#EC5543] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] transition-all px-3.5 flex items-center justify-between text-white font-bold text-[14.5px] cursor-pointer"
           >
-            <span>Sell</span>
-            <span className="w-[21px] h-[21px] rounded-full bg-white/25 flex items-center justify-center">
+            <span>{t('sell')}</span>
+            <span className="w-[21px] h-[21px] rounded-full bg-white/30 flex items-center justify-center">
               <ArrowDown className="w-3.5 h-3.5 stroke-[2.8]" />
             </span>
           </button>
@@ -426,7 +442,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             activeSection === 'trade' ? 'opacity-100' : 'opacity-45'
           }`}
         >
-          <img src="/assets/icons/icon_trade.png" alt="Trade" className="w-[20px] h-[18px] object-contain" />
+          <img src="/assets/icons/icon_trade.png" alt="Trade" className="w-[20px] h-[18px] object-contain theme-invert-icon" />
         </button>
 
         <button
@@ -437,7 +453,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             activeSection === 'support' ? 'opacity-100' : 'opacity-45'
           }`}
         >
-          <img src="/assets/icons/icon_support.png" alt="Support" className="w-[19px] h-[19px] object-contain" />
+          <img src="/assets/icons/icon_support.png" alt="Support" className="w-[19px] h-[19px] object-contain theme-invert-icon" />
         </button>
 
         <button
@@ -448,7 +464,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             activeSection === 'account' ? 'opacity-100' : 'opacity-45'
           }`}
         >
-          <img src="/assets/icons/icon_account.png" alt="Account" className="w-[19px] h-[19px] object-contain" />
+          <img src="/assets/icons/icon_account.png" alt="Account" className="w-[19px] h-[19px] object-contain theme-invert-icon" />
         </button>
 
         <button
@@ -463,7 +479,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             <img
               src="/assets/icons/icon_tournaments.png"
               alt="Tournaments"
-              className="w-[20px] h-[19px] object-contain"
+              className="w-[20px] h-[19px] object-contain theme-invert-icon"
             />
             <span className="absolute -top-2 -right-2.5 w-[16px] h-[16px] rounded-full bg-[#0095FF] text-white text-[9.5px] font-bold flex items-center justify-center leading-none">
               4
@@ -483,7 +499,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             <img
               src="/assets/icons/icon_market.png"
               alt="More"
-              className="w-[20px] h-[20px] object-contain"
+              className="w-[20px] h-[20px] object-contain theme-invert-icon"
             />
             <span className="absolute -top-2 -right-2.5 w-[16px] h-[16px] rounded-full bg-[#0095FF] text-white text-[9.5px] font-bold flex items-center justify-center leading-none">
               4

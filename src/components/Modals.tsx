@@ -56,6 +56,7 @@ interface ModalsProps {
   onExchangeCurrency: (targetCurrency: CurrencyCode) => void;
   onSetDailyLimit: (limit: number | null) => void;
   onClearNotifications: () => void;
+  onConfirmLogout?: () => void;
 }
 
 export const Modals: React.FC<ModalsProps> = ({
@@ -80,6 +81,7 @@ export const Modals: React.FC<ModalsProps> = ({
   onExchangeCurrency,
   onSetDailyLimit,
   onClearNotifications,
+  onConfirmLogout,
 }) => {
   const [amountInput, setAmountInput] = useState('100');
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
@@ -126,11 +128,15 @@ export const Modals: React.FC<ModalsProps> = ({
     mobileOrderTab === 'orders' ? t.status === 'pending' : t.status !== 'pending'
   );
 
+  const isJoinUsModal = modal.type === 'sidebar' && modal.section === 'joinus';
+
   const modalMaxWidthClass =
     modal.type === 'pairPicker'
       ? 'max-w-[540px]'
       : modal.type === 'exchangeCurrency'
       ? 'max-w-[492px] bg-[#242838] border border-[#343A4F] rounded-[8px] overflow-visible'
+      : isJoinUsModal
+      ? 'max-w-[528px] bg-[#2B3040] border border-[#373E52] rounded-[6px] overflow-hidden'
       : 'max-w-[440px] bg-[#23273A] border border-[#383F56] rounded-[10px] overflow-hidden';
 
   return (
@@ -473,15 +479,93 @@ export const Modals: React.FC<ModalsProps> = ({
           </div>
         )}
 
+        {/* Join Us Social Networks Modal (exact match to uploaded screenshot) */}
+        {modal.type === 'sidebar' && modal.section === 'joinus' && (
+          <div className="relative px-7 sm:px-8 pt-7 pb-10 min-h-[445px] flex flex-col justify-between select-none overflow-hidden">
+            {/* Close X */}
+            <button
+              type="button"
+              onClick={closeAndReset}
+              aria-label="Close"
+              className="absolute top-6 right-6 text-[#8E96B0] hover:text-white transition-colors cursor-pointer z-20 p-1"
+            >
+              <X className="w-[18px] h-[18px] stroke-[2]" />
+            </button>
+
+            <div className="relative z-10">
+              <h2 className="text-[20px] sm:text-[21px] font-bold text-white leading-snug pr-8">
+                Connect with Us Across Social Networks!
+              </h2>
+
+              <p className="mt-5 text-[13.5px] text-[#DCE1EE] leading-[1.52] max-w-[366px]">
+                Don&apos;t miss out on the latest news, offers, and insights! Join our social networks today to stay informed and connected with us. Get exclusive updates directly in your feed and be the first to know about exciting developments in our company.
+              </p>
+
+              {/* 3 Social Redirect Links (auto-redirect / open native app via Universal Links) */}
+              <div className="mt-7 flex flex-col gap-[22px] w-full sm:w-[286px]">
+                <a
+                  href="https://www.instagram.com/quotex_io/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-[42px] px-5 rounded-[5px] bg-[#4A5062] hover:bg-[#565E73] active:scale-[0.99] transition-all flex items-center gap-3.5 text-white text-[13.5px] font-bold cursor-pointer shadow-sm"
+                >
+                  <img
+                    src="/assets/icons/social_instagram.png"
+                    alt="Instagram"
+                    className="w-[19px] h-[20px] rounded-[4px] object-contain shrink-0"
+                  />
+                  <span>Follow us on Instagram</span>
+                </a>
+
+                <a
+                  href="https://www.facebook.com/quotexio/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-[42px] px-5 rounded-[5px] bg-[#4A5062] hover:bg-[#565E73] active:scale-[0.99] transition-all flex items-center gap-3.5 text-white text-[13.5px] font-bold cursor-pointer shadow-sm"
+                >
+                  <img
+                    src="/assets/icons/social_facebook.png"
+                    alt="Facebook"
+                    className="w-[19px] h-[20px] rounded-[4px] object-contain shrink-0"
+                  />
+                  <span>Follow us on Facebook</span>
+                </a>
+
+                <a
+                  href="https://t.me/quotex_official"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-[42px] px-5 rounded-[5px] bg-[#4A5062] hover:bg-[#565E73] active:scale-[0.99] transition-all flex items-center gap-3.5 text-white text-[13.5px] font-bold cursor-pointer shadow-sm"
+                >
+                  <span className="w-[19px] h-[19px] rounded-[4px] bg-white p-[1.5px] flex items-center justify-center shrink-0">
+                    <img
+                      src="/assets/icons/social_telegram.png"
+                      alt="Telegram"
+                      className="w-full h-full object-contain"
+                    />
+                  </span>
+                  <span>Follow us on Telegram</span>
+                </a>
+              </div>
+            </div>
+
+            {/* Bottom-Right Cropped Smartphone + Heart + Blue Chart Wave Graphic */}
+            <img
+              src="/assets/icons/social_phone_graphic.png"
+              alt=""
+              aria-hidden="true"
+              className="hidden sm:block absolute bottom-0 right-[4px] w-[271px] h-auto pointer-events-none select-none z-[1]"
+            />
+          </div>
+        )}
+
         {/* Sidebar Feature Modals */}
-        {modal.type === 'sidebar' && (
+        {modal.type === 'sidebar' && modal.section !== 'joinus' && (
           <div className="p-5">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-[16px] font-bold uppercase tracking-wide">
                 {modal.section === 'trader2026'
                   ? 'Trader of the Year 2026'
-                  : modal.section === 'joinus'
-                  ? 'Join QUOTEX PRO Community'
                   : modal.section}
               </h2>
               <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
@@ -567,7 +651,7 @@ export const Modals: React.FC<ModalsProps> = ({
               </div>
             )}
 
-            {(modal.section === 'support' || modal.section === 'help' || modal.section === 'joinus' || modal.section === 'more' || modal.section === 'settings') && (
+            {(modal.section === 'support' || modal.section === 'help' || modal.section === 'more' || modal.section === 'settings') && (
               <div className="p-3.5 rounded-[6px] bg-[#1C1F2D] border border-[#32384E] flex items-start gap-3 text-[13px] text-[#C4CBE0]">
                 <MessageSquare className="w-5 h-5 text-[#0FAF59] shrink-0 mt-0.5" />
                 <div>
@@ -658,7 +742,10 @@ export const Modals: React.FC<ModalsProps> = ({
                 Stay Signed In
               </button>
               <button
-                onClick={closeAndReset}
+                onClick={() => {
+                  onConfirmLogout?.();
+                  closeAndReset();
+                }}
                 className="flex-1 h-[36px] rounded-[6px] bg-[#DE4A3F] hover:bg-[#EC5543] font-bold text-[12.5px] cursor-pointer"
               >
                 Confirm Logout

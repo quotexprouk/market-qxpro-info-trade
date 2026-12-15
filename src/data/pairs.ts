@@ -23,8 +23,8 @@ export const ASSET_PAIRS: AssetPair[] = [
     symbol: 'USD/BRL (OTC)',
     shortLabel: 'USD/BRL...',
     category: 'currencies',
-    payout: 93,
-    payout5m: 93,
+    payout: 77,
+    payout5m: 80,
     change24h: 0.09,
     icon: '/assets/icons/flag_usd_brl.png',
     basePrice: 5.842,
@@ -39,7 +39,7 @@ export const ASSET_PAIRS: AssetPair[] = [
     symbol: 'NZD/JPY (OTC)',
     shortLabel: 'NZD/JPY...',
     category: 'currencies',
-    payout: 93,
+    payout: 77,
     payout5m: 92,
     change24h: -0.15,
     icon: '/assets/icons/flag_nzd_jpy.png',
@@ -71,7 +71,7 @@ export const ASSET_PAIRS: AssetPair[] = [
     symbol: 'USD/MXN (OTC)',
     shortLabel: 'USD/MXN...',
     category: 'currencies',
-    payout: 93,
+    payout: 84,
     payout5m: 93,
     change24h: 0.09,
     icon: '/assets/icons/flag_usd_mxn.png',
@@ -103,7 +103,7 @@ export const ASSET_PAIRS: AssetPair[] = [
     symbol: 'USD/BDT (OTC)',
     shortLabel: 'USD/BDT...',
     category: 'currencies',
-    payout: 91,
+    payout: 83,
     payout5m: 94,
     change24h: -1.59,
     icon: '/assets/icons/flag_usd_bdt.png',
@@ -232,8 +232,8 @@ export const ASSET_PAIRS: AssetPair[] = [
     symbol: 'USD/ARS (OTC)',
     shortLabel: 'USD/ARS...',
     category: 'currencies',
-    payout: 84,
-    payout5m: 85,
+    payout: 92,
+    payout5m: 92,
     change24h: 0.31,
     icon: '/assets/icons/flag_usd_ars.png',
     basePrice: 1018.4,
@@ -248,8 +248,8 @@ export const ASSET_PAIRS: AssetPair[] = [
     symbol: 'EUR/USD (OTC)',
     shortLabel: 'EUR/USD...',
     category: 'currencies',
-    payout: 93,
-    payout5m: 93,
+    payout: 77,
+    payout5m: 81,
     change24h: 0.24,
     icon: '/assets/icons/flag_eur_usd.png',
     basePrice: 1.0865,
@@ -264,7 +264,7 @@ export const ASSET_PAIRS: AssetPair[] = [
     symbol: 'USD/INR (OTC)',
     shortLabel: 'USD/INR...',
     category: 'currencies',
-    payout: 79,
+    payout: 81,
     payout5m: 82,
     change24h: 0.14,
     icon: '/assets/icons/flag_usd_inr.png',
@@ -280,8 +280,8 @@ export const ASSET_PAIRS: AssetPair[] = [
     symbol: 'EUR/USD',
     shortLabel: 'EUR/USD',
     category: 'currencies',
-    payout: 78,
-    payout5m: 81,
+    payout: 25,
+    payout5m: 40,
     change24h: 0.11,
     icon: '/assets/icons/flag_eur_usd.png',
     basePrice: 1.0842,
@@ -296,15 +296,15 @@ export const ASSET_PAIRS: AssetPair[] = [
     symbol: 'USD/PKR (OTC)',
     shortLabel: 'USD/PKR...',
     category: 'currencies',
-    payout: 77,
-    payout5m: 80,
+    payout: 82,
+    payout5m: 84,
     change24h: -0.08,
     icon: '/assets/icons/flag_usd_pkr.png',
-    basePrice: 278.42,
+    basePrice: 289.647,
     decimals: 3,
-    priceStep: 0.02,
-    volatility: 0.018,
-    sentimentBuy: 58,
+    priceStep: 0.01,
+    volatility: 0.009,
+    sentimentBuy: 92,
     isOtc: true,
   },
 
@@ -522,7 +522,7 @@ export const ASSET_PAIRS: AssetPair[] = [
     symbol: 'Cosmos (OTC)',
     shortLabel: 'Cosmos (OTC)',
     category: 'crypto',
-    payout: 71,
+    payout: 86,
     payout5m: 76,
     change24h: 1.28,
     icon: '/assets/icons/flag_cosmos.png',
@@ -728,6 +728,81 @@ function pickHistLegLength(rng: () => number): number {
 export function generateInitialCandles(pair: AssetPair, currentMinuteMs: number, count = 4320): Candle[] {
   const candles: Candle[] = [];
   const stepMs = 60_000;
+
+  if (pair.id === 'usd-pkr') {
+    const pattern: Array<[number, number, number, number]> = [
+      [289.608, 289.627, 289.596, 289.616],
+      [289.614, 289.617, 289.595, 289.599],
+      [289.599, 289.603, 289.570, 289.602],
+      [289.602, 289.603, 289.581, 289.589],
+      [289.589, 289.601, 289.575, 289.594],
+      [289.594, 289.611, 289.591, 289.610],
+      [289.610, 289.648, 289.609, 289.632],
+      [289.632, 289.658, 289.626, 289.648],
+      [289.648, 289.649, 289.618, 289.622],
+      [289.622, 289.639, 289.620, 289.634],
+      [289.634, 289.643, 289.629, 289.638],
+      [289.638, 289.648, 289.636, 289.646],
+      [289.646, 289.676, 289.645, 289.659],
+      [289.659, 289.667, 289.650, 289.652],
+      [289.652, 289.673, 289.644, 289.670],
+      [289.670, 289.681, 289.643, 289.647],
+      [289.648, 289.657, 289.630, 289.647],
+      [289.649, 289.650, 289.631, 289.633],
+    ];
+
+    const histCount = Math.max(0, count - pattern.length - 1);
+    const rng = seededRand(44821);
+    const reversedHist: Omit<Candle, 'time'>[] = [];
+    let endPrice = pattern[0][0];
+    let legDir = 1;
+    let legLeft = 2;
+
+    for (let i = 0; i < histCount; i++) {
+      if (legLeft <= 0) {
+        legDir *= -1;
+        legLeft = pickHistLegLength(rng);
+      }
+      legLeft--;
+
+      const candleDir = legLeft >= 2 && rng() < 0.16 ? -legDir : legDir;
+      const sizeFactor = pickHistSizeFactor(rng);
+      const bodySpan = 0.022 * sizeFactor;
+      const meanPull = (289.62 - endPrice) * 0.015;
+      const stepDelta = candleDir * bodySpan + meanPull;
+
+      const open = Number(Math.max(289.20, Math.min(290.10, endPrice - stepDelta)).toFixed(3));
+      const close = endPrice;
+      const wickScale = 0.003 + sizeFactor * 0.014;
+      const wickUp = rng() * wickScale;
+      const wickDown = rng() * wickScale;
+      const high = Number((Math.max(open, close) + wickUp).toFixed(3));
+      const low = Number((Math.min(open, close) - wickDown).toFixed(3));
+      reversedHist.push({ open, high, low, close });
+      endPrice = open;
+    }
+
+    reversedHist.reverse();
+
+    const totalCompleted = reversedHist.length + pattern.length;
+    for (let i = 0; i < reversedHist.length; i++) {
+      const t = currentMinuteMs - (totalCompleted - i) * stepMs;
+      candles.push({ ...reversedHist[i], time: t });
+    }
+    for (let j = 0; j < pattern.length; j++) {
+      const t = currentMinuteMs - (pattern.length - j) * stepMs;
+      const [o, h, l, c] = pattern[j];
+      candles.push({ time: t, open: o, high: h, low: l, close: c });
+    }
+    candles.push({
+      time: currentMinuteMs,
+      open: 289.635,
+      high: 289.648,
+      low: 289.634,
+      close: 289.647,
+    });
+    return candles;
+  }
 
   if (pair.id === 'usd-bdt') {
     const pattern: Array<[number, number, number, number]> = [

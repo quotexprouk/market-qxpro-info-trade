@@ -1,4 +1,6 @@
 import { AssetPair } from '../types/trading';
+import { getLeaderboardFlagIcon } from './countryFlags';
+import type { PublicLeaderboardOverride } from '../firebase';
 
 export interface LeaderboardTrader {
   rank: number;
@@ -14,6 +16,7 @@ export interface LeaderboardTrader {
   minTrade: number;
   maxTrade: number;
   isCurrentUser?: boolean;
+  isVipPinned?: boolean;
 }
 
 export interface AutoSignalItem {
@@ -26,250 +29,84 @@ export interface AutoSignalItem {
   investment: number;
 }
 
-const FLAG_BY_COUNTRY: Record<string, string> = {
-  India: '/assets/icons/currencies/cur_inr.png',
-  Bangladesh: '/assets/icons/more/lb_bd_flag.png',
-  Brazil: '/assets/icons/currencies/cur_brl.png',
-  Indonesia: '/assets/icons/currencies/cur_idr.png',
-  Malaysia: '/assets/icons/currencies/cur_myr.png',
-  UK: '/assets/icons/currencies/cur_gbp.png',
-  USA: '/assets/icons/currencies/cur_usd.png',
-};
-
-const BASE_DEMO_TRADERS: Array<{
+interface PoolTraderSeed {
   name: string;
   country: string;
   avatarIcon: string;
-  profit: number;
-  plusCap?: boolean;
-  tradesCount: number;
-  profitableTrades: number;
-  avgProfit: number;
-  minTrade: number;
-  maxTrade: number;
-}> = [
-  {
-    name: 'ZORO TRADER',
-    country: 'India',
-    avatarIcon: '/assets/icons/more/lb_zoro_avatar.png',
-    profit: 34210.0,
-    plusCap: true,
-    tradesCount: 68,
-    profitableTrades: 45,
-    avgProfit: 790.09,
-    minTrade: 10,
-    maxTrade: 3000,
-  },
-  {
-    name: 'AC_Trader',
-    country: 'Bangladesh',
-    avatarIcon: '/assets/icons/more/lb_tg_avatar.png',
-    profit: 31450.0,
-    plusCap: true,
-    tradesCount: 54,
-    profitableTrades: 39,
-    avgProfit: 684.2,
-    minTrade: 25,
-    maxTrade: 2500,
-  },
-  {
-    name: 'ROHIT TRADING ...',
-    country: 'India',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 28510.0,
-    tradesCount: 72,
-    profitableTrades: 49,
-    avgProfit: 581.84,
-    minTrade: 20,
-    maxTrade: 2000,
-  },
-  {
-    name: 'J singh vip',
-    country: 'India',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 26060.0,
-    tradesCount: 61,
-    profitableTrades: 41,
-    avgProfit: 635.61,
-    minTrade: 15,
-    maxTrade: 2200,
-  },
-  {
-    name: 'TBM ONYX BOT',
-    country: 'Bangladesh',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 20640.0,
-    tradesCount: 84,
-    profitableTrades: 52,
-    avgProfit: 396.92,
-    minTrade: 10,
-    maxTrade: 1500,
-  },
-  {
-    name: 'The Alpha Trader',
-    country: 'India',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 18686.7,
-    tradesCount: 47,
-    profitableTrades: 33,
-    avgProfit: 566.26,
-    minTrade: 50,
-    maxTrade: 1800,
-  },
-  {
-    name: '#96997262',
-    country: 'India',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 17809.08,
-    tradesCount: 52,
-    profitableTrades: 35,
-    avgProfit: 508.83,
-    minTrade: 20,
-    maxTrade: 1500,
-  },
-  {
-    name: 'Tradernaaz',
-    country: 'India',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 16885.0,
-    tradesCount: 49,
-    profitableTrades: 32,
-    avgProfit: 527.65,
-    minTrade: 10,
-    maxTrade: 1200,
-  },
-  {
-    name: 'TR Rajon6',
-    country: 'Bangladesh',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 16150.0,
-    tradesCount: 64,
-    profitableTrades: 41,
-    avgProfit: 393.9,
-    minTrade: 10,
-    maxTrade: 1000,
-  },
-  {
-    name: 'Rider Trader',
-    country: 'India',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 15280.0,
-    tradesCount: 44,
-    profitableTrades: 29,
-    avgProfit: 526.89,
-    minTrade: 25,
-    maxTrade: 1400,
-  },
-  {
-    name: 'RUPESH MAHAD...',
-    country: 'India',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 15213.62,
-    tradesCount: 58,
-    profitableTrades: 38,
-    avgProfit: 400.36,
-    minTrade: 15,
-    maxTrade: 1100,
-  },
-  {
-    name: '@Qxmstr247 - Vi...',
-    country: 'Bangladesh',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 13161.29,
-    tradesCount: 41,
-    profitableTrades: 27,
-    avgProfit: 487.45,
-    minTrade: 20,
-    maxTrade: 1000,
-  },
-  {
-    name: 'TOP1 FX Pro',
-    country: 'Indonesia',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 12256.4,
-    tradesCount: 39,
-    profitableTrades: 26,
-    avgProfit: 471.4,
-    minTrade: 15,
-    maxTrade: 950,
-  },
-  {
-    name: 'Z D T',
-    country: 'Malaysia',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 11280.0,
-    tradesCount: 36,
-    profitableTrades: 24,
-    avgProfit: 470.0,
-    minTrade: 10,
-    maxTrade: 900,
-  },
-  {
-    name: 'Trade With Hass...',
-    country: 'Bangladesh',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 10821.0,
-    tradesCount: 42,
-    profitableTrades: 27,
-    avgProfit: 400.78,
-    minTrade: 10,
-    maxTrade: 800,
-  },
-  {
-    name: 'Manob Seba Tra...',
-    country: 'Bangladesh',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 10630.32,
-    tradesCount: 38,
-    profitableTrades: 25,
-    avgProfit: 425.21,
-    minTrade: 15,
-    maxTrade: 750,
-  },
-  {
-    name: 'CandleSniper_BD',
-    country: 'Bangladesh',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 10405.0,
-    tradesCount: 33,
-    profitableTrades: 22,
-    avgProfit: 472.95,
-    minTrade: 20,
-    maxTrade: 850,
-  },
-  {
-    name: '#87468904',
-    country: 'Brazil',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 10294.68,
-    tradesCount: 35,
-    profitableTrades: 23,
-    avgProfit: 447.59,
-    minTrade: 10,
-    maxTrade: 700,
-  },
-  {
-    name: 'ApexScalper',
-    country: 'UK',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 9420.5,
-    tradesCount: 31,
-    profitableTrades: 21,
-    avgProfit: 448.59,
-    minTrade: 25,
-    maxTrade: 600,
-  },
-  {
-    name: 'NovaFX_Official',
-    country: 'USA',
-    avatarIcon: '/assets/icons/more/lb_user_default.png',
-    profit: 8890.25,
-    tradesCount: 29,
-    profitableTrades: 19,
-    avgProfit: 467.9,
-    minTrade: 10,
-    maxTrade: 550,
-  },
+}
+
+const TRADER_POOL: PoolTraderSeed[] = [
+  { name: 'Canga A LENDA', country: 'Brazil', avatarIcon: '/assets/icons/more/lb_zoro_avatar.png' },
+  { name: 'DZ Zangana', country: 'Iraq', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: '#85239715', country: 'India', avatarIcon: '/assets/icons/more/lb_tg_avatar.png' },
+  { name: 'ROHIT TRADIN...', country: 'India', avatarIcon: '/assets/icons/more/lb_zoro_avatar.png' },
+  { name: 'MIRACLE', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: '#83582499', country: 'Iraq', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: '87708899', country: 'Pakistan', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'CristianBLW', country: 'Guatemala', avatarIcon: '/assets/icons/more/lb_zoro_avatar.png' },
+  { name: 'SKR', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: '@Qxmstr247 - Vi...', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_tg_avatar.png' },
+  { name: 'J singh vip', country: 'India', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Bermankkkkk', country: 'Brazil', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Niru daa', country: 'India', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'C H I T T I', country: 'India', avatarIcon: '/assets/icons/more/lb_tg_avatar.png' },
+  { name: '#33749140', country: 'India', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'AlveeFX Vip Qader', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Trade With Hassn...', country: 'Pakistan', avatarIcon: '/assets/icons/more/lb_tg_avatar.png' },
+  { name: 'ZORO TRADER', country: 'India', avatarIcon: '/assets/icons/more/lb_zoro_avatar.png' },
+  { name: 'AC_Trader', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_tg_avatar.png' },
+  { name: 'TBM ONYX BOT', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'The Alpha Trader', country: 'India', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: '#96997262', country: 'India', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Tradernaaz', country: 'India', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'TR Rajon6', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Rider Trader', country: 'India', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'RUPESH MAHAD...', country: 'India', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'TOP1 FX Pro', country: 'Indonesia', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Z D T', country: 'Malaysia', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'CandleSniper_BD', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: '#87468904', country: 'Brazil', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'ApexScalper', country: 'UK', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'NovaFX_Official', country: 'USA', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Sabbir_FX', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Arjun_Pro', country: 'India', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Lucas_BR', country: 'Brazil', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: '#74129043', country: 'Turkey', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: '#61904412', country: 'UAE', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Riyad_Trade', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_tg_avatar.png' },
+  { name: 'Karim_VIP', country: 'Pakistan', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Imran_88', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Tarek_BD', country: 'Bangladesh', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Kiran_FX', country: 'India', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Minh_Vietnam', country: 'Vietnam', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Chidi_Trades', country: 'Nigeria', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Demir_FX', country: 'Turkey', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: '#55830129', country: 'Indonesia', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Mateus_BR', country: 'Brazil', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+  { name: 'Zayed_Dubai', country: 'UAE', avatarIcon: '/assets/icons/more/lb_user_default.png' },
+];
+
+const REFERENCE_PROFITS = [
+  36800.0,
+  34200.0,
+  31950.0,
+  30410.0,
+  23104.64,
+  21515.01,
+  19050.0,
+  17960.0,
+  17838.99,
+  14445.55,
+  13780.0,
+  12750.0,
+  11556.71,
+  10380.0,
+  8267.49,
+  8139.16,
+  8010.0,
+  7645.2,
+  7120.85,
+  6540.0,
 ];
 
 function mulberry32(seed: number) {
@@ -284,78 +121,197 @@ function mulberry32(seed: number) {
 }
 
 /**
- * 24-hour Daily Leaderboard Cycle aligned strictly to 06:00 -> 06:00 UTC.
+ * 24-hour Daily Leaderboard Cycle aligned strictly to 06:00 AM -> 06:00 AM in the user's timezone
+ * (defaulting to UTC+06:00 Bangladesh time).
  */
-export function getDailyLeaderboardCycle(utcNowMs: number) {
+export function getDailyLeaderboardCycle(utcNowMs: number, timezoneOffsetMin = 360) {
   const SIX_HOURS_MS = 6 * 3600_000;
   const DAY_MS = 86_400_000;
-  const shifted = utcNowMs - SIX_HOURS_MS;
+  const localMs = utcNowMs + timezoneOffsetMin * 60_000;
+  const shifted = localMs - SIX_HOURS_MS;
   const cycleIndex = Math.floor(shifted / DAY_MS);
-  const cycleStartMs = cycleIndex * DAY_MS + SIX_HOURS_MS;
+  const cycleStartMs = cycleIndex * DAY_MS + SIX_HOURS_MS - timezoneOffsetMin * 60_000;
   const cycleEndMs = cycleStartMs + DAY_MS;
   const remainingMs = Math.max(0, cycleEndMs - utcNowMs);
 
   return { cycleIndex, cycleStartMs, cycleEndMs, remainingMs };
 }
 
-// Baseline cycle index anchored on Dec 14, 2026 06:00 UTC
-const BASE_CYCLE_INDEX = getDailyLeaderboardCycle(Date.UTC(2026, 11, 14, 17, 28, 33)).cycleIndex;
-
 export function getDemoLeaderboardForCycle(cycleIndex: number): LeaderboardTrader[] {
-  const delta = cycleIndex - BASE_CYCLE_INDEX;
-  if (delta === 0) {
-    return BASE_DEMO_TRADERS.map((t, idx) => ({
-      rank: idx + 1,
-      name: t.name,
-      country: t.country,
-      flagIcon: FLAG_BY_COUNTRY[t.country] ?? FLAG_BY_COUNTRY.Bangladesh,
-      avatarIcon: t.avatarIcon,
-      profit: t.profit,
-      profitDisplay: t.plusCap ? '$30,000.00+' : undefined,
-      tradesCount: t.tradesCount,
-      profitableTrades: t.profitableTrades,
-      avgProfit: t.avgProfit,
-      minTrade: t.minTrade,
-      maxTrade: t.maxTrade,
-    }));
+  const rng = mulberry32(cycleIndex * 7919 + 131);
+
+  // Fisher-Yates shuffle a copy of TRADER_POOL deterministically for this 6:00 AM daily cycle
+  const shuffled = [...TRADER_POOL];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
 
-  // Deterministic refreshed leaderboard on every new 06:00 -> 06:00 UTC 24h cycle
-  const rng = mulberry32(cycleIndex * 7919 + 42);
-  const rotated = [...BASE_DEMO_TRADERS]
-    .map((t) => {
-      const jitter = 0.86 + rng() * 0.28;
-      const newProfit = Number((t.profit * jitter).toFixed(2));
-      const newCount = Math.max(18, Math.round(t.tradesCount * (0.8 + rng() * 0.4)));
-      const newWins = Math.min(
-        newCount,
-        Math.max(10, Math.round(newCount * (0.58 + rng() * 0.18)))
-      );
-      return {
-        ...t,
-        profit: newProfit,
-        plusCap: newProfit >= 30000,
-        tradesCount: newCount,
-        profitableTrades: newWins,
-        avgProfit: Number((newProfit / Math.max(1, newWins)).toFixed(2)),
-      };
-    })
-    .sort((a, b) => b.profit - a.profit);
+  const picked = shuffled.slice(0, 20);
+  const generatedProfits = REFERENCE_PROFITS.map((base, idx) => {
+    const factor = 0.85 + rng() * 0.3;
+    const raw = base * factor;
+    if (idx < 4 && rng() > 0.2) {
+      return Number((30200 + (4 - idx) * 1400 + rng() * 1200).toFixed(2));
+    }
+    return Number(raw.toFixed(2));
+  }).sort((a, b) => b - a);
 
-  return rotated.map((t, idx) => ({
-    rank: idx + 1,
-    name: t.name,
-    country: t.country,
-    flagIcon: FLAG_BY_COUNTRY[t.country] ?? FLAG_BY_COUNTRY.Bangladesh,
-    avatarIcon: t.avatarIcon,
-    profit: t.profit,
-    profitDisplay: t.plusCap ? '$30,000.00+' : undefined,
-    tradesCount: t.tradesCount,
-    profitableTrades: t.profitableTrades,
-    avgProfit: t.avgProfit,
-    minTrade: t.minTrade,
-    maxTrade: t.maxTrade,
-  }));
+  return picked.map((seed, idx) => {
+    const profit = generatedProfits[idx] ?? 6200;
+    const plusCap = profit >= 30000;
+    const tradesCount = 28 + Math.floor(rng() * 56);
+    const profitableTrades = Math.min(
+      tradesCount,
+      Math.max(12, Math.round(tradesCount * (0.56 + rng() * 0.2)))
+    );
+    const avgProfit = Number((profit / Math.max(1, profitableTrades)).toFixed(2));
+
+    return {
+      rank: idx + 1,
+      name: seed.name,
+      country: seed.country,
+      flagIcon: getLeaderboardFlagIcon(seed.country),
+      avatarIcon: seed.avatarIcon,
+      profit,
+      profitDisplay: plusCap ? '$30,000.00+' : undefined,
+      tradesCount,
+      profitableTrades,
+      avgProfit,
+      minTrade: 10 + Math.floor(rng() * 4) * 5,
+      maxTrade: Math.min(3000, 450 + Math.floor(rng() * 12) * 200),
+    };
+  });
+}
+
+function formatExactUsd(amount: number): string {
+  const abs = Math.abs(amount).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return amount < 0 ? `-$${abs}` : `$${abs}`;
+}
+
+export interface MergeLeaderboardParams {
+  demoTraders: LeaderboardTrader[];
+  vipOverrides: PublicLeaderboardOverride[];
+  currentAuthUid: string | null;
+  currentUser: {
+    accountId: string;
+    name: string;
+    country: string;
+    avatarUrl?: string | null;
+    netProfit: number;
+    tradesCount: number;
+    profitableTrades: number;
+    avgProfit: number;
+    minTrade: number;
+    maxTrade: number;
+  };
+}
+
+export function mergeLeaderboardWithVipOverrides({
+  demoTraders,
+  vipOverrides,
+  currentAuthUid,
+  currentUser,
+}: MergeLeaderboardParams): {
+  rankedList: LeaderboardTrader[];
+  userRank: number | null;
+  userDisplayProfit: number;
+  userDisplayCountry: string;
+  userDisplayName: string;
+  userDisplayAvatar: string;
+} {
+  const slots: Array<LeaderboardTrader | null> = Array.from({ length: 20 }, () => null);
+  const autoCandidates: LeaderboardTrader[] = [...demoTraders];
+
+  const myOverride = vipOverrides.find(
+    (ov) =>
+      (currentAuthUid && ov.ownerUid === currentAuthUid) ||
+      ov.id === '__local_vip__' ||
+      ov.accountUid === currentUser.accountId
+  );
+
+  // Sort overrides so newest update gets priority if two claim the same fixed slot
+  const sortedOverrides = [...vipOverrides].sort(
+    (a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0)
+  );
+
+  for (const ov of sortedOverrides) {
+    const isMe =
+      Boolean(currentAuthUid && ov.ownerUid === currentAuthUid) ||
+      ov.id === '__local_vip__' ||
+      ov.accountUid === currentUser.accountId;
+
+    const trader: LeaderboardTrader = {
+      rank: 0,
+      name: ov.displayName,
+      country: ov.country,
+      flagIcon: getLeaderboardFlagIcon(ov.country),
+      avatarIcon: ov.avatarUrl || '/assets/icons/more/lb_user_default.png',
+      profit: ov.netProfit,
+      profitDisplay: formatExactUsd(ov.netProfit),
+      tradesCount: isMe && currentUser.tradesCount > 0 ? currentUser.tradesCount : 42,
+      profitableTrades: isMe && currentUser.profitableTrades > 0 ? currentUser.profitableTrades : 29,
+      avgProfit: Number((Math.abs(ov.netProfit) / 29).toFixed(2)),
+      minTrade: isMe && currentUser.minTrade > 0 ? currentUser.minTrade : 25,
+      maxTrade: isMe && currentUser.maxTrade > 0 ? currentUser.maxTrade : 1500,
+      isCurrentUser: isMe,
+      isVipPinned: true,
+    };
+
+    if (ov.position >= 1 && ov.position <= 20 && slots[ov.position - 1] === null) {
+      slots[ov.position - 1] = trader;
+    } else {
+      autoCandidates.push(trader);
+    }
+  }
+
+  // Add current user's live trading stats only if they don't already have a VIP override and have > 0 profit
+  if (!myOverride && currentUser.netProfit > 0) {
+    autoCandidates.push({
+      rank: 0,
+      name: currentUser.name,
+      country: currentUser.country || 'Bangladesh',
+      flagIcon: getLeaderboardFlagIcon(currentUser.country || 'Bangladesh'),
+      avatarIcon: currentUser.avatarUrl || '/assets/icons/more/lb_user_default.png',
+      profit: currentUser.netProfit,
+      tradesCount: currentUser.tradesCount,
+      profitableTrades: currentUser.profitableTrades,
+      avgProfit: currentUser.avgProfit,
+      minTrade: currentUser.minTrade,
+      maxTrade: currentUser.maxTrade,
+      isCurrentUser: true,
+    });
+  }
+
+  // Sort remaining candidates by profit descending (with VIP auto overrides prioritized on ties)
+  autoCandidates.sort((a, b) => {
+    if (b.profit !== a.profit) return b.profit - a.profit;
+    return (b.isVipPinned ? 1 : 0) - (a.isVipPinned ? 1 : 0);
+  });
+
+  let candIdx = 0;
+  const rankedList: LeaderboardTrader[] = slots.map((fixed, i) => {
+    if (fixed) {
+      return { ...fixed, rank: i + 1 };
+    }
+    const next = autoCandidates[candIdx++] ?? demoTraders[i % demoTraders.length];
+    return { ...next, rank: i + 1 };
+  });
+
+  const foundMe = rankedList.find((r) => r.isCurrentUser);
+
+  return {
+    rankedList,
+    userRank: foundMe ? foundMe.rank : null,
+    userDisplayProfit: myOverride ? myOverride.netProfit : currentUser.netProfit,
+    userDisplayCountry: myOverride ? myOverride.country : currentUser.country || 'Bangladesh',
+    userDisplayName: myOverride ? myOverride.displayName : currentUser.name,
+    userDisplayAvatar:
+      (myOverride?.avatarUrl || currentUser.avatarUrl) || '/assets/icons/more/lb_user_default.png',
+  };
 }
 
 /**

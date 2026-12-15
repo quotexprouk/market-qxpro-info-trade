@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   X,
+  ChevronLeft,
   ChevronRight,
   ArrowLeft,
   Send,
@@ -16,7 +17,11 @@ import {
   getAutoSignalsAtTime,
   getDailyLeaderboardCycle,
   getDemoLeaderboardForCycle,
+  mergeLeaderboardWithVipOverrides,
 } from '../data/signalsAndLeaderboard';
+import { getLeaderboardFlagIcon } from '../data/countryFlags';
+import type { PublicLeaderboardOverride } from '../firebase';
+import { useSettings, formatTzHm } from '../context/SettingsContext';
 
 interface SupportSlidePanelProps {
   onClose: () => void;
@@ -33,6 +38,8 @@ export const SupportSlidePanel: React.FC<SupportSlidePanelProps> = ({ onClose })
     Array<{ id: string; topic: string; subject: string; time: string }>
   >([]);
   const [sentSuccess, setSentSuccess] = useState(false);
+
+  const { t } = useSettings();
 
   const handleSendTicket = (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,7 +79,7 @@ export const SupportSlidePanel: React.FC<SupportSlidePanelProps> = ({ onClose })
           )}
           <h2 className="text-[17px] font-bold text-white">
             {subView === 'menu'
-              ? 'Help'
+              ? t('helpTitle')
               : subView === 'faq'
               ? 'FAQ Database'
               : subView === 'tutorials'
@@ -326,25 +333,21 @@ export const SupportSlidePanel: React.FC<SupportSlidePanelProps> = ({ onClose })
 interface MoreSlidePanelProps {
   allPairs: AssetPair[];
   utcNowMs: number;
+  accountId: string;
   userNickname: string;
   userCountry: string;
+  userAvatarUrl?: string | null;
   currencySymbol: string;
   liveCycleTrades: TradeOrder[];
   liveBalanceDelta: number;
+  vipLeaderboardOverrides: PublicLeaderboardOverride[];
+  currentAuthUid: string | null;
   onClose: () => void;
   onOpenAnalytics: () => void;
   onExecuteSignal: (signal: AutoSignalItem) => void;
 }
 
 type MoreSubMode = 'menu' | 'leaderboard' | 'signals';
-
-const formatHms = (ms: number) => {
-  const sec = Math.max(0, Math.floor(ms / 1000));
-  const h = String(Math.floor(sec / 3600)).padStart(2, '0');
-  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
-  const s = String(sec % 60).padStart(2, '0');
-  return `${h}:${m}:${s}`;
-};
 
 const formatUtcHm = (ms: number) => {
   const d = new Date(ms);
@@ -356,23 +359,32 @@ const formatUtcHm = (ms: number) => {
 export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
   allPairs,
   utcNowMs,
+  accountId,
   userNickname,
   userCountry,
+  userAvatarUrl,
   currencySymbol,
   liveCycleTrades,
   liveBalanceDelta,
+  vipLeaderboardOverrides,
+  currentAuthUid,
   onClose,
   onOpenAnalytics,
   onExecuteSignal,
 }) => {
+  const { settings, t } = useSettings();
   const [subMode, setSubMode] = useState<MoreSubMode>('menu');
   const [showRatingInfo, setShowRatingInfo] = useState(false);
   const [showSignalsInfo, setShowSignalsInfo] = useState(false);
   const [inspectedTrader, setInspectedTrader] = useState<LeaderboardTrader | null>(null);
   const [placedSignalIds, setPlacedSignalIds] = useState<Record<string, boolean>>({});
+  const [pendingConfirmSignal, setPendingConfirmSignal] = useState<AutoSignalItem | null>(null);
 
-  // Daily 06:00 -> 06:00 UTC Leaderboard calculation
-  const cycleInfo = useMemo(() => getDailyLeaderboardCycle(utcNowMs), [utcNowMs]);
+  // Daily 06:00 AM -> 06:00 AM local timezone Leaderboard calculation
+  const cycleInfo = useMemo(
+    () => getDailyLeaderboardCycle(utcNowMs, settings.timezoneOffsetMin),
+    [utcNowMs, settings.timezoneOffsetMin]
+  );
   const demoTraders = useMemo(
     () => getDemoLeaderboardForCycle(cycleInfo.cycleIndex),
     [cycleInfo.cycleIndex]
@@ -387,7 +399,6 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
     );
 
     const tradesPnl = settled.reduce((sum, t) => sum + (t.profit ?? 0), 0);
-    // Combine settled trade profit + liveBalanceDelta if manually changed or exact settled live PnL
     const netProfit =
       settled.length > 0 ? Number(tradesPnl.toFixed(2)) : Number(liveBalanceDelta.toFixed(2));
     const profitableCount = settled.filter((t) => (t.profit ?? 0) > 0).length;
@@ -408,35 +419,42 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
     };
   }, [liveCycleTrades, cycleInfo.cycleStartMs, cycleInfo.cycleEndMs, liveBalanceDelta]);
 
-  const { rankedList, userRank } = useMemo(() => {
-    const nick = userNickname.trim() || '#91973015';
-    const userRow: LeaderboardTrader = {
-      rank: 0,
-      name: nick,
-      country: userCountry || 'Bangladesh',
-      flagIcon: '/assets/icons/more/lb_bd_flag.png',
-      avatarIcon: '/assets/icons/more/lb_user_default.png',
-      profit: userLiveStats.netProfit,
-      tradesCount: userLiveStats.tradesCount,
-      profitableTrades: userLiveStats.profitableTrades,
-      avgProfit: userLiveStats.avgProfit,
-      minTrade: userLiveStats.minTrade,
-      maxTrade: userLiveStats.maxTrade,
-      isCurrentUser: true,
-    };
-
-    if (userLiveStats.netProfit <= 0) {
-      return { rankedList: demoTraders, userRank: null as number | null };
-    }
-
-    const combined = [...demoTraders, userRow].sort((a, b) => b.profit - a.profit);
-    const ranked = combined.map((tr, i) => ({ ...tr, rank: i + 1 }));
-    const foundUser = ranked.find((r) => r.isCurrentUser);
-    return {
-      rankedList: ranked.slice(0, 20),
-      userRank: foundUser ? foundUser.rank : null,
-    };
-  }, [demoTraders, userNickname, userCountry, userLiveStats]);
+  const {
+    rankedList,
+    userRank,
+    userDisplayProfit,
+    userDisplayCountry,
+    userDisplayName,
+    userDisplayAvatar,
+  } = useMemo(() => {
+    const nick = userNickname.trim() || `#${accountId}`;
+    return mergeLeaderboardWithVipOverrides({
+      demoTraders,
+      vipOverrides: vipLeaderboardOverrides,
+      currentAuthUid,
+      currentUser: {
+        accountId,
+        name: nick,
+        country: userCountry || 'Bangladesh',
+        avatarUrl: userAvatarUrl,
+        netProfit: userLiveStats.netProfit,
+        tradesCount: userLiveStats.tradesCount,
+        profitableTrades: userLiveStats.profitableTrades,
+        avgProfit: userLiveStats.avgProfit,
+        minTrade: userLiveStats.minTrade,
+        maxTrade: userLiveStats.maxTrade,
+      },
+    });
+  }, [
+    demoTraders,
+    vipLeaderboardOverrides,
+    currentAuthUid,
+    accountId,
+    userNickname,
+    userCountry,
+    userAvatarUrl,
+    userLiveStats,
+  ]);
 
   const activeSignals = useMemo(
     () => getAutoSignalsAtTime(utcNowMs, allPairs),
@@ -454,12 +472,12 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
   };
 
   return (
-    <div className="fixed md:static inset-y-[46px] left-0 md:inset-auto w-[274px] sm:w-[286px] h-[calc(100vh-46px)] md:h-full bg-[#1E2231] border-r border-[#2C3144] flex flex-col shrink-0 z-30 shadow-2xl select-none relative">
+    <div className="fixed md:static inset-y-[46px] left-0 md:inset-auto w-[268px] sm:w-[280px] h-[calc(100vh-46px)] md:h-full bg-[#1E2231] border-r border-[#2C3144] flex flex-col shrink-0 z-30 shadow-2xl select-none relative">
       {/* MENU VIEW (More -> Analytics / TOP / Signals) */}
       {subMode === 'menu' && (
         <>
           <div className="px-4 pt-4 pb-3 flex items-center justify-between">
-            <h2 className="text-[17px] font-bold text-white">More</h2>
+            <h2 className="text-[17px] font-bold text-white">{t('moreTitle')}</h2>
             <button
               type="button"
               onClick={onClose}
@@ -472,9 +490,9 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
 
           <div className="px-4 flex flex-col gap-3">
             {[
-              { id: 'analytics', label: 'Analytics', icon: '/assets/icons/more_analytics.png' },
-              { id: 'top', label: 'TOP', icon: '/assets/icons/more_top.png' },
-              { id: 'signals', label: 'Signals', icon: '/assets/icons/more_signals.png' },
+              { id: 'analytics', label: t('analyticsTitle'), icon: '/assets/icons/more_analytics.png' },
+              { id: 'top', label: t('topTitle'), icon: '/assets/icons/more_top.png' },
+              { id: 'signals', label: t('signalsTitle'), icon: '/assets/icons/more_signals.png' },
             ].map((item) => (
               <button
                 key={item.id}
@@ -501,12 +519,12 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
         </>
       )}
 
-      {/* TOP -> LEADER BOARD OF THE DAY (Screenshot 013622) */}
+      {/* TOP -> LEADER BOARD OF THE DAY */}
       {subMode === 'leaderboard' && (
         <>
-          {/* Header */}
-          <div className="px-4 pt-3.5 pb-2.5 flex items-start justify-between shrink-0">
-            <div className="flex items-start gap-2.5">
+          {/* Header matching reference 280px panel */}
+          <div className="px-3.5 pt-3 pb-2 flex items-start justify-between shrink-0">
+            <div className="flex items-start gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -514,14 +532,16 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   setSubMode('menu');
                 }}
                 aria-label="Back to More"
-                className="mt-0.5 text-[#8E96B0] hover:text-white cursor-pointer"
+                className="mt-1 text-[#8E96B0] hover:text-white cursor-pointer transition-colors"
               >
-                <ArrowLeft className="w-4 h-4" />
+                <ChevronLeft className="w-[15px] h-[15px]" />
               </button>
               <div>
-                <h2 className="text-[16px] font-bold text-white leading-tight">Leader Board</h2>
-                <div className="text-[11px] font-medium text-[#7D859F] leading-tight mt-0.5">
-                  of the Day
+                <h2 className="text-[17px] font-bold text-white leading-[1.15]">
+                  {t('leaderboardTitle')}
+                </h2>
+                <div className="text-[10.5px] font-medium text-[#7D859F] leading-tight mt-0.5">
+                  {t('ofTheDay')}
                 </div>
               </div>
             </div>
@@ -529,14 +549,14 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close Leader Board"
-              className="text-[#7D859F] hover:text-white cursor-pointer mt-0.5"
+              className="text-[#7D859F] hover:text-white cursor-pointer mt-1 transition-colors"
             >
-              <X className="w-4 h-4" />
+              <X className="w-[14px] h-[14px]" />
             </button>
           </div>
 
           {/* Current User Summary Card */}
-          <div className="px-3.5 pb-2.5 shrink-0">
+          <div className="px-3.5 pb-2 shrink-0">
             <div
               onClick={() =>
                 setInspectedTrader((prev) =>
@@ -544,11 +564,11 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                     ? null
                     : {
                         rank: userRank ?? 0,
-                        name: userNickname.trim() || '#91973015',
-                        country: userCountry || 'Bangladesh',
-                        flagIcon: '/assets/icons/more/lb_bd_flag.png',
-                        avatarIcon: '/assets/icons/more/lb_user_default.png',
-                        profit: userLiveStats.netProfit,
+                        name: userDisplayName,
+                        country: userDisplayCountry,
+                        flagIcon: getLeaderboardFlagIcon(userDisplayCountry),
+                        avatarIcon: userDisplayAvatar,
+                        profit: userDisplayProfit,
                         tradesCount: userLiveStats.tradesCount,
                         profitableTrades: userLiveStats.profitableTrades,
                         avgProfit: userLiveStats.avgProfit,
@@ -558,37 +578,35 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                       }
                 )
               }
-              className="rounded-[6px] bg-[#252A3C] border border-[#2F364C] hover:border-[#3D4663] p-3 cursor-pointer transition-colors"
+              className="rounded-[6px] bg-[#252A3C] border border-[#2F364C] hover:border-[#3D4663] px-3 py-2.5 cursor-pointer transition-colors"
             >
-              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#31384D]">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#31384D] relative">
                 <div className="flex items-center gap-2 min-w-0">
                   <img
-                    src="/assets/icons/more/lb_bd_flag.png"
-                    alt="Country"
-                    className="w-[16px] h-[16px] rounded-full object-contain shrink-0"
+                    src={getLeaderboardFlagIcon(userDisplayCountry)}
+                    alt={userDisplayCountry}
+                    className="w-[16px] h-[16px] rounded-full object-cover shrink-0"
                   />
-                  <span className="text-[12.5px] font-bold text-white truncate">
-                    {userNickname.trim() || '#91973015'}
+                  <span className="text-[12px] font-semibold text-[#EBEEF5] break-words leading-tight">
+                    {userDisplayName}
                   </span>
                 </div>
                 <span
-                  className={`text-[12.5px] font-bold tabular-nums shrink-0 ${
-                    userLiveStats.netProfit < 0 ? 'text-[#FF4D4F]' : 'text-[#0FAF59]'
+                  className={`text-[12px] font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                    userDisplayProfit < 0 ? 'text-[#EC5543]' : 'text-[#0FAF59]'
                   }`}
                 >
-                  {fmtMoney(userLiveStats.netProfit)}
+                  {fmtMoney(userDisplayProfit)}
                 </span>
+                <span className="absolute left-0 -bottom-[1px] w-[16px] h-[1.5px] bg-[#0FAF59] rounded-full" />
               </div>
-              <div className="pt-2 flex items-center justify-between text-[11px]">
+              <div className="pt-2 flex items-center justify-start text-[10.5px]">
                 <div>
-                  <span className="text-[#8E96B0]">Your position: </span>
-                  <span className="font-bold text-white">
-                    {userRank ? `#${userRank}` : '-'}
+                  <span className="text-[#8E96B0] font-medium">Your position:</span>
+                  <span className="font-bold text-white tabular-nums ml-1.5">
+                    {userRank ? userRank : userDisplayProfit !== 0 ? '100+' : '-'}
                   </span>
                 </div>
-                <span className="text-[10px] text-[#6E7691] tabular-nums">
-                  ↻ {formatHms(cycleInfo.remainingMs)}
-                </span>
               </div>
             </div>
 
@@ -596,29 +614,29 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
             <button
               type="button"
               onClick={() => setShowRatingInfo((v) => !v)}
-              className="mt-2.5 w-full h-[38px] rounded-[5px] bg-[#1C273F] hover:bg-[#212F4C] border border-[#263554] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="mt-2 w-full h-[36px] rounded-[5px] bg-[#1C273F] hover:bg-[#212F4C] border border-[#263554] flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <img
                 src="/assets/icons/more/lb_gift_box.png"
                 alt="Rating Info"
-                className="w-[18px] h-[17px] object-contain"
+                className="w-[16px] h-[15px] object-contain"
               />
-              <span className="text-[11.5px] font-bold text-[#0095FF]">
+              <span className="text-[11px] font-bold text-[#0095FF]">
                 How does this rating work?
               </span>
             </button>
 
             {showRatingInfo && (
-              <div className="mt-2 p-2.5 rounded-[5px] bg-[#182033] border border-[#2A3B5C] text-[10.5px] text-[#B6BED4] leading-relaxed">
-                Leaderboard ranks top daily Live Account profit every 24 hours (refreshes daily
-                06:00–06:00 UTC). Demo Account trades do not affect your leaderboard balance. Click
-                any trader to inspect their trade stats.
+              <div className="mt-2 p-2.5 rounded-[5px] bg-[#182033] border border-[#2A3B5C] text-[10px] text-[#B6BED4] leading-relaxed">
+                Leaderboard ranks top 20 daily traders and refreshes automatically every morning at
+                06:00 AM. Demo Account trades do not affect your leaderboard balance. Click any
+                trader to inspect their stats.
               </div>
             )}
           </div>
 
-          {/* Leaderboard Rows */}
-          <div className="flex-1 overflow-y-auto dark-scroll px-3.5 pb-4">
+          {/* Leaderboard Top 20 Rows (247px x 44px exact row geometry) */}
+          <div className="flex-1 overflow-y-auto dark-scroll px-3 pr-1.5 pb-3">
             {rankedList.map((tr) => {
               const isHighlighted = inspectedTrader?.name === tr.name || tr.isCurrentUser;
               return (
@@ -629,35 +647,33 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   onClick={() =>
                     setInspectedTrader((prev) => (prev?.name === tr.name ? null : tr))
                   }
-                  className={`w-full py-2.5 px-2 rounded-[5px] border-b border-[#252A3B] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
-                    isHighlighted
-                      ? 'bg-[#272D40]'
-                      : 'hover:bg-[#24293A]'
+                  className={`w-full min-h-[44px] py-1.5 px-1.5 rounded-[4px] border-b border-[#252A3B] flex items-center justify-between gap-1.5 text-left transition-colors cursor-pointer ${
+                    isHighlighted ? 'bg-[#272D40]' : 'hover:bg-[#24293A]'
                   }`}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    {/* Rank Badge / Number */}
-                    <div className="w-[20px] flex items-center justify-center shrink-0">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    {/* Rank Medal / Number */}
+                    <div className="w-[16px] flex items-center justify-center shrink-0">
                       {tr.rank === 1 ? (
                         <img
                           src="/assets/icons/more/lb_medal_1.png"
                           alt="#1"
-                          className="w-[17px] h-[18px] object-contain"
+                          className="w-[16px] h-[16px] object-contain"
                         />
                       ) : tr.rank === 2 ? (
                         <img
                           src="/assets/icons/more/lb_medal_2.png"
                           alt="#2"
-                          className="w-[16px] h-[16px] object-contain"
+                          className="w-[15px] h-[15px] object-contain"
                         />
                       ) : tr.rank === 3 ? (
                         <img
                           src="/assets/icons/more/lb_medal_3.png"
                           alt="#3"
-                          className="w-[16px] h-[17px] object-contain"
+                          className="w-[15px] h-[16px] object-contain"
                         />
                       ) : (
-                        <span className="text-[11px] font-bold text-[#7D859F] tabular-nums">
+                        <span className="text-[10.5px] font-semibold text-[#7D859F] tabular-nums">
                           {tr.rank}
                         </span>
                       )}
@@ -668,18 +684,18 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                       <img
                         src={tr.flagIcon}
                         alt={tr.country}
-                        className="w-[16px] h-[16px] rounded-full object-cover border border-[#1E2231] z-10"
+                        className="w-[15px] h-[15px] rounded-full object-cover border border-[#1E2231] z-10"
                       />
                       <img
                         src={tr.avatarIcon}
                         alt={tr.name}
-                        className="w-[18px] h-[18px] rounded-full object-cover border border-[#1E2231]"
+                        className="w-[17px] h-[17px] rounded-full object-cover border border-[#1E2231]"
                       />
                     </div>
 
                     <span
-                      className={`text-[11.5px] font-semibold truncate ${
-                        tr.isCurrentUser ? 'text-[#3DB1FF]' : 'text-white'
+                      className={`text-[10.5px] font-medium leading-[1.2] break-words min-w-0 ${
+                        tr.isCurrentUser ? 'text-[#3DB1FF]' : 'text-[#EBEEF5]'
                       }`}
                     >
                       {tr.name}
@@ -687,8 +703,8 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   </div>
 
                   <span
-                    className={`text-[11.5px] font-bold tabular-nums shrink-0 ${
-                      tr.profit < 0 ? 'text-[#FF4D4F]' : 'text-[#0FAF59]'
+                    className={`text-[11px] font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                      tr.profit < 0 ? 'text-[#EC5543]' : 'text-[#0FAF59]'
                     }`}
                   >
                     {tr.profitDisplay ?? fmtMoney(tr.profit)}
@@ -869,14 +885,14 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                       </span>
                     </div>
                     <span className="text-[11.5px] font-bold text-[#0095FF] tabular-nums shrink-0">
-                      {formatUtcHm(sig.startTimeMs)}
+                      {formatTzHm(sig.startTimeMs, settings.timezoneOffsetMin)}
                     </span>
                   </div>
 
                   {/* Investment + Direction Arrow + Payout */}
                   <div className="flex items-center justify-between text-[11px]">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[#8E96B0]">Investment</span>
+                      <span className="text-[#8E96B0]">{t('investment')}</span>
                       <span className="font-bold text-white tabular-nums">
                         {sig.investment} {currencySymbol}
                       </span>
@@ -887,7 +903,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                       )}
                     </div>
                     <div>
-                      <span className="text-[#8E96B0]">Payout </span>
+                      <span className="text-[#8E96B0]">{t('payout')} </span>
                       <span className="font-bold text-white tabular-nums">
                         {payoutAmt} {currencySymbol}
                       </span>
@@ -915,6 +931,10 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!settings.skipSignalConfirmation) {
+                        setPendingConfirmSignal(sig);
+                        return;
+                      }
                       onExecuteSignal(sig);
                       setPlacedSignalIds((prev) => ({ ...prev, [sig.id]: true }));
                     }}
@@ -924,12 +944,67 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                         : 'bg-[#363C51] hover:bg-[#0095FF] text-white'
                     }`}
                   >
-                    {wasPlaced ? 'Trade Placed (5m)' : 'Place Trade'}
+                    {wasPlaced ? t('tradePlaced') : t('placeTrade')}
                   </button>
                 </div>
               );
             })}
           </div>
+
+          {pendingConfirmSignal && (
+            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4">
+              <div className="w-full max-w-[300px] bg-[#212534] border border-[#353C54] rounded-[8px] p-4 shadow-2xl">
+                <h3 className="text-[15px] font-bold text-white mb-3">
+                  {t('confirmSignalTitle')}
+                </h3>
+                <div className="space-y-2 text-[12px] mb-4">
+                  <div className="flex justify-between">
+                    <span className="text-[#8E96B0]">{t('tradePair')}</span>
+                    <span className="font-bold text-white">{pendingConfirmSignal.pair.symbol}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#8E96B0]">{t('directionLabel')}:</span>
+                    <span
+                      className={`font-bold uppercase ${
+                        pendingConfirmSignal.direction === 'buy'
+                          ? 'text-[#0FAF59]'
+                          : 'text-[#EC5543]'
+                      }`}
+                    >
+                      {pendingConfirmSignal.direction === 'buy' ? t('buy') : t('sell')}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#8E96B0]">{t('investment')}:</span>
+                    <span className="font-bold text-white tabular-nums">
+                      {pendingConfirmSignal.investment} {currencySymbol}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingConfirmSignal(null)}
+                    className="flex-1 h-[36px] rounded-[5px] bg-[#363C51] hover:bg-[#464F68] text-white text-[12.5px] font-bold cursor-pointer"
+                  >
+                    {t('cancelBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const sig = pendingConfirmSignal;
+                      setPendingConfirmSignal(null);
+                      onExecuteSignal(sig);
+                      setPlacedSignalIds((prev) => ({ ...prev, [sig.id]: true }));
+                    }}
+                    className="flex-1 h-[36px] rounded-[5px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[12.5px] font-bold cursor-pointer"
+                  >
+                    {t('confirmBtn')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

@@ -9,6 +9,12 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { AssetPair, TradeOrder } from '../types/trading';
+import {
+  useSettings,
+  formatTzHm,
+  formatTzFullTimestamp,
+  formatTzDateGroup,
+} from '../context/SettingsContext';
 
 interface RightTradePanelProps {
   activePair: AssetPair;
@@ -53,6 +59,26 @@ function formatUtcClockHm(ms: number): string {
   return `${hh}:${mm}`;
 }
 
+function formatHmsDuration(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function formatFullTimestamp(ms: number): string {
+  const d = new Date(ms);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const min = String(d.getUTCMinutes()).padStart(2, '0');
+  const ss = String(d.getUTCSeconds()).padStart(2, '0');
+  const mmm = String(d.getUTCMilliseconds()).padStart(3, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}.${mmm}`;
+}
+
 function formatTimerLabel(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const hrs = Math.floor(s / 3600);
@@ -80,6 +106,119 @@ function formatDateGroup(ms: number): string {
   return `${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}`;
 }
 
+const TradeMiniLineChart: React.FC<{
+  trade: TradeOrder;
+  currentRefPrice: number;
+  isWinning: boolean;
+}> = ({ trade, currentRefPrice, isWinning }) => {
+  const entry = trade.entryPrice;
+  const endP = trade.closePrice ?? currentRefPrice;
+  const rawSeries =
+    trade.priceHistory && trade.priceHistory.length >= 2
+      ? trade.priceHistory
+      : [
+          entry,
+          entry + (endP - entry) * 0.25,
+          entry - (endP - entry) * 0.15,
+          entry + (endP - entry) * 0.55,
+          entry + (endP - entry) * 0.4,
+          entry + (endP - entry) * 0.85,
+          endP,
+        ];
+
+  const series =
+    trade.status === 'open' && rawSeries[rawSeries.length - 1] !== currentRefPrice
+      ? [...rawSeries, currentRefPrice]
+      : rawSeries;
+
+  const w = 210;
+  const h = 74;
+  const padX = 6;
+  const padY = 8;
+
+  let minV = entry;
+  let maxV = entry;
+  for (const v of series) {
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+  const span = Math.max(Math.abs(entry) * 0.00012, (maxV - minV) * 1.28, 1e-6);
+  const mid = (maxV + minV) / 2;
+  const lo = mid - span / 2;
+  const hi = mid + span / 2;
+
+  const toX = (i: number) =>
+    padX + (i / Math.max(1, series.length - 1)) * (w - padX * 2);
+  const toY = (v: number) =>
+    padY + ((hi - v) / Math.max(1e-9, hi - lo)) * (h - padY * 2);
+
+  const entryY = Math.max(padY, Math.min(h - padY, toY(entry)));
+  const pts = series.map((v, i) => ({ x: toX(i), y: toY(v) }));
+  const linePath = pts
+    .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
+    .join(' ');
+  const areaPath = `${linePath} L ${pts[pts.length - 1].x.toFixed(1)} ${h} L ${pts[0].x.toFixed(1)} ${h} Z`;
+  const gradId = `tr-grad-${trade.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const dotColor = trade.direction === 'buy' ? '#0FAF59' : '#EC5543';
+
+  return (
+    <div className="mt-2 mb-2.5 w-full overflow-hidden">
+      <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[74px] block overflow-visible">
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#3B82F6" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+
+        {/* Subtle horizontal chart grid */}
+        <line x1="0" y1={h * 0.25} x2={w} y2={h * 0.25} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+        <line x1="0" y1={h * 0.5} x2={w} y2={h * 0.5} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+        <line x1="0" y1={h * 0.75} x2={w} y2={h * 0.75} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+
+        {/* Entry baseline */}
+        <line
+          x1="0"
+          y1={entryY}
+          x2={w}
+          y2={entryY}
+          stroke="rgba(255,255,255,0.22)"
+          strokeWidth="1"
+        />
+
+        {/* Area & Line path */}
+        <path d={areaPath} fill={`url(#${gradId})`} />
+        <path
+          d={linePath}
+          fill="none"
+          stroke="#4688F1"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+
+        {/* Entry point dot */}
+        <circle
+          cx={pts[0].x}
+          cy={entryY}
+          r="3.2"
+          fill={dotColor}
+          stroke="#2B3040"
+          strokeWidth="1"
+        />
+
+        {/* End / Current dot */}
+        <circle
+          cx={pts[pts.length - 1].x}
+          cy={pts[pts.length - 1].y}
+          r="2.4"
+          fill={isWinning ? '#0FAF59' : '#EC5543'}
+        />
+      </svg>
+    </div>
+  );
+};
+
 export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   activePair,
   allPairs,
@@ -102,15 +241,19 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   onTogglePending,
   onPlaceTrade,
 }) => {
+  const { settings, t } = useSettings();
+  const tzOffsetMin = settings.timezoneOffsetMin;
+
   const [investPercentMode, setInvestPercentMode] = useState(false);
   const [activeBottomTab, setActiveBottomTab] = useState<'trades' | 'orders'>('trades');
   const [ordersExpanded, setOrdersExpanded] = useState(true);
   const [timePickerOpen, setTimePickerOpen] = useState(false);
+  const [pendingConfirmDir, setPendingConfirmDir] = useState<'buy' | 'sell' | null>(null);
   const [expandedTradeIds, setExpandedTradeIds] = useState<Record<string, boolean>>({});
 
   // Editable drafts for smooth keyboard typing in Time & Investment boxes
   const displayTime = timeAsClock
-    ? formatUtcClockHm(expiryTimestampMs)
+    ? formatTzHm(expiryTimestampMs, tzOffsetMin)
     : formatTimerLabel(tradeDurationSec);
 
   const [timeEditing, setTimeEditing] = useState(false);
@@ -167,13 +310,14 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
     }
 
     if (timeAsClock) {
-      // Parse HH:MM clock time
+      // Parse HH:MM clock time in current selected timezone
       const match = raw.match(/^(\d{1,2}):(\d{2})$/);
       if (match) {
         const hh = Math.min(23, Math.max(0, parseInt(match[1], 10)));
         const mm = Math.min(59, Math.max(0, parseInt(match[2], 10)));
-        const nowD = new Date(utcNowMs);
-        let targetMs = Date.UTC(
+        const nowShifted = utcNowMs + tzOffsetMin * 60_000;
+        const nowD = new Date(nowShifted);
+        let targetShiftedMs = Date.UTC(
           nowD.getUTCFullYear(),
           nowD.getUTCMonth(),
           nowD.getUTCDate(),
@@ -181,9 +325,10 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
           mm,
           0
         );
-        if (targetMs <= utcNowMs + 4_000) {
-          targetMs += 24 * 60 * 60 * 1000;
+        if (targetShiftedMs <= nowShifted + 4_000) {
+          targetShiftedMs += 24 * 60 * 60 * 1000;
         }
+        const targetMs = targetShiftedMs - tzOffsetMin * 60_000;
         const curMinOpen = Math.floor(utcNowMs / 60_000) * 60_000;
         const diffSec = Math.max(60, Math.min(14400, Math.round((targetMs - curMinOpen) / 1000)));
         onSetDurationSec(diffSec);
@@ -233,54 +378,94 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
     }
     if (investPercentMode) {
       const clampedPct = Math.max(1, Math.min(100, Math.round(num)));
-      onChangeInvestment(Math.max(1, Math.round((accountBalance * clampedPct) / 100)));
+      onChangeInvestment(
+        Math.max(1, Math.min(3000, Math.round((accountBalance * clampedPct) / 100)))
+      );
     } else {
-      onChangeInvestment(Math.max(1, Math.min(100000, Number(num.toFixed(2)))));
+      onChangeInvestment(Math.max(1, Math.min(3000, Number(num.toFixed(2)))));
     }
   };
 
   const handleInvestStep = (dir: -1 | 1) => {
     if (investPercentMode) {
       const nextPct = Math.max(1, Math.min(100, investPercent + dir));
-      const nextAmt = Math.max(1, Math.round((accountBalance * nextPct) / 100));
+      const nextAmt = Math.max(1, Math.min(3000, Math.round((accountBalance * nextPct) / 100)));
       onChangeInvestment(nextAmt);
     } else {
       const step = investment >= 100 ? 10 : investment >= 20 ? 5 : 1;
-      onChangeInvestment(Math.max(1, investment + dir * step));
+      onChangeInvestment(Math.max(1, Math.min(3000, investment + dir * step)));
     }
   };
 
-  const handlePlaceOrderClick = (dir: 'buy' | 'sell') => {
+  const executeTradeDirect = (dir: 'buy' | 'sell') => {
     setTimePickerOpen(false);
     onPlaceTrade(dir);
     setActiveBottomTab(pendingTrade ? 'orders' : 'trades');
     setOrdersExpanded(true);
   };
 
-  const payoutAmount = (investment * (1 + activePair.payout / 100)).toFixed(2);
+  const handlePlaceOrderClick = (dir: 'buy' | 'sell') => {
+    setTimePickerOpen(false);
+    if (!settings.oneClickTrade) {
+      setPendingConfirmDir(dir);
+      return;
+    }
+    executeTradeDirect(dir);
+  };
+
+  const payoutRaw = investment * (1 + activePair.payout / 100);
+  const payoutAmount =
+    Math.abs(payoutRaw - Math.round(payoutRaw)) < 0.005
+      ? String(Math.round(payoutRaw))
+      : payoutRaw.toFixed(2);
+  const investmentDisplay =
+    Math.abs(investment - Math.round(investment)) < 0.005
+      ? String(Math.round(investment))
+      : investment.toFixed(2);
+  const investInputText = investEditing
+    ? investDraft
+    : investPercentMode
+    ? String(investPercent)
+    : investmentDisplay;
+  const openTradesCount = activeTrades.filter((t) => t.status === 'open').length;
   const displayedList = activeBottomTab === 'orders' ? orders : activeTrades;
   const curMinOpen = Math.floor(utcNowMs / 60_000) * 60_000;
   const selectedPresetSec = TIME_PRESET_SECONDS.reduce((best, s) =>
     Math.abs(s - tradeDurationSec) < Math.abs(best - tradeDurationSec) ? s : best
   );
 
+  // Group displayed trades/orders by timezone-adjusted date label preserving newest-first order
+  const groupedByDate = React.useMemo(() => {
+    const groups: Array<{ dateLabel: string; items: TradeOrder[] }> = [];
+    for (const item of displayedList) {
+      const label = formatTzDateGroup(item.openTime, tzOffsetMin);
+      const lastGroup = groups[groups.length - 1];
+      if (lastGroup && lastGroup.dateLabel === label) {
+        lastGroup.items.push(item);
+      } else {
+        groups.push({ dateLabel: label, items: [item] });
+      }
+    }
+    return groups;
+  }, [displayedList, tzOffsetMin]);
+
   return (
-    <aside className="hidden md:flex w-[224px] xl:w-[244px] bg-[#1C1F2D] flex-col shrink-0 px-2 pb-2 gap-2 select-none z-20 overflow-hidden">
+    <aside className="hidden md:flex w-[224px] xl:w-[238px] bg-[#1C1F2D] flex-col shrink-0 px-2 pb-2 gap-2 select-none z-20 overflow-hidden">
       {/* Top Trading Ticket Card */}
-      <div className="bg-[#23273A] rounded-[6px] p-2.5 sm:p-3 flex flex-col gap-2 [@media(min-height:860px)]:gap-2.5 shrink-0 relative">
+      <div className="bg-[#2B3040] rounded-[6px] p-3 flex flex-col gap-2.5 shrink-0 relative">
         {/* Pair Header */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <img
               src={activePair.largeIcon ?? activePair.icon}
               alt={activePair.symbol}
-              className="w-[22px] h-[20px] sm:w-[24px] sm:h-[22px] object-contain shrink-0"
+              className="w-[22px] h-[22px] object-contain shrink-0"
             />
-            <span className="text-[12.5px] sm:text-[13px] font-bold text-white truncate">
+            <span className="text-[13px] font-extrabold text-white tracking-[-0.01em] truncate">
               {activePair.symbol}
             </span>
           </div>
-          <span className="text-[12.5px] sm:text-[13px] font-bold text-[#8E96B0] tabular-nums shrink-0">
+          <span className="text-[13px] font-bold text-[#8E96B0] tabular-nums shrink-0">
             {activePair.payout}%
           </span>
         </div>
@@ -288,9 +473,13 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
         {/* PENDING TRADE Toggle Row */}
         <div className="flex items-center justify-between pt-0.5">
           <div className="flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5 text-[#0095FF]" />
-            <span className="text-[10px] sm:text-[10.5px] font-bold tracking-[0.04em] text-[#0095FF]">
-              PENDING TRADE
+            <img
+              src="/assets/icons/icon_pending_clock.png"
+              alt=""
+              className="w-[14px] h-[14px] object-contain shrink-0"
+            />
+            <span className="text-[10.5px] font-extrabold tracking-[0.03em] text-[#0095FF]">
+              {t('pendingTrade')}
             </span>
           </div>
           <button
@@ -298,17 +487,13 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
             role="switch"
             aria-checked={pendingTrade}
             onClick={onTogglePending}
-            className={`w-[34px] h-[18px] rounded-full border transition-colors relative cursor-pointer ${
-              pendingTrade
-                ? 'bg-[#0095FF]/25 border-[#0095FF]'
-                : 'bg-[#1B1F2E] border-[#0095FF]'
+            className={`w-[34px] h-[18px] rounded-full border border-[#0095FF] transition-colors relative cursor-pointer ${
+              pendingTrade ? 'bg-[#0095FF]/25' : 'bg-[#1D2231]'
             }`}
           >
             <span
-              className={`absolute top-[2px] w-[12px] h-[12px] rounded-full transition-transform ${
-                pendingTrade
-                  ? 'translate-x-[17px] bg-[#0095FF]'
-                  : 'translate-x-[2px] bg-[#3B4461]'
+              className={`absolute top-[2px] w-[12px] h-[12px] rounded-full bg-[#0095FF] transition-transform ${
+                pendingTrade ? 'translate-x-[17px]' : 'translate-x-[2px]'
               }`}
             />
           </button>
@@ -316,13 +501,13 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
 
         {/* Time Box + Clickable Presets Grid Popup + Keyboard Input */}
         <div className="relative pt-1.5" ref={timeBoxRef}>
-          <span className="absolute left-3 top-0 px-1.5 bg-[#23273A] text-[10.5px] font-semibold text-[#7A829C] z-10 leading-none">
-            Time
+          <span className="absolute left-3 top-0 px-1.5 bg-[#2B3040] text-[10.5px] font-semibold text-[#848CA6] z-10 leading-none">
+            {timeAsClock ? t('timeLabel') : t('timerLabel')}
           </span>
           <div
             onClick={() => setTimePickerOpen(true)}
-            className={`border rounded-[6px] h-[40px] [@media(min-height:860px)]:h-[44px] px-2.5 flex items-center justify-between transition-colors cursor-pointer ${
-              timePickerOpen ? 'border-[#8D95AE]' : 'border-[#383F56] hover:border-[#4B5472]'
+            className={`border rounded-[6px] h-[42px] [@media(min-height:860px)]:h-[44px] px-2.5 flex items-center gap-2.5 transition-colors cursor-pointer ${
+              timePickerOpen ? 'border-[#8D95AE]' : 'border-[#424961] hover:border-[#555F7E]'
             }`}
           >
             <button
@@ -332,7 +517,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                 onChangeDuration(timeAsClock ? -60 : tradeDurationSec > 60 ? -60 : -15);
               }}
               aria-label="Decrease time"
-              className="w-[23px] h-[23px] rounded-full bg-[#363D54] hover:bg-[#464F6C] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-[23px] h-[23px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
             </button>
@@ -361,7 +546,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                 }
               }}
               aria-label="Set trade time"
-              className="w-[82px] bg-transparent text-center text-[14px] sm:text-[14.5px] font-bold text-white tabular-nums focus:outline-none cursor-text"
+              className="flex-1 min-w-0 bg-transparent text-left text-[14.5px] font-bold text-white tabular-nums focus:outline-none cursor-text"
             />
 
             <button
@@ -371,22 +556,22 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                 onChangeDuration(timeAsClock ? 60 : tradeDurationSec >= 60 ? 60 : 15);
               }}
               aria-label="Increase time"
-              className="w-[23px] h-[23px] rounded-full bg-[#363D54] hover:bg-[#464F6C] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-[23px] h-[23px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
             </button>
           </div>
 
-          <div className="flex justify-center -mt-[7px]">
+          <div className="flex justify-center -mt-[6px]">
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onToggleTimeMode();
               }}
-              className="px-2 bg-[#23273A] text-[9.5px] font-bold tracking-[0.04em] text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer"
+              className="px-2 bg-[#2B3040] text-[9.5px] font-extrabold tracking-[0.04em] text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer"
             >
-              SWITCH TIME
+              {t('switchTime')}
             </button>
           </div>
 
@@ -398,7 +583,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                   const isLast = idx === TIME_PRESET_SECONDS.length - 1;
                   const targetMs = curMinOpen + Math.round(sec / 60) * 60_000;
                   const label = timeAsClock
-                    ? formatUtcClockHm(targetMs)
+                    ? formatTzHm(targetMs, tzOffsetMin)
                     : formatTimerLabel(sec);
                   const isActive = Math.abs(selectedPresetSec - sec) < 15 && tradeDurationSec === sec;
                   return (
@@ -429,56 +614,66 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
 
         {/* Investment Box (Keyboard Editable + Stepper + SWITCH) */}
         <div className="relative pt-1.5">
-          <span className="absolute left-3 top-0 px-1.5 bg-[#23273A] text-[10.5px] font-semibold text-[#7A829C] z-10 leading-none">
-            Investment
+          <span className="absolute left-3 top-0 px-1.5 bg-[#2B3040] text-[10.5px] font-semibold text-[#848CA6] z-10 leading-none">
+            {t('investment')}
           </span>
-          <div className="border border-[#383F56] rounded-[6px] h-[40px] [@media(min-height:860px)]:h-[44px] px-2.5 flex items-center justify-between">
+          <div className="border border-[#424961] hover:border-[#555F7E] rounded-[6px] h-[42px] [@media(min-height:860px)]:h-[44px] px-2.5 flex items-center gap-2.5 transition-colors">
             <button
               type="button"
               onClick={() => handleInvestStep(-1)}
               aria-label="Decrease investment"
-              className="w-[23px] h-[23px] rounded-full bg-[#363D54] hover:bg-[#464F6C] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-[23px] h-[23px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
             </button>
-            <div className="flex items-center justify-center gap-1 min-w-0">
-              <input
-                type="text"
-                inputMode="decimal"
-                value={investEditing ? investDraft : investPercentMode ? String(investPercent) : String(investment)}
-                onFocus={(e) => {
-                  setInvestEditing(true);
-                  setInvestDraft(investPercentMode ? String(investPercent) : String(investment));
-                  e.currentTarget.select();
-                }}
-                onChange={(e) => {
-                  const cleaned = e.target.value.replace(/[^0-9.]/g, '');
-                  setInvestDraft(cleaned);
-                  const n = parseFloat(cleaned);
-                  if (!Number.isNaN(n) && n > 0) {
-                    if (investPercentMode) {
-                      const pct = Math.max(1, Math.min(100, Math.round(n)));
-                      onChangeInvestment(Math.max(1, Math.round((accountBalance * pct) / 100)));
-                    } else {
-                      onChangeInvestment(Math.min(100000, n));
+            <div className="flex-1 flex items-center justify-start gap-1 min-w-0">
+              <div className="relative inline-flex items-center min-w-[14px]">
+                <span
+                  aria-hidden="true"
+                  className="invisible whitespace-pre text-[14.5px] font-bold tabular-nums px-[1px]"
+                >
+                  {investInputText || '0'}
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={investInputText}
+                  onFocus={(e) => {
+                    setInvestEditing(true);
+                    setInvestDraft(investPercentMode ? String(investPercent) : investmentDisplay);
+                    e.currentTarget.select();
+                  }}
+                  onChange={(e) => {
+                    const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+                    setInvestDraft(cleaned);
+                    const n = parseFloat(cleaned);
+                    if (!Number.isNaN(n) && n > 0) {
+                      if (investPercentMode) {
+                        const pct = Math.max(1, Math.min(100, Math.round(n)));
+                        onChangeInvestment(
+                          Math.max(1, Math.min(3000, Math.round((accountBalance * pct) / 100)))
+                        );
+                      } else {
+                        onChangeInvestment(Math.max(1, Math.min(3000, n)));
+                      }
                     }
-                  }
-                }}
-                onBlur={() => {
-                  setInvestEditing(false);
-                  commitInvestDraft(investDraft);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  }}
+                  onBlur={() => {
                     setInvestEditing(false);
                     commitInvestDraft(investDraft);
-                    e.currentTarget.blur();
-                  }
-                }}
-                aria-label="Investment amount"
-                className="w-[54px] bg-transparent text-right text-[14px] sm:text-[14.5px] font-bold text-white tabular-nums focus:outline-none"
-              />
-              <span className="text-[14px] sm:text-[14.5px] font-bold text-white shrink-0">
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      setInvestEditing(false);
+                      commitInvestDraft(investDraft);
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  aria-label="Investment amount"
+                  className="absolute inset-0 w-full bg-transparent text-left text-[14.5px] font-bold text-white tabular-nums focus:outline-none"
+                />
+              </div>
+              <span className="text-[14.5px] font-bold text-white shrink-0">
                 {investPercentMode ? '%' : currencySymbol}
               </span>
             </div>
@@ -486,29 +681,39 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
               type="button"
               onClick={() => handleInvestStep(1)}
               aria-label="Increase investment"
-              className="w-[23px] h-[23px] rounded-full bg-[#363D54] hover:bg-[#464F6C] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-[23px] h-[23px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
             </button>
           </div>
-          <div className="flex justify-center -mt-[7px]">
+          <div className="flex justify-center -mt-[6px]">
             <button
               type="button"
               onClick={() => setInvestPercentMode((v) => !v)}
-              className="px-2 bg-[#23273A] text-[9.5px] font-bold tracking-[0.04em] text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer"
+              className="px-2 bg-[#2B3040] text-[9.5px] font-extrabold tracking-[0.04em] text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer"
             >
-              SWITCH
+              {t('switchLabel')}
             </button>
           </div>
         </div>
 
-        {/* Payout row */}
-        <div className="flex items-end justify-between text-[12px] pt-0.5">
-          <span className="text-[#8E96B0] font-medium">Payout</span>
-          <span className="flex-1 border-b border-dotted border-[#3E455C] mx-2 mb-[4px]" />
-          <span className="text-white font-bold tabular-nums text-[12.5px]">
-            {payoutAmount} {currencySymbol}
-          </span>
+        {/* Payout & Investment Summary Rows (exact match to uploaded screenshot) */}
+        <div className="flex flex-col gap-1.5 pt-0.5">
+          <div className="flex items-end justify-between text-[11.5px]">
+            <span className="text-[#8E96B0] font-medium">{t('payout')}</span>
+            <span className="flex-1 border-b border-dotted border-[#464E66] mx-2 mb-[4px]" />
+            <span className="text-white font-extrabold tabular-nums text-[12px]">
+              {payoutAmount} {currencySymbol}
+            </span>
+          </div>
+
+          <div className="flex items-end justify-between text-[11.5px]">
+            <span className="text-[#8E96B0] font-medium">{t('investment')}</span>
+            <span className="flex-1 border-b border-dotted border-[#464E66] mx-2 mb-[4px]" />
+            <span className="text-white font-extrabold tabular-nums text-[12px]">
+              {investmentDisplay} {currencySymbol}
+            </span>
+          </div>
         </div>
 
         {dailyLimitBlocked && (
@@ -523,11 +728,11 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
             type="button"
             disabled={dailyLimitBlocked}
             onClick={() => handlePlaceOrderClick('buy')}
-            className="h-[42px] [@media(min-height:860px)]:h-[46px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985] transition-all px-4 flex items-center justify-between text-white font-bold text-[14.5px] sm:text-[15px] cursor-pointer shadow-sm"
+            className="h-[43px] [@media(min-height:860px)]:h-[46px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985] transition-all px-4 flex items-center justify-between text-white font-bold text-[14.5px] cursor-pointer shadow-sm"
           >
-            <span>Buy</span>
-            <span className="w-[23px] h-[23px] rounded-full bg-white/25 flex items-center justify-center">
-              <ArrowUp className="w-3.5 h-3.5 stroke-[2.8]" />
+            <span>{t('buy')}</span>
+            <span className="w-[22px] h-[22px] rounded-full bg-white/30 flex items-center justify-center">
+              <ArrowUp className="w-3.5 h-3.5 stroke-[2.6]" />
             </span>
           </button>
 
@@ -535,33 +740,33 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
             type="button"
             disabled={dailyLimitBlocked}
             onClick={() => handlePlaceOrderClick('sell')}
-            className="h-[42px] [@media(min-height:860px)]:h-[46px] rounded-[6px] bg-[#EC5543] hover:bg-[#F76452] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985] transition-all px-4 flex items-center justify-between text-white font-bold text-[14.5px] sm:text-[15px] cursor-pointer shadow-sm"
+            className="h-[43px] [@media(min-height:860px)]:h-[46px] rounded-[6px] bg-[#DB4635] hover:bg-[#EC5543] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985] transition-all px-4 flex items-center justify-between text-white font-bold text-[14.5px] cursor-pointer shadow-sm"
           >
-            <span>Sell</span>
-            <span className="w-[23px] h-[23px] rounded-full bg-white/25 flex items-center justify-center">
-              <ArrowDown className="w-3.5 h-3.5 stroke-[2.8]" />
+            <span>{t('sell')}</span>
+            <span className="w-[22px] h-[22px] rounded-full bg-white/30 flex items-center justify-center">
+              <ArrowDown className="w-3.5 h-3.5 stroke-[2.6]" />
             </span>
           </button>
         </div>
       </div>
 
       {/* Bottom Trades & Orders History Panel (matching uploaded screenshot) */}
-      <div className="flex-1 bg-[#23273A] rounded-[6px] flex flex-col min-h-0 overflow-hidden relative">
+      <div className="flex-1 bg-[#2B3040] rounded-[6px] flex flex-col min-h-0 overflow-hidden relative">
         {/* Tabs header: "Trades <count>" | "<Clock icon> <count>" */}
-        <div className="flex items-stretch border-b border-[#2C3246] shrink-0">
+        <div className="flex items-stretch shrink-0">
           <button
             type="button"
             onClick={() => setActiveBottomTab('trades')}
             title="Trade History"
             className={`flex-1 h-[40px] flex items-center justify-center gap-2 transition-colors cursor-pointer ${
               activeBottomTab === 'trades'
-                ? 'bg-[#292F44] border-t-2 border-t-[#0095FF] text-white'
-                : 'bg-[#23273A] hover:bg-[#282D42] text-[#9EA6BE]'
+                ? 'bg-[#2B3040] border-t-2 border-t-[#0095FF] text-white'
+                : 'bg-[#252936] hover:bg-[#2F3445] text-[#9EA6BE] border-b border-r border-[#1F2330]'
             }`}
           >
-            <span className="text-[12px] font-bold">Trades</span>
-            <span className="min-w-[20px] h-[18px] px-1.5 rounded-full bg-[#3A415A] text-[10.5px] font-bold text-[#D6DBE8] flex items-center justify-center tabular-nums">
-              {activeTrades.length}
+            <span className="text-[12px] font-bold">{t('trades')}</span>
+            <span className="min-w-[19px] h-[19px] px-1.5 rounded-full bg-[#3D4356] text-[10.5px] font-bold text-[#D6DBE8] flex items-center justify-center tabular-nums">
+              {openTradesCount}
             </span>
           </button>
 
@@ -571,12 +776,16 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
             title="Pending Orders"
             className={`w-[78px] h-[40px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               activeBottomTab === 'orders'
-                ? 'bg-[#292F44] border-t-2 border-t-[#0095FF] text-white'
-                : 'bg-[#23273A] hover:bg-[#282D42] text-[#9EA6BE]'
+                ? 'bg-[#2B3040] border-t-2 border-t-[#0095FF] text-white'
+                : 'bg-[#252936] hover:bg-[#2F3445] text-[#9EA6BE] border-b border-l border-[#1F2330]'
             }`}
           >
-            <Clock className="w-3.5 h-3.5" />
-            <span className="min-w-[20px] h-[18px] px-1.5 rounded-full bg-[#353C54] text-[10.5px] font-bold text-[#D6DBE8] flex items-center justify-center tabular-nums">
+            <img
+              src="/assets/icons/icon_orders_clock.png"
+              alt="Orders"
+              className="w-[15px] h-[15px] object-contain opacity-90 theme-invert-icon"
+            />
+            <span className="min-w-[19px] h-[19px] px-1.5 rounded-full bg-[#3D4356] text-[10.5px] font-bold text-[#D6DBE8] flex items-center justify-center tabular-nums">
               {orders.length}
             </span>
           </button>
@@ -587,7 +796,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
           <div className="flex-1 flex flex-col overflow-y-auto dark-scroll">
             {displayedList.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center gap-2.5 p-3">
-                <div className="w-[48px] h-[48px] [@media(min-height:860px)]:w-[54px] [@media(min-height:860px)]:h-[54px] rounded-full bg-[#353C52] flex items-center justify-center shrink-0">
+                <div className="w-[48px] h-[48px] [@media(min-height:860px)]:w-[54px] [@media(min-height:860px)]:h-[54px] rounded-full bg-[#383F54] flex items-center justify-center shrink-0">
                   <img
                     src="/assets/icons/icon_orders_empty.png"
                     alt="Empty orders"
@@ -602,160 +811,208 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
               </div>
             ) : (
               <div className="flex flex-col">
-                {/* Date Group Pill Header (e.g. "14 DECEMBER  7") */}
-                <div className="flex items-center justify-center gap-2 py-2.5 border-b border-[#2C3246]/70">
-                  <span className="text-[10.5px] font-bold tracking-[0.04em] text-[#7D859F] uppercase">
-                    {formatDateGroup(displayedList[0].openTime)}
-                  </span>
-                  <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#323950] text-[10px] font-bold text-[#9DA6C0] flex items-center justify-center tabular-nums">
-                    {displayedList.length}
-                  </span>
-                </div>
+                {groupedByDate.map((group) => (
+                  <div key={group.dateLabel} className="flex flex-col">
+                    {/* Date Group Pill Header (e.g. "14 DECEMBER  7") */}
+                    <div className="flex items-center justify-center gap-2 py-2.5 border-b border-[#343A4E]/75">
+                      <span className="text-[10px] font-bold tracking-[0.04em] text-[#8A92AA] uppercase">
+                        {group.dateLabel}
+                      </span>
+                      <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#3D4357] text-[10px] font-bold text-[#D6DBE8] flex items-center justify-center tabular-nums">
+                        {group.items.length}
+                      </span>
+                    </div>
 
-                {/* Trade Rows matching screenshot */}
-                <div className="divide-y divide-[#2C3246]/65">
-                  {displayedList.map((t) => {
-                    const pairObj = allPairs.find((p) => p.id === t.pairId) ?? activePair;
-                    const refPrice = t.pairId === activePair.id ? currentPrice : t.entryPrice;
-                    const isOpen = t.status === 'open';
-                    const isWinning =
-                      t.status === 'won' ||
-                      (isOpen &&
-                        ((t.direction === 'buy' && refPrice > t.entryPrice) ||
-                          (t.direction === 'sell' && refPrice < t.entryPrice)));
-                    const isDraw =
-                      (t.status === 'won' || t.status === 'lost' ? t.profit === 0 : refPrice === t.entryPrice);
+                    {/* Trade Rows matching screenshot */}
+                    <div className="divide-y divide-[#343A4E]/75">
+                      {group.items.map((t) => {
+                        const pairObj = allPairs.find((p) => p.id === t.pairId) ?? activePair;
+                        const refPrice = t.pairId === activePair.id ? currentPrice : t.entryPrice;
+                        const isOpen = t.status === 'open';
+                        const isWinning =
+                          t.status === 'won' ||
+                          (isOpen &&
+                            ((t.direction === 'buy' && refPrice > t.entryPrice) ||
+                              (t.direction === 'sell' && refPrice < t.entryPrice)));
+                        const isDraw =
+                          t.status === 'won' || t.status === 'lost'
+                            ? t.profit === 0
+                            : refPrice === t.entryPrice;
 
-                    const totalReturn = (t.amount * (1 + t.payoutRate / 100)).toFixed(2);
-                    const resultLabel =
-                      t.status === 'won'
-                        ? `+${totalReturn} ${currencySymbol}`
-                        : t.status === 'lost'
-                        ? t.profit === 0
-                          ? `${t.amount.toFixed(2)} ${currencySymbol}`
-                          : `-${t.amount.toFixed(2)} ${currencySymbol}`
-                        : isWinning
-                        ? `+${totalReturn} ${currencySymbol}`
-                        : isDraw
-                        ? `${t.amount.toFixed(2)} ${currencySymbol}`
-                        : `-${t.amount.toFixed(2)} ${currencySymbol}`;
+                        const totalReturn = (t.amount * (1 + t.payoutRate / 100)).toFixed(2);
+                        const resultLabel =
+                          t.status === 'won'
+                            ? `+${totalReturn} ${currencySymbol}`
+                            : t.status === 'lost'
+                            ? t.profit === 0
+                              ? `${t.amount.toFixed(2)} ${currencySymbol}`
+                              : `-${t.amount.toFixed(2)} ${currencySymbol}`
+                            : isWinning
+                            ? `+${totalReturn} ${currencySymbol}`
+                            : isDraw
+                            ? `${t.amount.toFixed(2)} ${currencySymbol}`
+                            : `-${t.amount.toFixed(2)} ${currencySymbol}`;
 
-                    const remMs = Math.max(0, t.expiryTime - utcNowMs);
-                    const rightTimerText = isOpen
-                      ? formatCountdown(remMs)
-                      : t.status === 'pending'
-                      ? formatUtcClockHm(t.expiryTime)
-                      : '00:00';
+                        const durationSec = Math.max(
+                          1,
+                          Math.round((t.expiryTime - t.openTime) / 1000)
+                        );
+                        const remMs = Math.max(0, t.expiryTime - utcNowMs);
+                        const rightTimerText = isOpen
+                          ? formatCountdown(remMs)
+                          : t.status === 'pending'
+                          ? formatTzHm(t.expiryTime, tzOffsetMin)
+                          : formatHmsDuration(durationSec);
 
-                    const isExpanded = Boolean(expandedTradeIds[t.id]);
+                        const isExpanded = Boolean(expandedTradeIds[t.id]);
 
-                    return (
-                      <div key={t.id} className="px-2.5 py-2 hover:bg-[#272C42] transition-colors">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedTradeIds((prev) => ({
-                              ...prev,
-                              [t.id]: !prev[t.id],
-                            }))
-                          }
-                          className="w-full text-left flex flex-col gap-1.5 cursor-pointer"
-                        >
-                          {/* Top row: Chevron + Asset Flag + Name + Live Countdown */}
-                          <div className="flex items-center justify-between gap-1.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <ChevronDown
-                                className={`w-3 h-3 text-[#7D859E] shrink-0 transition-transform ${
-                                  isExpanded ? 'rotate-180' : ''
-                                }`}
-                              />
-                              <img
-                                src={pairObj.icon}
-                                alt={t.symbol}
-                                className="w-[17px] h-[16px] object-contain shrink-0"
-                              />
-                              <span className="text-[11.5px] font-bold text-white truncate">
-                                {t.symbol}
-                              </span>
-                            </div>
-
-                            <span
-                              className={`text-[11.5px] font-semibold font-mono-num tabular-nums shrink-0 ${
-                                isOpen ? 'text-white' : 'text-[#838BA5]'
-                              }`}
+                        return (
+                          <div key={t.id} className="px-2.5 py-2 hover:bg-[#31374A]/60 transition-colors">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedTradeIds((prev) => ({
+                                  ...prev,
+                                  [t.id]: !prev[t.id],
+                                }))
+                              }
+                              className="w-full text-left flex flex-col gap-1.5 cursor-pointer"
                             >
-                              {rightTimerText}
-                            </span>
-                          </div>
+                              {/* Top row: Chevron + Asset Flag + Name + Duration/Countdown */}
+                              <div className="flex items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <ChevronDown
+                                    className={`w-3 h-3 text-[#8E96B0] shrink-0 transition-transform ${
+                                      isExpanded ? 'rotate-180' : ''
+                                    }`}
+                                  />
+                                  <img
+                                    src={pairObj.icon}
+                                    alt={t.symbol}
+                                    className="w-[18px] h-[16px] object-contain shrink-0"
+                                  />
+                                  <span className="text-[11.5px] font-bold text-white truncate">
+                                    {t.symbol}
+                                  </span>
+                                </div>
 
-                          {/* Bottom row: Direction Arrow + Invested Amount | Payout / Profit-Loss */}
-                          <div className="flex items-center justify-between pl-4">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`w-[15px] h-[15px] rounded-full flex items-center justify-center shrink-0 ${
-                                  t.direction === 'buy' ? 'bg-[#0FAF59]' : 'bg-[#EC5543]'
-                                }`}
-                              >
-                                {t.direction === 'buy' ? (
-                                  <ArrowUp className="w-2.5 h-2.5 text-white stroke-[2.8]" />
-                                ) : (
-                                  <ArrowDown className="w-2.5 h-2.5 text-white stroke-[2.8]" />
-                                )}
-                              </span>
-                              <span className="text-[11.5px] font-bold text-white tabular-nums">
-                                {t.amount} {currencySymbol}
-                              </span>
-                            </div>
+                                <span
+                                  className={`text-[11px] font-semibold font-mono-num tabular-nums shrink-0 ${
+                                    isOpen ? 'text-[#0095FF]' : 'text-[#D6DBE8]'
+                                  }`}
+                                >
+                                  {rightTimerText}
+                                </span>
+                              </div>
 
-                            <span
-                              className={`text-[11.5px] font-bold tabular-nums ${
-                                t.status === 'lost' || (!isWinning && !isDraw && isOpen)
-                                  ? 'text-[#EC5543]'
-                                  : isWinning
-                                  ? 'text-[#0FAF59]'
-                                  : 'text-[#9EA6BE]'
-                              }`}
-                            >
-                              {resultLabel}
-                            </span>
-                          </div>
-                        </button>
+                              {/* Bottom row: Direction Arrow + Invested Amount | Payout / Profit-Loss */}
+                              <div className="flex items-center justify-between pl-4">
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className={`w-[15px] h-[15px] rounded-full flex items-center justify-center shrink-0 ${
+                                      t.direction === 'buy' ? 'bg-[#0FAF59]' : 'bg-[#EC5543]'
+                                    }`}
+                                  >
+                                    {t.direction === 'buy' ? (
+                                      <ArrowUp className="w-2.5 h-2.5 text-white stroke-[2.8]" />
+                                    ) : (
+                                      <ArrowDown className="w-2.5 h-2.5 text-white stroke-[2.8]" />
+                                    )}
+                                  </span>
+                                  <span
+                                    className={`text-[11.5px] font-bold tabular-nums ${
+                                      t.direction === 'buy' ? 'text-white' : 'text-[#EC5543]'
+                                    }`}
+                                  >
+                                    {t.amount} {currencySymbol}
+                                  </span>
+                                </div>
 
-                        {/* Expanded Trade Details */}
-                        {isExpanded && (
-                          <div className="mt-2 ml-4 p-2 rounded-[5px] bg-[#1C1F2D] border border-[#2F364C] text-[10.5px] text-[#9EA6BE] space-y-1 tabular-nums">
-                            <div className="flex justify-between">
-                              <span>Open price</span>
-                              <span className="text-white font-mono-num">
-                                {t.entryPrice.toFixed(pairObj.decimals)}
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>{isOpen ? 'Current price' : 'Close price'}</span>
-                              <span className="text-white font-mono-num">
-                                {(t.closePrice ?? refPrice).toFixed(pairObj.decimals)}
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>Result</span>
-                              <span
-                                className={`font-bold uppercase ${
-                                  t.status === 'won'
-                                    ? 'text-[#0FAF59]'
-                                    : t.status === 'lost'
-                                    ? 'text-[#EC5543]'
-                                    : 'text-[#0095FF]'
-                                }`}
-                              >
-                                {isOpen ? 'Running' : t.status}
-                              </span>
-                            </div>
+                                <span
+                                  className={`text-[11.5px] font-bold tabular-nums ${
+                                    settings.hideTradeResults
+                                      ? 'text-[#9EA6BE]'
+                                      : t.status === 'lost' || (!isWinning && !isDraw && isOpen)
+                                      ? 'text-[#EC5543]'
+                                      : isWinning
+                                      ? 'text-[#0FAF59]'
+                                      : 'text-[#9EA6BE]'
+                                  }`}
+                                >
+                                  {settings.hideTradeResults ? '••••' : resultLabel}
+                                </span>
+                              </div>
+                            </button>
+
+                            {/* Expanded Line Chart + Full Trade Metadata (matching screenshot) */}
+                            {isExpanded && (
+                              <div className="pt-1">
+                                <TradeMiniLineChart
+                                  trade={t}
+                                  currentRefPrice={refPrice}
+                                  isWinning={isWinning}
+                                />
+
+                                <div className="space-y-1.5 text-[10.5px] leading-snug tabular-nums">
+                                  <div>
+                                    <div className="text-[#7D859F] text-[10px]">ID:</div>
+                                    <div className="text-[#E6EAF5] font-medium break-all leading-tight">
+                                      {t.id}
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <div className="text-[#7D859F] text-[10px]">Trade Pair:</div>
+                                    <div className="text-white font-semibold">
+                                      {t.symbol} · {t.payoutRate}%
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <div className="text-[#7D859F] text-[10px]">Open Price:</div>
+                                    <div className="text-white font-bold font-mono-num">
+                                      {t.entryPrice.toFixed(pairObj.decimals)}
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <div className="text-[#7D859F] text-[10px]">
+                                      {isOpen ? 'Current Price:' : 'Close Price:'}
+                                    </div>
+                                    <div className="text-white font-bold font-mono-num">
+                                      {(t.closePrice ?? refPrice).toFixed(pairObj.decimals)}
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <div className="text-[#7D859F] text-[10px]">Open time:</div>
+                                    <div className="text-[#E6EAF5] font-medium font-mono-num">
+                                      {formatTzFullTimestamp(t.openTime, tzOffsetMin)}
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <div className="text-[#7D859F] text-[10px]">Close Time:</div>
+                                    <div className="text-[#E6EAF5] font-medium font-mono-num">
+                                      {formatTzFullTimestamp(t.expiryTime, tzOffsetMin)}
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <div className="text-[#7D859F] text-[10px]">Duration:</div>
+                                    <div className="text-[#E6EAF5] font-semibold font-mono-num">
+                                      {formatHmsDuration(durationSec)}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -766,7 +1023,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
           type="button"
           onClick={() => setOrdersExpanded((v) => !v)}
           aria-label="Toggle orders panel"
-          className="h-[16px] w-full flex items-center justify-center text-[#8E96B0] hover:text-white transition-colors cursor-pointer shrink-0 border-t border-[#2C3246]/60"
+          className="h-[16px] w-full flex items-center justify-center text-[#8E96B0] hover:text-white transition-colors cursor-pointer shrink-0 border-t border-[#343A4E]/75"
         >
           <ChevronUp
             className={`w-3 h-3 transition-transform ${
@@ -775,6 +1032,69 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
           />
         </button>
       </div>
+
+      {/* Trade Confirmation Modal when 1-click trade is disabled */}
+      {pendingConfirmDir && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-[300px] bg-[#212534] border border-[#353C54] rounded-[8px] p-4 shadow-2xl">
+            <h3 className="text-[15px] font-bold text-white mb-3">
+              {t('confirmTradeTitle')}
+            </h3>
+            <div className="space-y-2 text-[12px] mb-4">
+              <div className="flex justify-between">
+                <span className="text-[#8E96B0]">{t('tradePair')}</span>
+                <span className="font-bold text-white">{activePair.symbol}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#8E96B0]">{t('directionLabel')}:</span>
+                <span
+                  className={`font-bold uppercase ${
+                    pendingConfirmDir === 'buy' ? 'text-[#0FAF59]' : 'text-[#EC5543]'
+                  }`}
+                >
+                  {pendingConfirmDir === 'buy' ? t('buy') : t('sell')}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#8E96B0]">{t('investment')}:</span>
+                <span className="font-bold text-white tabular-nums">
+                  {investment} {currencySymbol}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#8E96B0]">{t('payout')}:</span>
+                <span className="font-bold text-[#0FAF59] tabular-nums">
+                  {payoutAmount} {currencySymbol}
+                </span>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingConfirmDir(null)}
+                className="flex-1 h-[36px] rounded-[5px] bg-[#363C51] hover:bg-[#464F68] text-white text-[12.5px] font-bold cursor-pointer"
+              >
+                {t('cancelBtn')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const dir = pendingConfirmDir;
+                  setPendingConfirmDir(null);
+                  executeTradeDirect(dir);
+                }}
+                className={`flex-1 h-[36px] rounded-[5px] text-white text-[12.5px] font-bold cursor-pointer ${
+                  pendingConfirmDir === 'buy'
+                    ? 'bg-[#0FAF59] hover:bg-[#13C264]'
+                    : 'bg-[#EC5543] hover:bg-[#F76452]'
+                }`}
+              >
+                {t('confirmBtn')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 };

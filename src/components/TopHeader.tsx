@@ -13,6 +13,7 @@ import {
 import { AccountMode, CurrencyCode } from '../types/trading';
 import { getCurrencyConfig } from '../data/currencies';
 import { NotificationsPopover } from './NotificationsPopover';
+import { useSettings } from '../context/SettingsContext';
 
 interface TopHeaderProps {
   accountMode: AccountMode;
@@ -37,12 +38,48 @@ interface TopHeaderProps {
   onOpenPayments: () => void;
   onOpenTrades: () => void;
   onOpenMyAccount: () => void;
+  onOpenVipIndicators: () => void;
+  onOpenVipMembers: () => void;
   onOpenLogout: () => void;
   onClearNotifications: () => void;
   onDecrementNotification: () => void;
   onNotificationAction: (action: 'deposit' | 'trader2026' | 'tournaments') => void;
   onToggleSidebar: () => void;
 }
+
+interface LiveTierInfo {
+  id: 'standard' | 'pro' | 'vip';
+  label: string;
+  profitText: string;
+  icon: string;
+}
+
+const getLiveTierInfo = (liveBalance: number, accountCurrency: CurrencyCode): LiveTierInfo => {
+  const usdRate = getCurrencyConfig(accountCurrency).usdRate || 1;
+  const liveUsd = liveBalance / usdRate;
+  if (liveUsd >= 10000) {
+    return {
+      id: 'vip',
+      label: 'VIP',
+      profitText: '+4% profit',
+      icon: '/assets/icons/icon_live_vip.png',
+    };
+  }
+  if (liveUsd >= 5000) {
+    return {
+      id: 'pro',
+      label: 'PRO',
+      profitText: '+2% profit',
+      icon: '/assets/icons/icon_live_pro.png',
+    };
+  }
+  return {
+    id: 'standard',
+    label: 'STANDARD',
+    profitText: '+0% profit',
+    icon: '/assets/icons/icon_live_plane.png',
+  };
+};
 
 interface AccountSwitcherPanelProps {
   accountMode: AccountMode;
@@ -61,7 +98,17 @@ interface AccountSwitcherPanelProps {
   onOpenDailyLimit: () => void;
   onRefillDemo: () => void;
   onSetDemoBalance: (val: number) => void;
-  onNavAction: (act: 'deposit' | 'withdrawal' | 'payments' | 'trades' | 'account' | 'logout') => void;
+  onNavAction: (
+    act:
+      | 'deposit'
+      | 'withdrawal'
+      | 'payments'
+      | 'trades'
+      | 'account'
+      | 'vipIndicators'
+      | 'vipMembers'
+      | 'logout'
+  ) => void;
 }
 
 const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
@@ -83,6 +130,7 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
   onSetDemoBalance,
   onNavAction,
 }) => {
+  const { t } = useSettings();
   const [editingDemo, setEditingDemo] = useState(false);
   const [demoInput, setDemoInput] = useState(demoBalance.toFixed(2));
   const [refillSpinning, setRefillSpinning] = useState(false);
@@ -109,24 +157,25 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
   };
 
   const limitReached = dailyLossLimit !== null && dailyNetLoss >= dailyLossLimit;
+  const liveTier = getLiveTierInfo(liveBalance, accountCurrency);
 
   return (
     <div className="absolute left-0 md:left-auto md:right-0 mt-1.5 w-[316px] sm:w-[356px] bg-[#1F2433] border border-[#2F364B] rounded-[6px] shadow-[0_20px_50px_rgba(0,0,0,0.75)] flex overflow-hidden z-50 select-none">
       {/* Left Column: Account Details & Live / Demo Switcher */}
       <div className="flex-1 p-3.5 flex flex-col min-w-0">
-        {/* Top Standard + Eye Button Card */}
+        {/* Top Tier Status (STANDARD / PRO / VIP) + Eye Button Card */}
         <div className="bg-[#262C3E] rounded-[5px] flex items-stretch overflow-hidden mb-3">
-          <div className="flex-1 px-2.5 py-2 flex items-center gap-2 min-w-0">
+          <div className="flex-1 px-2.5 py-2 flex items-center gap-2.5 min-w-0">
             <img
-              src="/assets/icons/icon_live_plane.png"
-              alt="Standard"
-              className="w-[18px] h-[18px] object-contain shrink-0"
+              src={liveTier.icon}
+              alt={liveTier.label}
+              className="w-[21px] h-[21px] object-contain shrink-0"
             />
             <div className="leading-tight min-w-0">
               <div className="text-[10px] font-semibold text-[#8E96B0] tracking-[0.02em]">
-                STANDARD:
+                {liveTier.label}:
               </div>
-              <div className="text-[11px] font-bold text-white">+0% profit</div>
+              <div className="text-[12px] font-bold text-white">{liveTier.profitText}</div>
             </div>
           </div>
           <button
@@ -149,14 +198,14 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
         {/* Currency Row + CHANGE button */}
         <div className="flex items-center gap-2 mt-2 pb-3 border-b border-[#2E354A]">
           <span className="text-[11.5px] text-[#7D859F]">
-            Currency: <strong className="text-white font-bold">{accountCurrency}</strong>
+            {t('currencyLabel')} <strong className="text-white font-bold">{accountCurrency}</strong>
           </span>
           <button
             type="button"
             onClick={onOpenExchangeCurrency}
             className="px-2 py-[2.5px] rounded-[3px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[9.5px] font-bold tracking-[0.04em] cursor-pointer transition-colors"
           >
-            CHANGE
+            {t('change')}
           </button>
         </div>
 
@@ -176,7 +225,7 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
             >
               {accountMode === 'live' && <span className="w-[7px] h-[7px] rounded-full bg-white" />}
             </span>
-            <span className="text-[12px] font-semibold text-white">Live Account</span>
+            <span className="text-[12px] font-semibold text-white">{t('liveAccountTitle')}</span>
           </button>
 
           <div className="pl-[25px] mt-1">
@@ -193,7 +242,7 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
               }`}
             >
               {dailyLossLimit === null
-                ? 'The daily limit is not set'
+                ? t('limitNotSet')
                 : limitReached
                 ? `Daily limit reached (${fmt(dailyLossLimit)})`
                 : `Daily limit: ${fmt(dailyLossLimit)}`}
@@ -203,7 +252,7 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
               onClick={onOpenDailyLimit}
               className="mt-1.5 text-[10px] font-bold tracking-[0.03em] text-[#0095FF] hover:text-[#3DB1FF] uppercase cursor-pointer"
             >
-              {dailyLossLimit === null ? 'SET LIMIT' : 'EDIT LIMIT'}
+              {dailyLossLimit === null ? t('setLimit') : t('editLimit')}
             </button>
           </div>
         </div>
@@ -225,7 +274,7 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
               >
                 {accountMode === 'demo' && <span className="w-[7px] h-[7px] rounded-full bg-white" />}
               </span>
-              <span className="text-[12px] font-semibold text-white truncate">Demo Account</span>
+              <span className="text-[12px] font-semibold text-white truncate">{t('demoAccountTitle')}</span>
             </button>
 
             <button
@@ -300,19 +349,21 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
       </div>
 
       {/* Right Column: Quick Links & Logout (Dark Panel #0A0C12) */}
-      <div className="w-[122px] sm:w-[134px] bg-[#0A0C12] p-3.5 flex flex-col justify-between shrink-0">
-        <div className="flex flex-col gap-3">
+      <div className="w-[126px] sm:w-[138px] bg-[#0A0C12] p-3.5 flex flex-col justify-between shrink-0">
+        <div className="flex flex-col gap-2.5">
           {(
             [
-              ['Deposit', 'deposit'],
-              ['Withdrawal', 'withdrawal'],
-              ['Payments', 'payments'],
-              ['Trades', 'trades'],
-              ['My account', 'account'],
+              [t('deposit'), 'deposit'],
+              [t('withdrawal'), 'withdrawal'],
+              [t('payments'), 'payments'],
+              [t('trades'), 'trades'],
+              [t('myAccount'), 'account'],
+              ['VIP Indicators', 'vipIndicators'],
+              ['VIP Members', 'vipMembers'],
             ] as const
           ).map(([label, act]) => (
             <button
-              key={label}
+              key={act}
               type="button"
               onClick={() => onNavAction(act)}
               className="text-left text-[12px] font-semibold text-[#E8ECF7] hover:text-white transition-colors cursor-pointer"
@@ -325,14 +376,14 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
         <button
           type="button"
           onClick={() => onNavAction('logout')}
-          className="flex items-center gap-2 text-[#DE4A3F] hover:text-[#FF6256] text-[12px] font-semibold mt-4 cursor-pointer"
+          className="flex items-center gap-2 text-[#DE4A3F] hover:text-[#FF6256] text-[12px] font-semibold mt-4 pt-3 border-t border-[#1C202E] cursor-pointer"
         >
           <img
             src="/assets/icons/icon_logout.png"
             alt="Logout"
             className="w-[14px] h-[14px] object-contain shrink-0"
           />
-          <span>Logout</span>
+          <span>{t('logout')}</span>
         </button>
       </div>
     </div>
@@ -362,12 +413,15 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenPayments,
   onOpenTrades,
   onOpenMyAccount,
+  onOpenVipIndicators,
+  onOpenVipMembers,
   onOpenLogout,
   onClearNotifications,
   onDecrementNotification,
   onNotificationAction,
   onToggleSidebar,
 }) => {
+  const { t } = useSettings();
   const [accountDropdownOpen, setAccountDropdownOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [readNotifIds, setReadNotifIds] = useState<Record<string, boolean>>({});
@@ -429,7 +483,15 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     : `${currencyCfg.symbol}${formattedBalance}`;
 
   const handleNavAction = (
-    act: 'deposit' | 'withdrawal' | 'payments' | 'trades' | 'account' | 'logout'
+    act:
+      | 'deposit'
+      | 'withdrawal'
+      | 'payments'
+      | 'trades'
+      | 'account'
+      | 'vipIndicators'
+      | 'vipMembers'
+      | 'logout'
   ) => {
     setAccountDropdownOpen(false);
     if (act === 'deposit') onOpenDeposit();
@@ -437,13 +499,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     else if (act === 'payments') onOpenPayments();
     else if (act === 'trades') onOpenTrades();
     else if (act === 'account') onOpenMyAccount();
+    else if (act === 'vipIndicators') onOpenVipIndicators();
+    else if (act === 'vipMembers') onOpenVipMembers();
     else onOpenLogout();
   };
 
+  const liveTier = getLiveTierInfo(liveBalance, accountCurrency);
   const accountIconSrc =
-    accountMode === 'live'
-      ? '/assets/icons/icon_live_plane.png'
-      : '/assets/icons/icon_demo_cap.png';
+    accountMode === 'live' ? liveTier.icon : '/assets/icons/icon_demo_cap.png';
 
   return (
     <header className="h-[46px] md:h-[54px] xl:h-[58px] bg-[#1C1F2D] shrink-0 z-40 relative">
@@ -558,9 +621,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       </div>
 
       {/* WINDOWS / DESKTOP HEADER (>= 768px) */}
-      <div className="hidden md:flex items-center justify-between h-full pr-4">
-        {/* Left: Hamburger + QUOTEX PRO Brand + Descriptor */}
-        <div className="flex items-center h-full min-w-0">
+      <div className="hidden md:flex items-center justify-between h-full pr-3 lg:pr-4 relative">
+        {/* Left: Hamburger + QUOTEX Brand + Descriptor */}
+        <div className="flex items-center h-full min-w-0 z-10">
           <button
             onClick={onToggleSidebar}
             aria-label="Open navigation menu"
@@ -569,24 +632,40 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <Menu className="w-[22px] h-[22px] stroke-[1.8]" />
           </button>
 
-          <div className="flex items-center gap-2.5 pl-2 min-w-0">
+          <div className="flex items-center gap-2.5 pl-1.5 min-w-0">
             <img
               src="/assets/icons/logo_mark.png"
-              alt="QUOTEX PRO Logo"
-              className="w-[24px] h-[24px] xl:w-[25px] xl:h-[25px] object-contain shrink-0"
+              alt="QUOTEX Logo"
+              className="w-[24px] h-[24px] xl:w-[25px] xl:h-[25px] object-contain shrink-0 theme-invert-icon"
             />
             <span className="text-[18px] xl:text-[19px] font-extrabold tracking-[0.04em] text-white whitespace-nowrap shrink-0 leading-none">
-              QUOTEX PRO
+              QUOTEX
             </span>
             <span className="inline-block w-[4px] h-[4px] rounded-full bg-[#4B5268] mx-1 shrink-0" />
             <span className="text-[10.5px] xl:text-[11px] font-bold tracking-[0.07em] text-[#687089] whitespace-nowrap shrink-0">
-              WEB TRADING PLATFORM
+              {t('webTradingPlatform')}
             </span>
           </div>
         </div>
 
+        {/* Center: 50% Deposit Bonus Rocket Banner (cropped from uploaded screenshot) */}
+        <div className="hidden lg:flex items-center justify-center pointer-events-none absolute inset-x-0 top-0 bottom-0 z-0">
+          <button
+            type="button"
+            onClick={onOpenDeposit}
+            title="Get a 50% bonus on your deposit!"
+            className="pointer-events-auto flex items-center justify-center hover:brightness-110 active:scale-[0.985] transition-all cursor-pointer"
+          >
+            <img
+              src="/assets/icons/promo_banner.png"
+              alt="Get a 50% bonus on your deposit! 50%"
+              className="h-[46px] xl:h-[50px] w-auto object-contain select-none"
+            />
+          </button>
+        </div>
+
         {/* Right: Notification Bell + Account Switcher + Deposit + Withdrawal */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0 z-10">
           <div className="relative" ref={desktopNotifRef}>
             <button
               onClick={() => {
@@ -601,7 +680,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <img
                 src="/assets/icons/icon_bell.png"
                 alt="Notifications"
-                className="w-[15px] h-[17px] object-contain"
+                className="w-[15px] h-[17px] object-contain theme-invert-icon"
               />
               {unreadNotifications > 0 && (
                 <span className="min-w-[20px] h-[19px] px-1.5 rounded-full bg-[#E64D3D] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums leading-none">
@@ -639,7 +718,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <img
                 src={accountIconSrc}
                 alt="Account"
-                className="w-[18px] h-[18px] object-contain shrink-0"
+                className="w-[20px] h-[20px] object-contain shrink-0"
               />
               <div className="flex flex-col items-start text-left leading-none">
                 <span
@@ -647,7 +726,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     accountMode === 'live' ? 'text-[#0FAF59]' : 'text-[#F5A623]'
                   }`}
                 >
-                  {accountMode === 'live' ? 'LIVE ACCOUNT' : 'DEMO ACCOUNT'}
+                  {accountMode === 'live' ? t('liveAccount') : t('demoAccount')}
                 </span>
                 <span className="text-[12.5px] xl:text-[13.5px] font-bold text-white tabular-nums mt-[2px]">
                   {headerDisplayBalance}
@@ -693,14 +772,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             className="h-[36px] xl:h-[38px] px-4 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[13px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4 stroke-[2.6]" />
-            <span>Deposit</span>
+            <span>{t('deposit')}</span>
           </button>
 
           <button
             onClick={onOpenWithdrawal}
-            className="flex h-[36px] xl:h-[38px] px-4 rounded-[6px] bg-[#454D66] hover:bg-[#525B78] active:scale-[0.98] transition-all text-white text-[13px] font-bold items-center cursor-pointer whitespace-nowrap shrink-0"
+            className="flex h-[36px] xl:h-[38px] px-4 rounded-[6px] bg-[#3A4155] hover:bg-[#464F68] active:scale-[0.98] transition-all text-white text-[13px] font-bold items-center cursor-pointer whitespace-nowrap shrink-0"
           >
-            Withdrawal
+            {t('withdrawal')}
           </button>
         </div>
       </div>

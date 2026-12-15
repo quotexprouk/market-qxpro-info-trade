@@ -14,6 +14,7 @@ interface AnalyticsPageProps {
   locationCountry: string;
   liveTrades: TradeOrder[];
   utcNowMs: number;
+  avatarUrl?: string | null;
   onToggleBalanceHidden: () => void;
   onNavigateTab: (tab: WorkspaceSubTab) => void;
   onOpenExchangeCurrency: () => void;
@@ -40,6 +41,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   locationCountry,
   liveTrades,
   utcNowMs,
+  avatarUrl,
   onToggleBalanceHidden,
   onNavigateTab,
   onOpenExchangeCurrency,
@@ -352,11 +354,19 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
         <div className="py-4 flex flex-wrap items-center justify-between gap-4 border-b border-[#252A3B]">
           <div className="flex flex-wrap items-center gap-5 sm:gap-7">
             <div className="flex items-center gap-3">
-              <img
-                src="/assets/icons/acc_avatar.png"
-                alt="User"
-                className="w-[38px] h-[38px] object-contain"
-              />
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt="User"
+                  className="w-[38px] h-[38px] rounded-full object-cover border border-[#3E4661]"
+                />
+              ) : (
+                <img
+                  src="/assets/icons/acc_avatar.png"
+                  alt="User"
+                  className="w-[38px] h-[38px] object-contain"
+                />
+              )}
               <div>
                 <div className="text-[11px] text-[#8E96B0] leading-tight">
                   {accountEmail}

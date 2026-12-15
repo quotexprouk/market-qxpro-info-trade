@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { SidebarSection } from './LeftSidebar';
+import { useSettings } from '../context/SettingsContext';
 
 interface NavigationDrawerProps {
   open: boolean;
@@ -28,6 +29,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
   onOpenAbout,
   onLogout,
 }) => {
+  const { t } = useSettings();
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -84,10 +86,10 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               <img
                 src="/assets/icons/icon_trade.png"
                 alt="Trade"
-                className="w-[21px] h-[19px] object-contain"
+                className="w-[21px] h-[19px] object-contain theme-invert-icon"
               />
               <span className="text-[9.5px] font-bold tracking-[0.04em] leading-none">
-                TRADE
+                {t('navTrade')}
               </span>
             </button>
 
@@ -107,10 +109,10 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               <img
                 src="/assets/icons/icon_support.png"
                 alt="Support"
-                className="w-[19px] h-[19px] object-contain"
+                className="w-[19px] h-[19px] object-contain theme-invert-icon"
               />
               <span className="text-[9.5px] font-bold tracking-[0.03em] leading-none">
-                SUPPORT
+                {t('navSupport')}
               </span>
             </button>
 
@@ -130,10 +132,10 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               <img
                 src="/assets/icons/icon_account.png"
                 alt="Account"
-                className="w-[19px] h-[19px] object-contain"
+                className="w-[19px] h-[19px] object-contain theme-invert-icon"
               />
               <span className="text-[9.5px] font-bold tracking-[0.03em] leading-none">
-                ACCOUNT
+                {t('navAccount')}
               </span>
             </button>
 
@@ -156,12 +158,18 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               <img
                 src="/assets/icons/icon_tournaments.png"
                 alt="Tournaments"
-                className="w-[21px] h-[20px] object-contain"
+                className="w-[21px] h-[20px] object-contain theme-invert-icon"
               />
               <span className="text-[9px] font-bold tracking-[0.02em] leading-[1.15] text-center">
-                TOURNA-
-                <br />
-                MENTS
+                {t('navTournaments') === 'TOURNAMENTS' ? (
+                  <>
+                    TOURNA-
+                    <br />
+                    MENTS
+                  </>
+                ) : (
+                  t('navTournaments')
+                )}
               </span>
             </button>
 
@@ -184,10 +192,10 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               <img
                 src="/assets/icons/icon_market.png"
                 alt="Market"
-                className="w-[21px] h-[21px] object-contain"
+                className="w-[21px] h-[21px] object-contain theme-invert-icon"
               />
               <span className="text-[9.5px] font-bold tracking-[0.03em] leading-none">
-                MARKET
+                {t('navMarket')}
               </span>
             </button>
 
@@ -207,10 +215,10 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               <img
                 src="/assets/icons/icon_more.png"
                 alt="More"
-                className="w-[20px] h-[8px] object-contain my-0.5"
+                className="w-[20px] h-[8px] object-contain my-0.5 theme-invert-icon"
               />
               <span className="text-[9.5px] font-bold tracking-[0.03em] leading-none">
-                MORE
+                {t('navMore')}
               </span>
             </button>
 
@@ -248,7 +256,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               }}
               className="hover:text-[#0095FF] transition-colors cursor-pointer text-left"
             >
-              Deposit
+              {t('deposit')}
             </button>
             <button
               type="button"
@@ -258,7 +266,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               }}
               className="hover:text-[#0095FF] transition-colors cursor-pointer text-left"
             >
-              Withdrawal
+              {t('withdrawal')}
             </button>
             <button
               type="button"
@@ -268,7 +276,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               }}
               className="hover:text-[#0095FF] transition-colors cursor-pointer text-left"
             >
-              Transactions
+              {t('transactions')}
             </button>
             <button
               type="button"
@@ -278,7 +286,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               }}
               className="hover:text-[#0095FF] transition-colors cursor-pointer text-left"
             >
-              Trades
+              {t('tradesTab')}
             </button>
             <button
               type="button"
@@ -288,7 +296,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               }}
               className="hover:text-[#0095FF] transition-colors cursor-pointer text-left"
             >
-              My account
+              {t('myAccount')}
             </button>
           </div>
 
@@ -301,7 +309,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               }}
               className="hover:text-white transition-colors cursor-pointer text-left"
             >
-              About us
+              {t('aboutUs')}
             </button>
             <button
               type="button"
@@ -311,7 +319,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               }}
               className="hover:text-white transition-colors cursor-pointer text-left"
             >
-              Support
+              {t('navSupport')}
             </button>
           </div>
 
@@ -328,7 +336,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
               alt="Logout"
               className="w-[14px] h-[13px] object-contain shrink-0"
             />
-            <span>Logout</span>
+            <span>{t('logout')}</span>
           </button>
         </div>
       </aside>

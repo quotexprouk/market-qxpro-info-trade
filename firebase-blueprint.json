@@ -1,0 +1,87 @@
+{
+  "entities": {
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public shared leaderboard record published from VIP Members settings without PII.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner publishing this leaderboard entry.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountUid": {
+          "type": "string",
+          "description": "Trading account UID shown as fallback label.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public trader display nickname on the leaderboard.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "country": {
+          "type": "string",
+          "description": "Selected country name for the leaderboard flag.",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "profitBalance": {
+          "type": "number",
+          "description": "Configured leaderboard profit balance in USD."
+        },
+        "lossBalance": {
+          "type": "number",
+          "description": "Configured leaderboard loss balance in USD."
+        },
+        "netProfit": {
+          "type": "number",
+          "description": "Computed net leaderboard profit (profitBalance - lossBalance)."
+        },
+        "position": {
+          "type": "integer",
+          "description": "Fixed leaderboard rank (1-20) or 0 for automatic sorting by netProfit."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Optional compact profile avatar URL or data URI.",
+          "maxLength": 150000
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Marks the entry visible on the shared public leaderboard."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last save."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "accountUid",
+        "displayName",
+        "country",
+        "profitBalance",
+        "lossBalance",
+        "netProfit",
+        "position",
+        "isPublic",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/leaderboardEntries/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Shared public leaderboard overrides published by verified VIP members."
+    }
+  }
+}

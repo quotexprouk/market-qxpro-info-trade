@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { CurrencyCode } from '../types/trading';
 import { getCurrencyConfig } from '../data/currencies';
+import { TIMEZONE_OPTIONS, useSettings } from '../context/SettingsContext';
 
 export type WorkspaceSubTab =
   | 'withdrawal'
@@ -131,6 +132,7 @@ export interface AccountProfileState {
   language: string;
   timezone: string;
   uploadedDocName: string | null;
+  avatarUrl?: string | null;
 }
 
 interface AccountPageProps {
@@ -158,11 +160,14 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   onOpenExchangeCurrency,
   onDeleteAccountClick,
 }) => {
+  const { settings, updateSettings } = useSettings();
   const [draft, setDraft] = useState<AccountProfileState>(profile);
   const [savedToast, setSavedToast] = useState(false);
   const [docExpanded, setDocExpanded] = useState(true);
   const [changingPass, setChangingPass] = useState(false);
   const [passMsg, setPassMsg] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -175,6 +180,60 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const updated = { ...draft, uploadedDocName: file.name };
+    setDraft(updated);
+    onSaveProfile(updated);
+  };
+
+  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setAvatarError('Please select a valid image file.');
+      return;
+    }
+    setAvatarError(null);
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : null;
+      if (!rawUrl) return;
+
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 320;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const targetW = Math.max(1, Math.round(img.width * scale));
+        const targetH = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          const updated = { ...draft, avatarUrl: rawUrl };
+          setDraft(updated);
+          onSaveProfile(updated);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        const compressedUrl = canvas.toDataURL('image/webp', 0.88) || rawUrl;
+        const updated = { ...draft, avatarUrl: compressedUrl };
+        setDraft(updated);
+        onSaveProfile(updated);
+      };
+      img.onerror = () => {
+        const updated = { ...draft, avatarUrl: rawUrl };
+        setDraft(updated);
+        onSaveProfile(updated);
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveAvatar = () => {
+    setAvatarError(null);
+    const updated = { ...draft, avatarUrl: null };
     setDraft(updated);
     onSaveProfile(updated);
   };
@@ -200,28 +259,70 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           >
             <h3 className="text-[14px] font-bold text-white">Personal data:</h3>
 
-            {/* Avatar + Email + ID + Not verified */}
+            {/* Avatar + Upload Profile Picture + Email + ID + Not verified */}
             <div className="flex items-center gap-3.5 pb-1">
-              <div className="relative shrink-0">
-                <img
-                  src="/assets/icons/acc_avatar.png"
-                  alt="Profile Avatar"
-                  className="w-[62px] h-[64px] object-contain"
-                />
-                <span className="absolute -top-0.5 -right-0.5 w-[22px] h-[22px] rounded-full bg-[#2C3246] border border-[#3E4661] flex items-center justify-center text-[#9EA6BE]">
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleAvatarUpload}
+                className="hidden"
+                aria-label="Upload profile picture"
+              />
+              <button
+                type="button"
+                onClick={() => avatarInputRef.current?.click()}
+                title="Upload profile picture"
+                className="relative shrink-0 group cursor-pointer focus:outline-none"
+              >
+                {draft.avatarUrl ? (
+                  <img
+                    src={draft.avatarUrl}
+                    alt="Profile Avatar"
+                    className="w-[62px] h-[62px] rounded-full object-cover border-2 border-[#3E4661] group-hover:border-[#0095FF] transition-colors"
+                  />
+                ) : (
+                  <img
+                    src="/assets/icons/acc_avatar.png"
+                    alt="Profile Avatar"
+                    className="w-[62px] h-[64px] object-contain group-hover:opacity-85 transition-opacity"
+                  />
+                )}
+                <span className="absolute -top-0.5 -right-0.5 w-[22px] h-[22px] rounded-full bg-[#2C3246] group-hover:bg-[#0095FF] border border-[#3E4661] group-hover:border-[#0095FF] flex items-center justify-center text-[#9EA6BE] group-hover:text-white transition-colors">
                   <Camera className="w-3 h-3" />
                 </span>
-              </div>
+              </button>
 
               <div className="min-w-0">
                 <div className="text-[12.5px] font-bold text-white truncate">{accountEmail}</div>
                 <div className="text-[11px] text-[#8E96B0] tabular-nums mt-0.5">
                   ID: {accountId}
                 </div>
-                <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-[2px] rounded-[3px] bg-[#E64D3D] text-white text-[10px] font-bold leading-none">
-                  <X className="w-2.5 h-2.5 stroke-[3]" />
-                  <span>Not verified</span>
-                </span>
+                <div className="flex flex-wrap items-center gap-2 mt-1">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-[2px] rounded-[3px] bg-[#E64D3D] text-white text-[10px] font-bold leading-none">
+                    <X className="w-2.5 h-2.5 stroke-[3]" />
+                    <span>Not verified</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    className="text-[10.5px] font-bold text-[#0095FF] hover:text-[#3CB0FF] cursor-pointer transition-colors"
+                  >
+                    {draft.avatarUrl ? 'Change photo' : 'Upload photo'}
+                  </button>
+                  {draft.avatarUrl && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveAvatar}
+                      className="text-[10.5px] font-semibold text-[#8E96B0] hover:text-[#EC5543] cursor-pointer transition-colors"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+                {avatarError && (
+                  <div className="text-[10.5px] text-[#EC5543] mt-1">{avatarError}</div>
+                )}
               </div>
             </div>
 
@@ -547,19 +648,22 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 Timezone
               </span>
               <select
-                value={draft.timezone}
+                value={settings.timezoneOffsetMin}
                 onChange={(e) => {
-                  const next = { ...draft, timezone: e.target.value };
+                  const nextOffset = Number(e.target.value);
+                  const found = TIMEZONE_OPTIONS.find((tz) => tz.offsetMin === nextOffset);
+                  updateSettings({ timezoneOffsetMin: nextOffset });
+                  const next = { ...draft, timezone: found?.label ?? '(UTC+06:00) Dhaka / Almaty' };
                   setDraft(next);
                   onSaveProfile(next);
                 }}
                 className="w-full h-[42px] px-3 rounded-[5px] border border-[#32384D] bg-[#1B1F2C] text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF]"
               >
-                <option value="(UTC+00:00)">(UTC+00:00)</option>
-                <option value="(UTC+06:00) Dhaka">(UTC+06:00) Dhaka</option>
-                <option value="(UTC+05:30) Kolkata">(UTC+05:30) Kolkata</option>
-                <option value="(UTC-05:00) New York">(UTC-05:00) New York</option>
-                <option value="(UTC+01:00) London">(UTC+01:00) London</option>
+                {TIMEZONE_OPTIONS.map((tz) => (
+                  <option key={tz.offsetMin} value={tz.offsetMin}>
+                    {tz.label}
+                  </option>
+                ))}
               </select>
             </div>
 

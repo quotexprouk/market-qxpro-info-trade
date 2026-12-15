@@ -2,11 +2,52 @@ export type AccountMode = 'live' | 'demo';
 
 export type { CurrencyCode } from '../data/currencies';
 
-export type ChartStyle = 'candles' | 'hollow' | 'bars' | 'area';
+export type ChartStyle = 'candles' | 'hollow' | 'bars' | 'area' | 'heiken';
 
-export type TimeframeKey = '5s' | '15s' | '1m' | '5m' | '15m';
+export type TimeframeKey =
+  | '5s'
+  | '10s'
+  | '15s'
+  | '30s'
+  | '1m'
+  | '2m'
+  | '3m'
+  | '5m'
+  | '10m'
+  | '15m'
+  | '30m'
+  | '1h'
+  | '4h'
+  | '1d';
 
-export type DrawingTool = 'none' | 'trendline' | 'horizontal';
+export type DrawingToolType =
+  | 'arc'
+  | 'cross_line'
+  | 'curve'
+  | 'cyclic_lines'
+  | 'date_price_range'
+  | 'date_range'
+  | 'disjoint_channel'
+  | 'extended_line'
+  | 'fibonacci_fan'
+  | 'fibonacci_retracement'
+  | 'flat_top_bottom'
+  | 'gann_box'
+  | 'horizontal'
+  | 'parallel_channel'
+  | 'pitchfan'
+  | 'pitchfork'
+  | 'price_range'
+  | 'ray'
+  | 'rectangle'
+  | 'trend_angle'
+  | 'trendline'
+  | 'triangle'
+  | 'vertical';
+
+export type DrawingTool = 'none' | DrawingToolType;
+
+export type DrawingLineStyle = 'solid' | 'dashed' | 'dotted';
 
 export type PairCategory = 'currencies' | 'crypto' | 'commodities' | 'stocks';
 
@@ -51,20 +92,109 @@ export interface TradeOrder {
   triggerPrice?: number;
   closePrice?: number;
   profit?: number;
+  priceHistory?: number[];
 }
 
 export interface ChartDrawing {
   id: string;
-  type: 'trendline' | 'horizontal';
+  type: DrawingToolType;
   t1: number;
   p1: number;
   t2?: number;
   p2?: number;
+  t3?: number;
+  p3?: number;
   color: string;
+  lineWidth: number;
+  lineStyle?: DrawingLineStyle;
+  visible?: boolean;
+  locked?: boolean;
+}
+
+export type TrendIndicatorType =
+  | 'alligator'
+  | 'bollinger_bands'
+  | 'envelopes'
+  | 'fractal'
+  | 'ichimoku_cloud'
+  | 'keltner_channel'
+  | 'donchian_channel'
+  | 'supertrend'
+  | 'moving_average'
+  | 'parabolic_sar'
+  | 'zig_zag';
+
+export type OscillatorIndicatorType =
+  | 'adx'
+  | 'aroon'
+  | 'awesome_oscillator'
+  | 'bears_power'
+  | 'bulls_power'
+  | 'cci'
+  | 'demarker'
+  | 'atr'
+  | 'macd'
+  | 'momentum'
+  | 'rsi';
+
+export type IndicatorType = TrendIndicatorType | OscillatorIndicatorType;
+
+export interface ChartIndicator {
+  id: string;
+  type: IndicatorType;
+  category: 'trend' | 'oscillator';
+  name: string;
+  period: number;
+  period2?: number;
+  period3?: number;
+  multiplier?: number;
+  color: string;
+  secondaryColor?: string;
+  tertiaryColor?: string;
+  lineWidth: number;
+  lineStyle?: DrawingLineStyle;
+  visible: boolean;
+  locked?: boolean;
+  priceOffset?: number;
+  barOffset?: number;
+  levelHigh?: number;
+  levelLow?: number;
 }
 
 export interface IndicatorSettings {
   sma: boolean;
   bollinger: boolean;
   ema: boolean;
+}
+
+export type ThemeMode = 'light' | 'twilight' | 'night';
+
+export type LanguageCode =
+  | 'en'
+  | 'bn'
+  | 'hi'
+  | 'es'
+  | 'pt'
+  | 'id'
+  | 'ru'
+  | 'ar'
+  | 'tr'
+  | 'vi';
+
+export interface PlatformSettings {
+  language: LanguageCode;
+  timezoneOffsetMin: number;
+  theme: ThemeMode;
+  gridOpacity: number; // 0 - 100 (default 8)
+  autoScrolling: boolean;
+  oneClickTrade: boolean;
+  performanceMode: boolean;
+  shortOrderLabel: boolean;
+  hideTradeResults: boolean;
+  skipSignalConfirmation: boolean;
+  upCandleColor: string;
+  downCandleColor: string;
+  chartBackgroundImage: string | null;
+  chartBackgroundName?: string | null;
+  chartBackgroundOpacity: number; // 1 - 100 (default 35)
 }

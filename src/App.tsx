@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { ASSET_PAIRS, INITIAL_OPEN_TAB_IDS, generateInitialCandles } from './data/pairs';
 import { getCurrencyConfig, getExchangeRate } from './data/currencies';
 import {
@@ -6,10 +6,12 @@ import {
   AssetPair,
   Candle,
   ChartDrawing,
+  ChartIndicator,
   ChartStyle,
   CurrencyCode,
   DrawingTool,
-  IndicatorSettings,
+  DrawingToolType,
+  IndicatorType,
   TimeframeKey,
   TradeOrder,
 } from './types/trading';
@@ -22,6 +24,15 @@ import { MobileBottomDock } from './components/MobileBottomDock';
 import { ActiveModal, Modals } from './components/Modals';
 import { NavigationDrawer } from './components/NavigationDrawer';
 import { SupportSlidePanel, MoreSlidePanel } from './components/SlidePanels';
+import { SettingsSlidePanel } from './components/SettingsSlidePanel';
+import { DrawingsSlidePanel, IndicatorsSlidePanel } from './components/ChartToolsSlidePanels';
+import { LoadingOverlay } from './components/LoadingOverlay';
+import {
+  VipLicenseGateModal,
+  VipMembersPage,
+  VipLeaderboardDraft,
+} from './components/VipMembersWorkspace';
+import { SettingsProvider, useSettings } from './context/SettingsContext';
 import {
   AccountPage,
   AccountProfileState,
@@ -36,35 +47,195 @@ import {
   getAutoSignalsAtTime,
   getDailyLeaderboardCycle,
 } from './data/signalsAndLeaderboard';
+import { TIMEFRAME_MS, createIndicatorInstance } from './data/chartTools';
+import {
+  auth,
+  deletePublicLeaderboardOverride,
+  PublicLeaderboardOverride,
+  savePublicLeaderboardOverride,
+  signInWithGooglePopup,
+  subscribeAuthUser,
+  subscribePublicLeaderboardOverrides,
+} from './firebase';
 
-const TIMEFRAME_MS: Record<TimeframeKey, number> = {
-  '5s': 5_000,
-  '15s': 15_000,
-  '1m': 60_000,
-  '5m': 300_000,
-  '15m': 900_000,
-};
+// Real official UTC clock anchored directly to Date.now()
+const getOfficialUtcNow = () => Date.now();
+const INITIAL_BOOT_UTC_MS = getOfficialUtcNow();
 
-// Anchored base UTC timestamp matching screenshot (17:28:33 UTC) + monotonic elapsed time
-// so that 17:28 candle is live, 17:30 is End of trade, and every 60s a new candle opens cleanly!
-const SESSION_EPOCH_START_MS = Date.UTC(2026, 11, 14, 17, 28, 33);
+const INITIAL_SEEDED_TRADES: TradeOrder[] = [
+  {
+    id: 'ea401fc6-3628-4237-a655-2e8d815cf2d3',
+    pairId: 'usd-bdt',
+    symbol: 'USD/BDT (OTC)',
+    accountMode: 'demo',
+    direction: 'sell',
+    amount: 50,
+    payoutRate: 92,
+    entryPrice: 131.205,
+    closePrice: 131.181,
+    openTime: Date.UTC(2026, 11, 14, 18, 39, 36, 297),
+    expiryTime: Date.UTC(2026, 11, 14, 18, 41, 0, 421),
+    status: 'won',
+    profit: 46.0,
+    priceHistory: [
+      131.205, 131.207, 131.214, 131.219, 131.227, 131.221, 131.224,
+      131.219, 131.212, 131.204, 131.198, 131.206, 131.201, 131.192,
+      131.185, 131.193, 131.182, 131.174, 131.181,
+    ],
+  },
+  {
+    id: 'b82c91a4-7120-4c9a-9f11-409e2d8a61c8',
+    pairId: 'usd-pkr',
+    symbol: 'USD/PKR (OTC)',
+    accountMode: 'demo',
+    direction: 'buy',
+    amount: 50,
+    payoutRate: 82,
+    entryPrice: 289.612,
+    closePrice: 289.641,
+    openTime: Date.UTC(2026, 11, 14, 18, 14, 12, 118),
+    expiryTime: Date.UTC(2026, 11, 14, 18, 15, 12, 118),
+    status: 'won',
+    profit: 41.0,
+    priceHistory: [289.612, 289.609, 289.615, 289.622, 289.619, 289.628, 289.635, 289.641],
+  },
+  {
+    id: '73d914e2-991a-488b-82c4-11a7c4d03b92',
+    pairId: 'usd-bdt',
+    symbol: 'USD/BDT (OTC)',
+    accountMode: 'demo',
+    direction: 'buy',
+    amount: 50,
+    payoutRate: 83,
+    entryPrice: 131.344,
+    closePrice: 131.329,
+    openTime: Date.UTC(2026, 11, 14, 17, 52, 41, 504),
+    expiryTime: Date.UTC(2026, 11, 14, 17, 53, 41, 504),
+    status: 'lost',
+    profit: -50.0,
+    priceHistory: [131.344, 131.348, 131.351, 131.342, 131.337, 131.334, 131.329],
+  },
+  {
+    id: '5f192b8d-4410-4b27-a1e8-602f8b92c714',
+    pairId: 'nzd-chf',
+    symbol: 'NZD/CHF (OTC)',
+    accountMode: 'demo',
+    direction: 'sell',
+    amount: 50,
+    payoutRate: 88,
+    entryPrice: 0.5219,
+    closePrice: 0.5213,
+    openTime: Date.UTC(2026, 11, 14, 17, 29, 8, 840),
+    expiryTime: Date.UTC(2026, 11, 14, 17, 30, 8, 840),
+    status: 'won',
+    profit: 44.0,
+    priceHistory: [0.5219, 0.5221, 0.5218, 0.5216, 0.5217, 0.5214, 0.5213],
+  },
+  {
+    id: '9a83c17f-205b-46e3-8d49-331c509e12a0',
+    pairId: 'usd-inr',
+    symbol: 'USD/INR (OTC)',
+    accountMode: 'demo',
+    direction: 'buy',
+    amount: 100,
+    payoutRate: 81,
+    entryPrice: 84.538,
+    closePrice: 84.559,
+    openTime: Date.UTC(2026, 11, 14, 16, 48, 19, 210),
+    expiryTime: Date.UTC(2026, 11, 14, 16, 49, 19, 210),
+    status: 'won',
+    profit: 81.0,
+    priceHistory: [84.538, 84.535, 84.541, 84.546, 84.552, 84.555, 84.559],
+  },
+  {
+    id: '2c4e71b9-6831-41f0-b5a2-887d31f40e55',
+    pairId: 'usd-ars',
+    symbol: 'USD/ARS (OTC)',
+    accountMode: 'demo',
+    direction: 'sell',
+    amount: 50,
+    payoutRate: 92,
+    entryPrice: 1018.6,
+    closePrice: 1018.8,
+    openTime: Date.UTC(2026, 11, 14, 16, 12, 45, 765),
+    expiryTime: Date.UTC(2026, 11, 14, 16, 13, 45, 765),
+    status: 'lost',
+    profit: -50.0,
+    priceHistory: [1018.6, 1018.5, 1018.7, 1018.6, 1018.8, 1018.9, 1018.8],
+  },
+  {
+    id: '4d91a03e-5521-4e77-9a14-712b8e03c5f9',
+    pairId: 'usd-bdt',
+    symbol: 'USD/BDT (OTC)',
+    accountMode: 'demo',
+    direction: 'buy',
+    amount: 50,
+    payoutRate: 92,
+    entryPrice: 131.366,
+    closePrice: 131.395,
+    openTime: Date.UTC(2026, 11, 14, 15, 44, 5, 102),
+    expiryTime: Date.UTC(2026, 11, 14, 15, 45, 5, 102),
+    status: 'won',
+    profit: 46.0,
+    priceHistory: [131.366, 131.364, 131.371, 131.378, 131.384, 131.391, 131.395],
+  },
+];
 
-export default function App() {
-  const mountRealTimeRef = useRef(Date.now());
+function AppWorkspace() {
+  const { settings } = useSettings();
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const loaderTimerRef = useRef<number | null>(null);
 
-  const getSimUtcNow = () => SESSION_EPOCH_START_MS + (Date.now() - mountRealTimeRef.current);
+  const triggerLoading = useCallback((durationMs = 460) => {
+    if (loaderTimerRef.current !== null) {
+      window.clearTimeout(loaderTimerRef.current);
+    }
+    setIsLoading(true);
+    loaderTimerRef.current = window.setTimeout(() => {
+      setIsLoading(false);
+      loaderTimerRef.current = null;
+    }, durationMs);
+  }, []);
 
-  const [utcNowMs, setUtcNowMs] = useState<number>(() => getSimUtcNow());
-  const [accountMode, setAccountMode] = useState<AccountMode>('live');
-  const [accountCurrency, setAccountCurrency] = useState<CurrencyCode>('USD');
-  const [liveBalance, setLiveBalance] = useState<number>(2838.86);
-  const [demoBalance, setDemoBalance] = useState<number>(10000.0);
+  useEffect(() => {
+    triggerLoading(650);
+    return () => {
+      if (loaderTimerRef.current !== null) {
+        window.clearTimeout(loaderTimerRef.current);
+      }
+    };
+  }, [triggerLoading]);
+
+  const [utcNowMs, setUtcNowMs] = useState<number>(() => getOfficialUtcNow());
+  const [accountMode, setAccountMode] = useState<AccountMode>('demo');
+  const [accountCurrency, setAccountCurrency] = useState<CurrencyCode>(() => {
+    try {
+      const saved = localStorage.getItem('qx_account_currency_v1') as CurrencyCode | null;
+      if (saved) return saved;
+    } catch {
+      // Ignore storage error
+    }
+    return 'USD';
+  });
+  const [liveBalance, setLiveBalance] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('qx_live_balance_v1');
+      if (raw !== null) {
+        const parsed = parseFloat(raw);
+        if (!Number.isNaN(parsed) && parsed >= 0) return parsed;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return 2838.86;
+  });
+  const [demoBalance, setDemoBalance] = useState<number>(4913.75);
   const [liveCycleBaseline, setLiveCycleBaseline] = useState<{
     cycleIndex: number;
     startBalance: number;
   }>(() => ({
-    cycleIndex: getDailyLeaderboardCycle(SESSION_EPOCH_START_MS).cycleIndex,
-    startBalance: 2838.86,
+    cycleIndex: getDailyLeaderboardCycle(INITIAL_BOOT_UTC_MS, settings.timezoneOffsetMin).cycleIndex,
+    startBalance: liveBalance,
   }));
   const [balanceHidden, setBalanceHidden] = useState<boolean>(false);
   const [dailyLossLimit, setDailyLossLimit] = useState<number | null>(null);
@@ -77,51 +248,305 @@ export default function App() {
     )
   );
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
-  const [activePairId, setActivePairId] = useState<string>('usd-bdt');
+  const [activePairId, setActivePairId] = useState<string>('usd-pkr');
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [menuDrawerOpen, setMenuDrawerOpen] = useState(false);
   const [helpDrawerOpen, setHelpDrawerOpen] = useState(false);
+  const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
   const [activeSidebarSection, setActiveSidebarSection] = useState<SidebarSection>('trade');
   const [supportRequests, setSupportRequests] = useState<DemoSupportRequest[]>([]);
   const [soundMuted, setSoundMuted] = useState(true);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [accountProfile, setAccountProfile] = useState<AccountProfileState>({
-    nickname: '#91973015',
-    firstName: '',
-    lastName: '',
-    dob: '',
-    country: '',
-    address: '',
-    twoFactorLogin: true,
-    twoFactorWithdraw: true,
-    language: 'English',
-    timezone: '(UTC+00:00)',
-    uploadedDocName: null,
+  const [fullscreenMode, setFullscreenMode] = useState<'off' | 'native' | 'viewport'>('off');
+  const isFullscreen = fullscreenMode !== 'off';
+  const appContainerRef = useRef<HTMLDivElement>(null);
+  const [vipLicenseKey, setVipLicenseKey] = useState<string | null>(() => {
+    try {
+      const raw = localStorage.getItem('qx_vip_members_verified_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { verified?: boolean; licenseKey?: string };
+        if (parsed.verified && parsed.licenseKey) return parsed.licenseKey;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return null;
   });
+  const [vipGateOpen, setVipGateOpen] = useState(false);
+
+  const [accountProfile, setAccountProfile] = useState<AccountProfileState>(() => {
+    try {
+      const raw = localStorage.getItem('qx_account_profile_v1');
+      if (raw) {
+        return {
+          nickname: '#91973015',
+          firstName: '',
+          lastName: '',
+          dob: '',
+          country: '',
+          address: '',
+          twoFactorLogin: true,
+          twoFactorWithdraw: true,
+          language: 'English',
+          timezone: '(UTC+06:00) Dhaka / Almaty',
+          uploadedDocName: null,
+          avatarUrl: null,
+          ...JSON.parse(raw),
+        };
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return {
+      nickname: '#91973015',
+      firstName: '',
+      lastName: '',
+      dob: '',
+      country: '',
+      address: '',
+      twoFactorLogin: true,
+      twoFactorWithdraw: true,
+      language: 'English',
+      timezone: '(UTC+06:00) Dhaka / Almaty',
+      uploadedDocName: null,
+      avatarUrl: null,
+    };
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('qx_live_balance_v1', String(liveBalance));
+    } catch {
+      // Ignore storage error
+    }
+  }, [liveBalance]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('qx_account_currency_v1', accountCurrency);
+    } catch {
+      // Ignore storage error
+    }
+  }, [accountCurrency]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('qx_account_profile_v1', JSON.stringify(accountProfile));
+    } catch {
+      // Ignore storage error
+    }
+  }, [accountProfile]);
+
+  // Shared Firebase Leaderboard & Auth State
+  const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid ?? null);
+  const [firestoreOverrides, setFirestoreOverrides] = useState<PublicLeaderboardOverride[]>([]);
+  const [localVipOverride, setLocalVipOverride] = useState<PublicLeaderboardOverride | null>(() => {
+    try {
+      const raw = localStorage.getItem('qx_vip_leaderboard_local_v1');
+      if (raw) {
+        return JSON.parse(raw) as PublicLeaderboardOverride;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    const unsubAuth = subscribeAuthUser((u) => {
+      setAuthUid(u ? u.uid : null);
+    });
+    const unsubLb = subscribePublicLeaderboardOverrides(
+      (list) => setFirestoreOverrides(list),
+      () => {
+        // Non-fatal fallback to local overrides if offline
+      }
+    );
+    return () => {
+      unsubAuth();
+      unsubLb();
+    };
+  }, []);
+
+  const mergedVipOverrides = useMemo(() => {
+    if (!localVipOverride) return firestoreOverrides;
+    const hasCloudMine = firestoreOverrides.some(
+      (ov) =>
+        (authUid && ov.ownerUid === authUid) ||
+        ov.accountUid === localVipOverride.accountUid
+    );
+    if (hasCloudMine) return firestoreOverrides;
+    return [localVipOverride, ...firestoreOverrides];
+  }, [firestoreOverrides, localVipOverride, authUid]);
+
+  const mySavedLeaderboardOverride = useMemo(() => {
+    const cloudMine = authUid
+      ? firestoreOverrides.find((ov) => ov.ownerUid === authUid)
+      : undefined;
+    return cloudMine ?? localVipOverride;
+  }, [firestoreOverrides, localVipOverride, authUid]);
+
+  const handleSaveProfile = useCallback(
+    (nextProfile: AccountProfileState) => {
+      setAccountProfile(nextProfile);
+      if (mySavedLeaderboardOverride) {
+        const updatedLocal: PublicLeaderboardOverride = {
+          ...mySavedLeaderboardOverride,
+          displayName: nextProfile.nickname.trim() || '#91973015',
+          avatarUrl: nextProfile.avatarUrl ?? undefined,
+          updatedAtMs: Date.now(),
+        };
+        setLocalVipOverride(updatedLocal);
+        try {
+          localStorage.setItem('qx_vip_leaderboard_local_v1', JSON.stringify(updatedLocal));
+        } catch {
+          // Ignore storage error
+        }
+        if (auth.currentUser) {
+          void savePublicLeaderboardOverride({
+            accountUid: '91973015',
+            displayName: updatedLocal.displayName,
+            country: mySavedLeaderboardOverride.country,
+            profitBalance: mySavedLeaderboardOverride.profitBalance,
+            lossBalance: mySavedLeaderboardOverride.lossBalance,
+            position: mySavedLeaderboardOverride.position,
+            avatarUrl: nextProfile.avatarUrl,
+          }).catch(() => {
+            // Non-blocking sync
+          });
+        }
+      }
+    },
+    [mySavedLeaderboardOverride]
+  );
+
+  const handleSaveVipLeaderboard = useCallback(
+    async (draft: VipLeaderboardDraft): Promise<'synced' | 'local'> => {
+      const displayName = accountProfile.nickname.trim() || '#91973015';
+      const netProfit = Number((draft.profitBalance - draft.lossBalance).toFixed(2));
+      const localEntry: PublicLeaderboardOverride = {
+        id: auth.currentUser?.uid || '__local_vip__',
+        ownerUid: auth.currentUser?.uid || '__local_vip__',
+        accountUid: '91973015',
+        displayName,
+        country: draft.country,
+        profitBalance: draft.profitBalance,
+        lossBalance: draft.lossBalance,
+        netProfit,
+        position: draft.position,
+        avatarUrl: accountProfile.avatarUrl ?? undefined,
+        isPublic: true,
+        updatedAtMs: Date.now(),
+      };
+      setLocalVipOverride(localEntry);
+      try {
+        localStorage.setItem('qx_vip_leaderboard_local_v1', JSON.stringify(localEntry));
+      } catch {
+        // Ignore storage error
+      }
+
+      let currentUser = auth.currentUser;
+      if (!currentUser) {
+        try {
+          currentUser = await signInWithGooglePopup();
+        } catch {
+          return 'local';
+        }
+      }
+
+      try {
+        await savePublicLeaderboardOverride({
+          accountUid: '91973015',
+          displayName,
+          country: draft.country,
+          profitBalance: draft.profitBalance,
+          lossBalance: draft.lossBalance,
+          position: draft.position,
+          avatarUrl: accountProfile.avatarUrl,
+        });
+        return 'synced';
+      } catch {
+        return 'local';
+      }
+    },
+    [accountProfile.nickname, accountProfile.avatarUrl]
+  );
+
+  const handleResetVipLeaderboard = useCallback(async () => {
+    setLocalVipOverride(null);
+    try {
+      localStorage.removeItem('qx_vip_leaderboard_local_v1');
+    } catch {
+      // Ignore storage error
+    }
+    if (auth.currentUser) {
+      try {
+        await deletePublicLeaderboardOverride();
+      } catch {
+        // Ignore delete failure
+      }
+    }
+  }, []);
 
   const [timeframe, setTimeframe] = useState<TimeframeKey>('1m');
   const [chartStyle, setChartStyle] = useState<ChartStyle>('candles');
   const [drawingTool, setDrawingTool] = useState<DrawingTool>('none');
   const [drawings, setDrawings] = useState<ChartDrawing[]>([]);
-  const [indicators, setIndicators] = useState<IndicatorSettings>({
-    sma: false,
-    bollinger: false,
-    ema: false,
-  });
+  const [indicatorsList, setIndicatorsList] = useState<ChartIndicator[]>([]);
+  const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
+  const [selectedIndicatorId, setSelectedIndicatorId] = useState<string | null>(null);
+  const [chartToolPanel, setChartToolPanel] = useState<'drawings' | 'indicators' | null>(null);
+  const [panelEditorActive, setPanelEditorActive] = useState<boolean>(false);
+  const [placementRequest, setPlacementRequest] = useState<{
+    type: DrawingToolType;
+    seq: number;
+  } | null>(null);
 
   // Right trade ticket state (default 1m = 60s per trade, user can switch clock/timer or pick/type any duration)
   const [tradeDurationSec, setTradeDurationSec] = useState<number>(60);
   const [timeAsClock, setTimeAsClock] = useState<boolean>(true);
   const [investment, setInvestment] = useState<number>(50);
   const [pendingTrade, setPendingTrade] = useState<boolean>(false);
-  const [trades, setTrades] = useState<TradeOrder[]>([]);
+  const [trades, setTrades] = useState<TradeOrder[]>(() => INITIAL_SEEDED_TRADES);
   const [alerts, setAlerts] = useState<Array<{ id: string; symbol: string; price: number }>>([]);
   const [modal, setModal] = useState<ActiveModal>(null);
 
-  const activePair = useMemo(
-    () => ASSET_PAIRS.find((p) => p.id === activePairId) ?? ASSET_PAIRS[6],
+  const rawActivePair = useMemo(
+    () => ASSET_PAIRS.find((p) => p.id === activePairId) ?? ASSET_PAIRS[18],
     [activePairId]
+  );
+
+  const liveVipBonus = useMemo(() => {
+    if (accountMode !== 'live') return 0;
+    const usdRate = getCurrencyConfig(accountCurrency).usdRate || 1;
+    const liveUsd = liveBalance / usdRate;
+    if (liveUsd >= 10000) return 4;
+    if (liveUsd >= 5000) return 2;
+    return 0;
+  }, [accountMode, accountCurrency, liveBalance]);
+
+  const activePair = useMemo(
+    () =>
+      liveVipBonus > 0
+        ? {
+            ...rawActivePair,
+            payout: Math.min(99, rawActivePair.payout + liveVipBonus),
+            payout5m: Math.min(99, rawActivePair.payout5m + liveVipBonus),
+          }
+        : rawActivePair,
+    [rawActivePair, liveVipBonus]
+  );
+
+  const effectiveOpenTabs = useMemo(
+    () =>
+      liveVipBonus > 0
+        ? openTabs.map((p) => ({
+            ...p,
+            payout: Math.min(99, p.payout + liveVipBonus),
+            payout5m: Math.min(99, p.payout5m + liveVipBonus),
+          }))
+        : openTabs,
+    [openTabs, liveVipBonus]
   );
 
   // Per-pair candle history & live candle state
@@ -129,8 +554,8 @@ export default function App() {
   const currentCandleOpenMs = Math.floor(utcNowMs / intervalMs) * intervalMs;
 
   const [candlesMap, setCandlesMap] = useState<Record<string, Candle[]>>(() => {
-    const initialOpen = Math.floor(SESSION_EPOCH_START_MS / 60_000) * 60_000;
-    const initialPair = ASSET_PAIRS.find((p) => p.id === 'usd-bdt') ?? ASSET_PAIRS[6];
+    const initialOpen = Math.floor(INITIAL_BOOT_UTC_MS / 60_000) * 60_000;
+    const initialPair = ASSET_PAIRS.find((p) => p.id === 'usd-pkr') ?? ASSET_PAIRS[18];
     return {
       [initialPair.id]: generateInitialCandles(initialPair, initialOpen, 4320),
     };
@@ -141,7 +566,7 @@ export default function App() {
     setCandlesMap((prev) => {
       if (prev[pair.id] && prev[pair.id].length > 0) return prev;
       const step = TIMEFRAME_MS[tf];
-      const simNow = getSimUtcNow();
+      const simNow = getOfficialUtcNow();
       const curOpen = Math.floor(simNow / step) * step;
       const gen = generateInitialCandles(pair, curOpen, 4320);
       return {
@@ -173,6 +598,7 @@ export default function App() {
     candleSizeFactor: number; // 0.05, 0.10, 0.40, 0.90, 1.00 tiers
     ticksInCandle: number;
     lastCandleOpenMs: number;
+    nextTickAtMs: number;
   }
 
   const pickLiveSizeFactor = () => {
@@ -218,6 +644,7 @@ export default function App() {
       candleSizeFactor: pickLiveSizeFactor(),
       ticksInCandle: 0,
       lastCandleOpenMs: curOpenMs,
+      nextTickAtMs: 0,
     };
     pairSimRef.current[pair.id] = created;
     return created;
@@ -237,7 +664,8 @@ export default function App() {
       }
     >
   >({});
-  const [displayPrice, setDisplayPrice] = useState<number>(131.396);
+  const [displayPrice, setDisplayPrice] = useState<number>(289.647);
+  const liveTargetPriceRef = useRef<number>(289.647);
   const candlesMapRef = useRef(candlesMap);
   candlesMapRef.current = candlesMap;
   const liveBalanceRef = useRef(liveBalance);
@@ -248,10 +676,12 @@ export default function App() {
     const list = candlesMapRef.current[activePair.id];
     const last = list?.[list.length - 1];
     const step = TIMEFRAME_MS[timeframe];
-    const simNow = getSimUtcNow();
+    const simNow = getOfficialUtcNow();
     const curOpen = Math.floor(simNow / step) * step;
     const seedPrice =
-      activePair.id === 'usd-bdt' && (!last || last.time <= SESSION_EPOCH_START_MS)
+      activePair.id === 'usd-pkr' && !last
+        ? 289.647
+        : activePair.id === 'usd-bdt' && !last
         ? 131.396
         : last
         ? last.close
@@ -263,6 +693,7 @@ export default function App() {
       sim.targetPrice = seedPrice;
       sim.displayPrice = seedPrice;
     }
+    liveTargetPriceRef.current = sim.targetPrice;
     setDisplayPrice(Number(sim.displayPrice.toFixed(activePair.decimals)));
   }, [activePair.id, timeframe]);
 
@@ -270,7 +701,7 @@ export default function App() {
   const handleTimeframeChange = (tf: TimeframeKey) => {
     setTimeframe(tf);
     const step = TIMEFRAME_MS[tf];
-    const simNow = getSimUtcNow();
+    const simNow = getOfficialUtcNow();
     const curOpen = Math.floor(simNow / step) * step;
     setCandlesMap((prev) => {
       const next = { ...prev };
@@ -294,15 +725,16 @@ export default function App() {
         candleSizeFactor: pickLiveSizeFactor(),
         ticksInCandle: 0,
         lastCandleOpenMs: curOpen,
+        nextTickAtMs: 0,
       };
       return next;
     });
   };
 
-  // Independent per-pair zigzag + randomized candle size (5%..100%) tick engine
+  // Independent per-pair organic Quotex tick engine (calm holds + smooth directional impulses)
   useEffect(() => {
     const stepMs = TIMEFRAME_MS[timeframe];
-    const expectedTicksPerCandle = Math.max(12, Math.round(stepMs / 260));
+    const expectedTicksPerCandle = Math.max(12, Math.round(stepMs / 420));
 
     const advancePairTick = (
       pair: AssetPair,
@@ -339,6 +771,7 @@ export default function App() {
       if (curOpen > sim.lastCandleOpenMs) {
         sim.lastCandleOpenMs = curOpen;
         sim.ticksInCandle = 0;
+        sim.nextTickAtMs = nowMs + 240;
         sim.legCandlesLeft -= 1;
 
         if (sim.legCandlesLeft <= 0) {
@@ -364,21 +797,36 @@ export default function App() {
             : sim.legDir;
         sim.candleSizeFactor = pickLiveSizeFactor();
       } else {
+        if (nowMs < sim.nextTickAtMs) {
+          if (!isActive) {
+            sim.displayPrice += (sim.targetPrice - sim.displayPrice) * 0.28;
+          }
+          return;
+        }
         sim.ticksInCandle += 1;
+        // Organic interval between quote updates (280ms–640ms) just like real Quotex feed
+        sim.nextTickAtMs = nowMs + 280 + Math.random() * 360;
       }
 
-      // Compute organic intra-candle path (counter-wick probe + zigzag jitter + directional target)
+      // Compute organic intra-candle path (calm micro-holds + smooth drift + occasional clean impulse)
       const progress = Math.min(1, sim.ticksInCandle / expectedTicksPerCandle);
       const vol = pair.volatility;
-      const perTickTarget = (vol * 2.5 * sim.candleSizeFactor) / expectedTicksPerCandle;
+      const perTickTarget = (vol * 2.55 * sim.candleSizeFactor) / expectedTicksPerCandle;
 
-      // Early candle counter-probe creates realistic upper/lower wicks
+      const paceRoll = Math.random();
+      const paceMultiplier =
+        paceRoll < 0.34
+          ? 0.14 // calm hold / micro settle
+          : paceRoll < 0.78
+          ? 0.85 // normal organic flow
+          : 1.75; // clean directional glide
+
       const wickProbe =
-        progress < 0.25 && Math.random() < 0.48 ? -sim.candleDir : sim.candleDir;
-      const directionalPush = wickProbe * perTickTarget * (progress < 0.25 ? 1.1 : 1.35);
+        progress < 0.25 && Math.random() < 0.45 ? -sim.candleDir : sim.candleDir;
+      const directionalPush =
+        wickProbe * perTickTarget * (progress < 0.25 ? 1.05 : 1.32) * paceMultiplier;
 
-      // Intra-candle random micro oscillation scaled by current candle size tier
-      const jitterScale = vol * (0.14 + sim.candleSizeFactor * 0.26);
+      const jitterScale = vol * (0.09 + sim.candleSizeFactor * 0.20) * paceMultiplier;
       const noise = (Math.random() - 0.5) * jitterScale;
 
       let signalBias = 0;
@@ -388,7 +836,6 @@ export default function App() {
           1,
           Math.max(0, (nowMs - guide.startMs) / Math.max(1, guide.endMs - guide.startMs))
         );
-        // Gentle directional drift + progressive closing guard in second half of 5m window
         signalBias = (sigDir * vol * (0.28 + sigProgress * 0.45)) / expectedTicksPerCandle;
         const signedOffset = (sim.targetPrice - guide.anchorPrice) * sigDir;
         const desiredMinOffset = vol * (0.35 + sigProgress * 1.45);
@@ -403,16 +850,16 @@ export default function App() {
       );
 
       if (!isActive) {
-        sim.displayPrice += (sim.targetPrice - sim.displayPrice) * 0.35;
+        sim.displayPrice += (sim.targetPrice - sim.displayPrice) * 0.28;
       }
     };
 
     const tickInterval = setInterval(() => {
-      const now = getSimUtcNow();
+      const now = getOfficialUtcNow();
       setUtcNowMs(now);
 
-      // Daily 06:00 -> 06:00 UTC leaderboard cycle roll check
-      const curCycle = getDailyLeaderboardCycle(now).cycleIndex;
+      // Daily 06:00 AM -> 06:00 AM local timezone leaderboard cycle roll check
+      const curCycle = getDailyLeaderboardCycle(now, settings.timezoneOffsetMin).cycleIndex;
       setLiveCycleBaseline((prev) =>
         prev.cycleIndex === curCycle
           ? prev
@@ -448,6 +895,11 @@ export default function App() {
             bgUpdates[pid] = Number(sim.displayPrice.toFixed(pObj.decimals));
           }
         }
+      }
+
+      const activeSim = pairSimRef.current[activePair.id];
+      if (activeSim) {
+        liveTargetPriceRef.current = activeSim.targetPrice;
       }
 
       // Sync background pairs into candlesMap at ~4Hz instead of 60Hz for zero lag
@@ -501,82 +953,107 @@ export default function App() {
           return changed ? next : prev;
         });
       }
-    }, 260);
+    }, 120);
 
     return () => clearInterval(tickInterval);
   }, [activePair, timeframe]);
 
-  // 60fps smooth candle close interpolation & automatic candle rollover for active pair
+  // Smooth active candle state sync (20Hz React state + 120fps direct target ref to canvas)
   useEffect(() => {
-    let rafId = 0;
+    let lastStateSync = 0;
+    let lastHistorySample = 0;
 
-    const stepFrame = () => {
-      const now = getSimUtcNow();
+    const syncInterval = setInterval(() => {
+      const now = getOfficialUtcNow();
       const ivMs = TIMEFRAME_MS[timeframe];
       const expectedOpen = Math.floor(now / ivMs) * ivMs;
 
       const activeSim = getOrInitPairSim(activePair, activePair.basePrice, expectedOpen);
-      activeSim.displayPrice += (activeSim.targetPrice - activeSim.displayPrice) * 0.14;
+      activeSim.displayPrice += (activeSim.targetPrice - activeSim.displayPrice) * 0.28;
+      liveTargetPriceRef.current = activeSim.targetPrice;
       const smoothActiveP = Number(activeSim.displayPrice.toFixed(activePair.decimals));
       setDisplayPrice(smoothActiveP);
 
-      setCandlesMap((prev) => {
-        const pairList = prev[activePair.id];
-        if (!pairList || pairList.length === 0) return prev;
+      const perfNow = performance.now();
+      if (perfNow - lastHistorySample >= 500) {
+        lastHistorySample = perfNow;
+        setTrades((prev) => {
+          const hasOpen = prev.some((t) => t.status === 'open');
+          if (!hasOpen) return prev;
+          return prev.map((t) => {
+            if (t.status !== 'open') return t;
+            const tSim = pairSimRef.current[t.pairId];
+            const pObj = ASSET_PAIRS.find((x) => x.id === t.pairId) ?? activePair;
+            const sample =
+              t.pairId === activePair.id
+                ? smoothActiveP
+                : Number((tSim?.displayPrice ?? t.entryPrice).toFixed(pObj.decimals));
+            const hist = t.priceHistory ? [...t.priceHistory, sample] : [t.entryPrice, sample];
+            return {
+              ...t,
+              priceHistory: hist.slice(-72),
+            };
+          });
+        });
+      }
 
-        const last = pairList[pairList.length - 1];
+      if (perfNow - lastStateSync >= 60) {
+        lastStateSync = perfNow;
+        setCandlesMap((prev) => {
+          const pairList = prev[activePair.id];
+          if (!pairList || pairList.length === 0) return prev;
 
-        if (expectedOpen > last.time) {
-          const closedCandle: Candle = {
+          const last = pairList[pairList.length - 1];
+
+          if (expectedOpen > last.time) {
+            const closedCandle: Candle = {
+              ...last,
+              close: smoothActiveP,
+              high: Math.max(last.high, smoothActiveP),
+              low: Math.min(last.low, smoothActiveP),
+            };
+            const updated = [...pairList.slice(0, -1), closedCandle];
+
+            let t = last.time + ivMs;
+            const openP = closedCandle.close;
+            while (t <= expectedOpen) {
+              updated.push({
+                time: t,
+                open: openP,
+                high: openP,
+                low: openP,
+                close: openP,
+              });
+              t += ivMs;
+            }
+            return {
+              ...prev,
+              [activePair.id]: updated.slice(-5500),
+            };
+          }
+
+          const updatedLive: Candle = {
             ...last,
             close: smoothActiveP,
             high: Math.max(last.high, smoothActiveP),
             low: Math.min(last.low, smoothActiveP),
           };
-          const updated = [...pairList.slice(0, -1), closedCandle];
-
-          let t = last.time + ivMs;
-          const openP = closedCandle.close;
-          while (t <= expectedOpen) {
-            updated.push({
-              time: t,
-              open: openP,
-              high: openP,
-              low: openP,
-              close: openP,
-            });
-            t += ivMs;
+          if (
+            updatedLive.close === last.close &&
+            updatedLive.high === last.high &&
+            updatedLive.low === last.low
+          ) {
+            return prev;
           }
           return {
             ...prev,
-            [activePair.id]: updated.slice(-5500),
+            [activePair.id]: [...pairList.slice(0, -1), updatedLive],
           };
-        }
+        });
+      }
+    }, 50);
 
-        const updatedLive: Candle = {
-          ...last,
-          close: smoothActiveP,
-          high: Math.max(last.high, smoothActiveP),
-          low: Math.min(last.low, smoothActiveP),
-        };
-        if (
-          updatedLive.close === last.close &&
-          updatedLive.high === last.high &&
-          updatedLive.low === last.low
-        ) {
-          return prev;
-        }
-        return {
-          ...prev,
-          [activePair.id]: [...pairList.slice(0, -1), updatedLive],
-        };
-      });
-
-      rafId = requestAnimationFrame(stepFrame);
-    };
-
-    rafId = requestAnimationFrame(stepFrame);
-    return () => cancelAnimationFrame(rafId);
+    return () => clearInterval(syncInterval);
   }, [activePair, timeframe]);
 
   // Compute moving "End of trade" expiration timestamp synced to selected Clock or Timer duration
@@ -656,6 +1133,13 @@ export default function App() {
   const dailyLimitBlocked =
     accountMode === 'live' && dailyLossLimit !== null && dailyNetLoss >= dailyLossLimit;
 
+  const clampTradeAmount = (val: number) =>
+    Math.max(1, Math.min(3000, Number(val.toFixed(2))));
+
+  const handleChangeInvestment = (val: number) => {
+    setInvestment(clampTradeAmount(val));
+  };
+
   const handleExchangeCurrency = (targetCurrency: CurrencyCode) => {
     if (targetCurrency === accountCurrency) return;
     const rate = getExchangeRate(accountCurrency, targetCurrency);
@@ -665,7 +1149,7 @@ export default function App() {
       startBalance: Number((prev.startBalance * rate * 0.97).toFixed(2)),
     }));
     setDemoBalance((b) => Number((b * rate).toFixed(2)));
-    setInvestment((inv) => Math.max(1, Number((inv * rate).toFixed(2))));
+    setInvestment((inv) => clampTradeAmount(inv * rate));
     setDailyLossLimit((lim) => (lim !== null ? Number((lim * rate).toFixed(2)) : null));
     setDailyNetLoss((loss) => Number((loss * rate).toFixed(2)));
     setAccountCurrency(targetCurrency);
@@ -677,13 +1161,14 @@ export default function App() {
 
   const handlePlaceTrade = (direction: 'buy' | 'sell') => {
     if (dailyLimitBlocked) return;
-    if (investment <= 0 || investment > activeBalance) return;
+    const tradeStake = clampTradeAmount(investment);
+    if (tradeStake < 1 || tradeStake > 3000 || tradeStake > activeBalance) return;
 
     if (!pendingTrade) {
       if (accountMode === 'live') {
-        setLiveBalance((b) => Number((b - investment).toFixed(2)));
+        setLiveBalance((b) => Number((b - tradeStake).toFixed(2)));
       } else {
-        setDemoBalance((b) => Number((b - investment).toFixed(2)));
+        setDemoBalance((b) => Number((b - tradeStake).toFixed(2)));
       }
     }
 
@@ -697,13 +1182,14 @@ export default function App() {
       symbol: activePair.symbol,
       accountMode,
       direction,
-      amount: investment,
+      amount: tradeStake,
       payoutRate: activePair.payout,
       entryPrice: effectiveDisplayPrice,
       openTime: utcNowMs,
       expiryTime: tradeExpiryMs,
       status: pendingTrade ? 'pending' : 'open',
       triggerPrice: pendingTrade ? effectiveDisplayPrice : undefined,
+      priceHistory: [effectiveDisplayPrice],
     };
     setTrades((prev) => [newTrade, ...prev]);
   };
@@ -716,8 +1202,8 @@ export default function App() {
     setTimeAsClock(false);
     setTradeDurationSec(300); // Strictly 5 minutes per signal
 
-    const tradeStake = Math.min(activeBalance, Math.max(1, sig.investment));
-    if (dailyLimitBlocked || tradeStake <= 0 || activeBalance < 1) return;
+    const tradeStake = Math.min(activeBalance, clampTradeAmount(sig.investment));
+    if (dailyLimitBlocked || tradeStake < 1 || tradeStake > 3000 || activeBalance < 1) return;
 
     const existingSim = pairSimRef.current[pair.id];
     const pairList = candlesMapRef.current[pair.id];
@@ -755,26 +1241,167 @@ export default function App() {
       openTime: utcNowMs,
       expiryTime: expiryMs,
       status: 'open',
+      priceHistory: [roundedEntry],
     };
     setTrades((prev) => [newTrade, ...prev]);
   };
 
-  const handleToggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-      setIsFullscreen(true);
+  const getNativeFullscreenElement = () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      mozFullScreenElement?: Element | null;
+      msFullscreenElement?: Element | null;
+    };
+    return (
+      document.fullscreenElement ??
+      doc.webkitFullscreenElement ??
+      doc.mozFullScreenElement ??
+      doc.msFullscreenElement ??
+      null
+    );
+  };
+
+  useEffect(() => {
+    const notifyResize = () => {
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+      window.setTimeout(() => window.dispatchEvent(new Event('resize')), 90);
+    };
+
+    const syncFullscreen = () => {
+      const nativeActive = Boolean(getNativeFullscreenElement());
+      if (nativeActive) {
+        setFullscreenMode('native');
+      } else {
+        setFullscreenMode((prev) => (prev === 'native' ? 'off' : prev));
+      }
+      notifyResize();
+    };
+
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    document.addEventListener('mozfullscreenchange', syncFullscreen);
+    document.addEventListener('MSFullscreenChange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+      document.removeEventListener('mozfullscreenchange', syncFullscreen);
+      document.removeEventListener('MSFullscreenChange', syncFullscreen);
+    };
+  }, []);
+
+  const handleToggleFullscreen = async () => {
+    const activeNative = getNativeFullscreenElement();
+    const notifyResize = () => {
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+      window.setTimeout(() => window.dispatchEvent(new Event('resize')), 90);
+    };
+
+    if (!activeNative && fullscreenMode === 'off') {
+      const candidates = [
+        document.documentElement,
+        appContainerRef.current,
+        document.body,
+      ].filter(Boolean) as Array<
+        HTMLElement & {
+          webkitRequestFullscreen?: () => Promise<void> | void;
+          mozRequestFullScreen?: () => Promise<void> | void;
+          msRequestFullscreen?: () => Promise<void> | void;
+        }
+      >;
+
+      let enteredNative = false;
+      for (const el of candidates) {
+        try {
+          if (el.requestFullscreen) {
+            await el.requestFullscreen();
+            enteredNative = Boolean(getNativeFullscreenElement());
+            if (enteredNative) break;
+          } else if (el.webkitRequestFullscreen) {
+            await el.webkitRequestFullscreen();
+            enteredNative = Boolean(getNativeFullscreenElement());
+            if (enteredNative) break;
+          } else if (el.mozRequestFullScreen) {
+            await el.mozRequestFullScreen();
+            enteredNative = Boolean(getNativeFullscreenElement());
+            if (enteredNative) break;
+          } else if (el.msRequestFullscreen) {
+            await el.msRequestFullscreen();
+            enteredNative = Boolean(getNativeFullscreenElement());
+            if (enteredNative) break;
+          }
+        } catch {
+          // Try next element or fall back to immersive viewport fullscreen
+        }
+      }
+
+      if (enteredNative || getNativeFullscreenElement()) {
+        setFullscreenMode('native');
+      } else {
+        setFullscreenMode('viewport');
+      }
+      notifyResize();
     } else {
-      document.exitFullscreen?.().catch(() => {});
-      setIsFullscreen(false);
+      setFullscreenMode('off');
+      if (activeNative) {
+        const doc = document as Document & {
+          webkitExitFullscreen?: () => Promise<void> | void;
+          mozCancelFullScreen?: () => Promise<void> | void;
+          msExitFullscreen?: () => Promise<void> | void;
+        };
+        try {
+          if (document.exitFullscreen) {
+            await document.exitFullscreen();
+          } else if (doc.webkitExitFullscreen) {
+            await doc.webkitExitFullscreen();
+          } else if (doc.mozCancelFullScreen) {
+            await doc.mozCancelFullScreen();
+          } else if (doc.msExitFullscreen) {
+            await doc.msExitFullscreen();
+          }
+        } catch {
+          // Ignore exit errors
+        }
+      }
+      notifyResize();
     }
   };
 
   const ordersList = trades.filter((t) => t.status === 'pending');
   const tradesList = trades.filter((t) => t.status !== 'pending');
+  const openTradesList = trades.filter((t) => t.status === 'open');
+  const pairLivePrices = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const tab of openTabs) {
+      if (tab.id === activePair.id) {
+        map[tab.id] = effectiveDisplayPrice;
+      } else {
+        const list = candlesMap[tab.id];
+        map[tab.id] = list && list.length > 0 ? list[list.length - 1].close : tab.basePrice;
+      }
+    }
+    return map;
+  }, [openTabs, activePair.id, effectiveDisplayPrice, candlesMap]);
   const liveOnlyTrades = trades.filter((t) => (t.accountMode ?? 'live') === 'live');
   const liveBalanceDelta = Number((liveBalance - liveCycleBaseline.startBalance).toFixed(2));
 
+  const handleToggleAccountMode = (nextMode: AccountMode) => {
+    if (nextMode === accountMode) return;
+    triggerLoading(520);
+    setAccountMode(nextMode);
+  };
+
   const handleSidebarSelect = (sec: SidebarSection) => {
+    setChartToolPanel(null);
+    setPanelEditorActive(false);
+    if (sec === 'settings') {
+      setHelpDrawerOpen(false);
+      setSettingsDrawerOpen((open) => !open);
+      if (activeSidebarSection === 'more') {
+        setActiveSidebarSection('trade');
+      }
+      return;
+    }
+    setSettingsDrawerOpen(false);
     if (sec === 'help') {
       setHelpDrawerOpen((open) => !open);
       return;
@@ -784,23 +1411,144 @@ export default function App() {
       setActiveSidebarSection((prev) => (prev === 'more' ? 'trade' : 'more'));
       return;
     }
+    if (sec === 'vipMembers') {
+      if (vipLicenseKey) {
+        if (activeSidebarSection !== 'vipMembers') {
+          triggerLoading(460);
+        }
+        setActiveSidebarSection('vipMembers');
+      } else {
+        setVipGateOpen(true);
+      }
+      return;
+    }
     if (
       sec === 'support' ||
       sec === 'account' ||
       sec === 'tournaments' ||
       sec === 'market' ||
       sec === 'analytics' ||
+      sec === 'vipIndicators' ||
       sec === 'trade'
     ) {
+      if (sec !== activeSidebarSection) {
+        triggerLoading(460);
+      }
       setActiveSidebarSection(sec);
       return;
     }
+    if (sec === 'joinus') {
+      setModal({ type: 'sidebar', section: 'joinus' });
+      return;
+    }
+    triggerLoading(420);
     setActiveSidebarSection(sec);
     setModal({ type: 'sidebar', section: sec });
   };
 
+  const handleToggleDrawingsPanel = () => {
+    setSettingsDrawerOpen(false);
+    setHelpDrawerOpen(false);
+    if (activeSidebarSection !== 'trade') setActiveSidebarSection('trade');
+    setChartToolPanel((prev) => {
+      const next = prev === 'drawings' ? null : 'drawings';
+      setPanelEditorActive(false);
+      return next;
+    });
+  };
+
+  const handleToggleIndicatorsPanel = () => {
+    setSettingsDrawerOpen(false);
+    setHelpDrawerOpen(false);
+    if (activeSidebarSection !== 'trade') setActiveSidebarSection('trade');
+    setChartToolPanel((prev) => {
+      const next = prev === 'indicators' ? null : 'indicators';
+      setPanelEditorActive(false);
+      return next;
+    });
+  };
+
+  const handleAddDrawingItem = useCallback((d: ChartDrawing, openEditor = false) => {
+    setDrawings((prev) => [...prev, d]);
+    setSelectedDrawingId(d.id);
+    setSelectedIndicatorId(null);
+    if (openEditor) {
+      setChartToolPanel('drawings');
+      setPanelEditorActive(true);
+    }
+  }, []);
+
+  const handleUpdateDrawingItem = useCallback((id: string, patch: Partial<ChartDrawing>) => {
+    setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+  }, []);
+
+  const handleDeleteDrawingItem = useCallback((id: string) => {
+    setDrawings((prev) => prev.filter((d) => d.id !== id));
+    setSelectedDrawingId((cur) => (cur === id ? null : cur));
+    setPanelEditorActive(false);
+  }, []);
+
+  const handleCloneDrawingItem = useCallback((id: string) => {
+    setDrawings((prev) => {
+      const src = prev.find((d) => d.id === id);
+      if (!src) return prev;
+      const offsetP = activePair.priceStep * 2;
+      const offsetT = TIMEFRAME_MS[timeframe] * 2;
+      const cloned: ChartDrawing = {
+        ...src,
+        id: `drw-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        t1: src.t1 + offsetT,
+        p1: src.p1 + offsetP,
+        t2: src.t2 !== undefined ? src.t2 + offsetT : undefined,
+        p2: src.p2 !== undefined ? src.p2 + offsetP : undefined,
+        t3: src.t3 !== undefined ? src.t3 + offsetT : undefined,
+        p3: src.p3 !== undefined ? src.p3 + offsetP : undefined,
+        locked: false,
+      };
+      setSelectedDrawingId(cloned.id);
+      return [...prev, cloned];
+    });
+  }, [activePair.priceStep, timeframe]);
+
+  const handleAddIndicatorItem = useCallback((type: IndicatorType) => {
+    const newInd = createIndicatorInstance(type);
+    setIndicatorsList((prev) => [...prev, newInd]);
+    setSelectedIndicatorId(newInd.id);
+    setSelectedDrawingId(null);
+    setChartToolPanel('indicators');
+    setPanelEditorActive(true);
+  }, []);
+
+  const handleUpdateIndicatorItem = useCallback((id: string, patch: Partial<ChartIndicator>) => {
+    setIndicatorsList((prev) => prev.map((ind) => (ind.id === id ? { ...ind, ...patch } : ind)));
+  }, []);
+
+  const handleDeleteIndicatorItem = useCallback((id: string) => {
+    setIndicatorsList((prev) => prev.filter((ind) => ind.id !== id));
+    setSelectedIndicatorId((cur) => (cur === id ? null : cur));
+    setPanelEditorActive(false);
+  }, []);
+
+  const handleCloneIndicatorItem = useCallback((id: string) => {
+    setIndicatorsList((prev) => {
+      const src = prev.find((ind) => ind.id === id);
+      if (!src) return prev;
+      const cloned: ChartIndicator = {
+        ...src,
+        id: `ind-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        period: src.period + 2,
+        locked: false,
+      };
+      setSelectedIndicatorId(cloned.id);
+      return [...prev, cloned];
+    });
+  }, []);
+
   const handleSubNavTab = (tab: WorkspaceSubTab) => {
     setHelpDrawerOpen(false);
+    setSettingsDrawerOpen(false);
+    setChartToolPanel(null);
+    triggerLoading(440);
     if (tab === 'account') setActiveSidebarSection('account');
     else if (tab === 'market') setActiveSidebarSection('market');
     else if (tab === 'tournaments') setActiveSidebarSection('tournaments');
@@ -815,12 +1563,21 @@ export default function App() {
     activeSidebarSection === 'account' ||
     activeSidebarSection === 'tournaments' ||
     activeSidebarSection === 'market' ||
-    activeSidebarSection === 'analytics';
+    activeSidebarSection === 'analytics' ||
+    activeSidebarSection === 'vipIndicators' ||
+    activeSidebarSection === 'vipMembers';
 
   return (
-    <div className="h-screen w-screen bg-[#1C1F2D] text-white flex flex-col overflow-hidden">
-      {/* Top Header */}
-      <TopHeader
+    <div
+      ref={appContainerRef}
+      data-theme={settings.theme}
+      className={`${
+        isFullscreen ? 'fixed inset-0 z-[100] w-full h-full' : 'h-screen h-[100dvh] w-screen'
+      } bg-[#1C1F2D] text-white flex flex-col overflow-hidden`}
+    >
+      {/* Top Header (kept in native OS fullscreen; collapses in iframe viewport-fullscreen fallback) */}
+      {fullscreenMode !== 'viewport' && (
+        <TopHeader
         accountMode={accountMode}
         liveBalance={liveBalance}
         demoBalance={demoBalance}
@@ -832,27 +1589,44 @@ export default function App() {
         accountId="91973015"
         unreadNotifications={unreadNotifications}
         alerts={alerts}
-        onToggleAccountMode={setAccountMode}
+        onToggleAccountMode={handleToggleAccountMode}
         onToggleBalanceHidden={() => setBalanceHidden((v) => !v)}
         onOpenExchangeCurrency={() => setModal({ type: 'exchangeCurrency' })}
         onOpenDailyLimit={() => setModal({ type: 'dailyLimit' })}
         onRefillDemo={handleRefillDemo}
         onSetDemoBalance={setDemoBalance}
-        onOpenDeposit={() => setModal({ type: 'deposit' })}
-        onOpenWithdrawal={() => setModal({ type: 'withdrawal' })}
-        onOpenPayments={() => setModal({ type: 'transactions' })}
+        onOpenDeposit={() => {
+          triggerLoading(420);
+          setModal({ type: 'deposit' });
+        }}
+        onOpenWithdrawal={() => {
+          triggerLoading(420);
+          setModal({ type: 'withdrawal' });
+        }}
+        onOpenPayments={() => {
+          triggerLoading(420);
+          setModal({ type: 'transactions' });
+        }}
         onOpenTrades={() => setModal({ type: 'mobileOrders' })}
-        onOpenMyAccount={() => setActiveSidebarSection('account')}
+        onOpenMyAccount={() => handleSidebarSelect('account')}
+        onOpenVipIndicators={() => handleSidebarSelect('vipIndicators')}
+        onOpenVipMembers={() => handleSidebarSelect('vipMembers')}
         onOpenLogout={() => setModal({ type: 'logout' })}
         onClearNotifications={() => setUnreadNotifications(0)}
         onDecrementNotification={() => setUnreadNotifications((n) => Math.max(0, n - 1))}
         onNotificationAction={(action) => {
-          if (action === 'deposit') setModal({ type: 'deposit' });
-          else if (action === 'trader2026') setActiveSidebarSection('tournaments');
-          else if (action === 'tournaments') setActiveSidebarSection('tournaments');
+          if (action === 'deposit') {
+            triggerLoading(420);
+            setModal({ type: 'deposit' });
+          } else if (action === 'trader2026') {
+            handleSidebarSelect('tournaments');
+          } else if (action === 'tournaments') {
+            handleSidebarSelect('tournaments');
+          }
         }}
         onToggleSidebar={() => setMenuDrawerOpen(true)}
       />
+      )}
 
       {/* Main Content Area: Exact 3-column Windows layout + Slide Panels & Full Pages */}
       <div className="flex-1 flex flex-row min-h-0 overflow-hidden relative">
@@ -860,6 +1634,7 @@ export default function App() {
         <LeftSidebar
           collapsed={sidebarCollapsed}
           activeSection={activeSidebarSection}
+          settingsOpen={settingsDrawerOpen}
           soundMuted={soundMuted}
           isFullscreen={isFullscreen}
           onSelectSection={handleSidebarSelect}
@@ -868,21 +1643,97 @@ export default function App() {
           onToggleFullscreen={handleToggleFullscreen}
         />
 
-        {/* Slide Panels for Green "Help" button & MORE (Menu / Leader Board / Trading Signals) */}
+        {sidebarCollapsed && (
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(false)}
+            title="Expand sidebar"
+            className="hidden md:flex absolute left-0 bottom-3 z-40 w-[20px] h-[44px] rounded-r-[6px] bg-[#262B3D]/95 hover:bg-[#343B52] border border-l-0 border-[#363D54] items-center justify-center cursor-pointer shadow-lg"
+          >
+            <img
+              src="/assets/icons/icon_collapse.png"
+              alt="Expand sidebar"
+              className="w-[12px] h-[12px] object-contain rotate-180 theme-invert-icon"
+            />
+          </button>
+        )}
+
+        {/* Slide Panels for Settings, Help, MORE, Drawings & Indicators */}
+        {settingsDrawerOpen && (
+          <SettingsSlidePanel onClose={() => setSettingsDrawerOpen(false)} />
+        )}
         {helpDrawerOpen && (
           <SupportSlidePanel onClose={() => setHelpDrawerOpen(false)} />
+        )}
+        {chartToolPanel === 'drawings' && (
+          <DrawingsSlidePanel
+            drawings={drawings}
+            selectedDrawing={
+              panelEditorActive && selectedDrawingId
+                ? drawings.find((d) => d.id === selectedDrawingId) ?? null
+                : null
+            }
+            activePlacementTool={drawingTool}
+            onSelectToolToPlace={(tool) => {
+              setDrawingTool('none');
+              setPlacementRequest((prev) => ({ type: tool, seq: (prev?.seq ?? 0) + 1 }));
+            }}
+            onActivateManualDraw={(tool) => {
+              setDrawingTool(tool);
+              setPanelEditorActive(false);
+            }}
+            onUpdateDrawing={handleUpdateDrawingItem}
+            onDeleteDrawing={handleDeleteDrawingItem}
+            onDeleteAllDrawings={() => {
+              setDrawings([]);
+              setSelectedDrawingId(null);
+              setPanelEditorActive(false);
+            }}
+            onBackToList={() => setPanelEditorActive(false)}
+            onClose={() => {
+              setChartToolPanel(null);
+              setPanelEditorActive(false);
+            }}
+          />
+        )}
+        {chartToolPanel === 'indicators' && (
+          <IndicatorsSlidePanel
+            indicators={indicatorsList}
+            selectedIndicator={
+              panelEditorActive && selectedIndicatorId
+                ? indicatorsList.find((ind) => ind.id === selectedIndicatorId) ?? null
+                : null
+            }
+            onAddIndicator={handleAddIndicatorItem}
+            onUpdateIndicator={handleUpdateIndicatorItem}
+            onDeleteIndicator={handleDeleteIndicatorItem}
+            onDeleteAllIndicators={() => {
+              setIndicatorsList([]);
+              setSelectedIndicatorId(null);
+              setPanelEditorActive(false);
+            }}
+            onBackToList={() => setPanelEditorActive(false)}
+            onClose={() => {
+              setChartToolPanel(null);
+              setPanelEditorActive(false);
+            }}
+          />
         )}
         {activeSidebarSection === 'more' && (
           <MoreSlidePanel
             allPairs={ASSET_PAIRS}
             utcNowMs={utcNowMs}
+            accountId="91973015"
             userNickname={accountProfile.nickname}
             userCountry={accountProfile.country || 'Bangladesh'}
+            userAvatarUrl={accountProfile.avatarUrl}
             currencySymbol={currencyCfg.symbol}
             liveCycleTrades={liveOnlyTrades}
             liveBalanceDelta={liveBalanceDelta}
+            vipLeaderboardOverrides={mergedVipOverrides}
+            currentAuthUid={authUid}
             onClose={() => setActiveSidebarSection('trade')}
-            onOpenAnalytics={() => setActiveSidebarSection('analytics')}
+            onOpenAnalytics={() => handleSidebarSelect('analytics')}
             onExecuteSignal={handleExecuteSignal}
           />
         )}
@@ -928,7 +1779,7 @@ export default function App() {
                   currencySymbol={currencyCfg.symbol}
                   liveBalance={liveBalance}
                   profile={accountProfile}
-                  onSaveProfile={setAccountProfile}
+                  onSaveProfile={handleSaveProfile}
                   onNavigateTab={handleSubNavTab}
                   onOpenExchangeCurrency={() => setModal({ type: 'exchangeCurrency' })}
                   onDeleteAccountClick={() => setModal({ type: 'logout' })}
@@ -960,9 +1811,50 @@ export default function App() {
                   locationCountry={accountProfile.country || 'Bangladesh'}
                   liveTrades={liveOnlyTrades}
                   utcNowMs={utcNowMs}
+                  avatarUrl={accountProfile.avatarUrl}
                   onToggleBalanceHidden={() => setBalanceHidden((v) => !v)}
                   onNavigateTab={handleSubNavTab}
                   onOpenExchangeCurrency={() => setModal({ type: 'exchangeCurrency' })}
+                />
+              )}
+
+              {activeSidebarSection === 'vipIndicators' && (
+                <div className="flex-1 bg-[#1B1F2C] overflow-y-auto dark-scroll p-6 flex flex-col items-center justify-center text-center gap-4">
+                  <div className="w-12 h-12 rounded-xl bg-[#262C3E] border border-[#323A52] flex items-center justify-center">
+                    <img
+                      src="/assets/icons/icon_live_vip.png"
+                      alt="VIP"
+                      className="w-7 h-7 object-contain"
+                    />
+                  </div>
+                  <h2 className="text-[20px] font-bold text-white">VIP Indicators</h2>
+                  <button
+                    type="button"
+                    onClick={() => handleSidebarSelect('trade')}
+                    className="px-4 py-2 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[13px] font-bold cursor-pointer transition-colors"
+                  >
+                    Back to Trade
+                  </button>
+                </div>
+              )}
+
+              {activeSidebarSection === 'vipMembers' && vipLicenseKey && (
+                <VipMembersPage
+                  accountEmail="quotexpro@support.mail"
+                  accountId="91973015"
+                  accountMode={accountMode}
+                  accountCurrency={accountCurrency}
+                  liveBalance={liveBalance}
+                  profile={accountProfile}
+                  licenseKey={vipLicenseKey}
+                  savedLeaderboardOverride={mySavedLeaderboardOverride}
+                  isGoogleSignedIn={Boolean(authUid)}
+                  onSaveLiveBalance={(nextBal) => setLiveBalance(nextBal)}
+                  onSaveLeaderboardSettings={handleSaveVipLeaderboard}
+                  onResetLeaderboardSettings={handleResetVipLeaderboard}
+                  onSwitchToLive={() => setAccountMode('live')}
+                  onOpenMyAccount={() => handleSidebarSelect('account')}
+                  onBackToTrade={() => handleSidebarSelect('trade')}
                 />
               )}
 
@@ -996,10 +1888,13 @@ export default function App() {
               {/* Center Column: Pair Tabs at Top + Full-Height Interactive Chart */}
               <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
                 <PairTabsBar
-                  openTabs={openTabs}
+                  openTabs={effectiveOpenTabs}
                   allPairs={ASSET_PAIRS}
                   activePairId={activePair.id}
                   favoriteIds={favoriteIds}
+                  openTrades={openTradesList}
+                  pairLivePrices={pairLivePrices}
+                  currencySymbol={currencyCfg.symbol}
                   onToggleFavorite={(id) =>
                     setFavoriteIds((prev) =>
                       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -1034,6 +1929,8 @@ export default function App() {
             <CandlestickChart
               accountMode={accountMode}
               pair={activePair}
+              allPairs={ASSET_PAIRS}
+              currencySymbol={currencyCfg.symbol}
               candles={historyCandles}
               liveCandle={liveCandle}
               displayPrice={displayPrice}
@@ -1043,20 +1940,50 @@ export default function App() {
               chartStyle={chartStyle}
               drawingTool={drawingTool}
               drawings={drawings}
-              indicators={indicators}
+              indicatorsList={indicatorsList}
+              selectedDrawingId={selectedDrawingId}
+              selectedIndicatorId={selectedIndicatorId}
+              drawingsPanelOpen={chartToolPanel === 'drawings'}
+              indicatorsPanelOpen={chartToolPanel === 'indicators'}
+              placementRequest={placementRequest}
               activeTrades={tradesList}
               mobileTradesCount={trades.length}
               onChangeTimeframe={handleTimeframeChange}
               onChangeChartStyle={setChartStyle}
               onSelectDrawingTool={setDrawingTool}
-              onAddDrawing={(d) => setDrawings((prev) => [...prev, d])}
-              onClearDrawings={() => setDrawings([])}
-              onToggleIndicator={(k) =>
-                setIndicators((prev) => ({ ...prev, [k]: !prev[k] }))
-              }
+              onAddDrawing={handleAddDrawingItem}
+              onUpdateDrawing={handleUpdateDrawingItem}
+              onDeleteDrawing={handleDeleteDrawingItem}
+              onCloneDrawing={handleCloneDrawingItem}
+              onSelectDrawing={(id, openEditor) => {
+                setSelectedDrawingId(id);
+                if (id) setSelectedIndicatorId(null);
+                if (openEditor && id) {
+                  setSettingsDrawerOpen(false);
+                  setHelpDrawerOpen(false);
+                  setChartToolPanel('drawings');
+                  setPanelEditorActive(true);
+                }
+              }}
+              onUpdateIndicator={handleUpdateIndicatorItem}
+              onDeleteIndicator={handleDeleteIndicatorItem}
+              onCloneIndicator={handleCloneIndicatorItem}
+              onSelectIndicator={(id, openEditor) => {
+                setSelectedIndicatorId(id);
+                if (id) setSelectedDrawingId(null);
+                if (openEditor && id) {
+                  setSettingsDrawerOpen(false);
+                  setHelpDrawerOpen(false);
+                  setChartToolPanel('indicators');
+                  setPanelEditorActive(true);
+                }
+              }}
+              onToggleDrawingsPanel={handleToggleDrawingsPanel}
+              onToggleIndicatorsPanel={handleToggleIndicatorsPanel}
               onOpenPairInfo={() => setModal({ type: 'pairInfo' })}
               onOpenMobileOrders={() => setModal({ type: 'mobileOrders' })}
               onOpenTrader2026={() => setModal({ type: 'sidebar', section: 'trader2026' })}
+              liveTargetPriceRef={liveTargetPriceRef}
               onAddAlert={(price) => {
                 setAlerts((prev) => [
                   {
@@ -1096,7 +2023,7 @@ export default function App() {
                 Math.max(timeAsClock ? 60 : 5, Math.min(14400, d + deltaSec))
               )
             }
-            onChangeInvestment={setInvestment}
+            onChangeInvestment={handleChangeInvestment}
             onTogglePending={() => setPendingTrade((v) => !v)}
             onPlaceTrade={handlePlaceTrade}
           />
@@ -1125,7 +2052,7 @@ export default function App() {
                 Math.max(timeAsClock ? 60 : 5, Math.min(14400, d + deltaSec))
               )
             }
-            onChangeInvestment={setInvestment}
+            onChangeInvestment={handleChangeInvestment}
             onPlaceTrade={handlePlaceTrade}
             onSelectSection={handleSidebarSelect}
           />
@@ -1169,6 +2096,41 @@ export default function App() {
         onExchangeCurrency={handleExchangeCurrency}
         onSetDailyLimit={setDailyLossLimit}
         onClearNotifications={() => setUnreadNotifications(0)}
+        onConfirmLogout={() => {
+          try {
+            localStorage.removeItem('qx_vip_members_verified_v1');
+          } catch {
+            // Ignore storage error
+          }
+          setVipLicenseKey(null);
+          setVipGateOpen(false);
+          if (activeSidebarSection === 'vipMembers') {
+            setActiveSidebarSection('trade');
+          }
+          triggerLoading(460);
+        }}
+      />
+
+      {/* VIP Members License Verification Modal */}
+      <VipLicenseGateModal
+        open={vipGateOpen}
+        onClose={() => setVipGateOpen(false)}
+        onVerified={(licenseKey) => {
+          try {
+            localStorage.setItem(
+              'qx_vip_members_verified_v1',
+              JSON.stringify({ verified: true, licenseKey, verifiedAt: Date.now() })
+            );
+          } catch {
+            // Ignore storage error
+          }
+          setVipLicenseKey(licenseKey);
+          setVipGateOpen(false);
+          triggerLoading(540);
+          window.setTimeout(() => {
+            setActiveSidebarSection('vipMembers');
+          }, 260);
+        }}
       />
 
       {/* Top-Left Corner Navigation Drawer */}
@@ -1178,13 +2140,37 @@ export default function App() {
         email="quotexpro@support.mail"
         onClose={() => setMenuDrawerOpen(false)}
         onSelectSection={handleSidebarSelect}
-        onOpenDeposit={() => setModal({ type: 'deposit' })}
-        onOpenWithdrawal={() => setModal({ type: 'withdrawal' })}
-        onOpenTransactions={() => setModal({ type: 'transactions' })}
+        onOpenDeposit={() => {
+          triggerLoading(420);
+          setModal({ type: 'deposit' });
+        }}
+        onOpenWithdrawal={() => {
+          triggerLoading(420);
+          setModal({ type: 'withdrawal' });
+        }}
+        onOpenTransactions={() => {
+          triggerLoading(420);
+          setModal({ type: 'transactions' });
+        }}
         onOpenTrades={() => setModal({ type: 'mobileOrders' })}
-        onOpenAbout={() => setModal({ type: 'about' })}
+        onOpenAbout={() => {
+          triggerLoading(380);
+          setModal({ type: 'about' });
+        }}
         onLogout={() => setModal({ type: 'logout' })}
       />
+
+      {/* 120 FPS Transparent Logo + Thin Blue Circular Loading Overlay */}
+      <LoadingOverlay visible={isLoading} />
     </div>
   );
 }
+
+export default function App() {
+  return (
+    <SettingsProvider>
+      <AppWorkspace />
+    </SettingsProvider>
+  );
+}
+

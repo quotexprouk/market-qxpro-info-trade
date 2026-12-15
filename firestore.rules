@@ -1,0 +1,118 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'accountUid',
+        'displayName',
+        'country',
+        'profitBalance',
+        'lossBalance',
+        'netProfit',
+        'position',
+        'isPublic',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'accountUid',
+        'displayName',
+        'country',
+        'profitBalance',
+        'lossBalance',
+        'netProfit',
+        'position',
+        'avatarUrl',
+        'isPublic',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      data.ownerUid == request.auth.uid &&
+      isValidId(data.accountUid) &&
+      data.accountUid.size() <= 32 &&
+      data.displayName is string &&
+      data.displayName.size() >= 1 &&
+      data.displayName.size() <= 48 &&
+      data.country is string &&
+      data.country.size() >= 2 &&
+      data.country.size() <= 40 &&
+      (data.profitBalance is int || data.profitBalance is float) &&
+      data.profitBalance >= 0 &&
+      data.profitBalance <= 100000000 &&
+      (data.lossBalance is int || data.lossBalance is float) &&
+      data.lossBalance >= 0 &&
+      data.lossBalance <= 100000000 &&
+      (data.netProfit is int || data.netProfit is float) &&
+      data.netProfit >= -100000000 &&
+      data.netProfit <= 100000000 &&
+      data.position is int &&
+      data.position >= 0 &&
+      data.position <= 20 &&
+      (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 150000)) &&
+      data.isPublic is bool &&
+      data.isPublic == true &&
+      data.updatedAt is timestamp;
+    }
+
+    match /leaderboardEntries/{entryId} {
+      allow get: if isValidId(entryId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(entryId)
+        && entryId == request.auth.uid
+        && isValidLeaderboardEntry(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(entryId)
+        && entryId == request.auth.uid
+        && existing().ownerUid == request.auth.uid
+        && isValidLeaderboardEntry(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'accountUid',
+          'displayName',
+          'country',
+          'profitBalance',
+          'lossBalance',
+          'netProfit',
+          'position',
+          'avatarUrl',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(entryId)
+        && entryId == request.auth.uid
+        && existing().ownerUid == request.auth.uid;
+    }
+  }
+}
