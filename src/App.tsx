@@ -5,6 +5,7 @@ import {
   AccountMode,
   AssetPair,
   Candle,
+  CandleSignal,
   ChartDrawing,
   ChartIndicator,
   ChartStyle,
@@ -14,6 +15,7 @@ import {
   IndicatorType,
   TimeframeKey,
   TradeOrder,
+  VipIndicatorConfig,
 } from './types/trading';
 import { TopHeader } from './components/TopHeader';
 import { LeftSidebar, SidebarSection } from './components/LeftSidebar';
@@ -30,6 +32,7 @@ import { LoadingOverlay } from './components/LoadingOverlay';
 import {
   VipLicenseGateModal,
   VipMembersPage,
+  VipIndicatorsPage,
   VipLeaderboardDraft,
 } from './components/VipMembersWorkspace';
 import { SettingsProvider, useSettings } from './context/SettingsContext';
@@ -47,7 +50,7 @@ import {
   getAutoSignalsAtTime,
   getDailyLeaderboardCycle,
 } from './data/signalsAndLeaderboard';
-import { TIMEFRAME_MS, createIndicatorInstance } from './data/chartTools';
+import { TIMEFRAME_MOTION_PROFILE, TIMEFRAME_MS, createIndicatorInstance } from './data/chartTools';
 import {
   auth,
   deletePublicLeaderboardOverride,
@@ -61,6 +64,147 @@ import {
 // Real official UTC clock anchored directly to Date.now()
 const getOfficialUtcNow = () => Date.now();
 const INITIAL_BOOT_UTC_MS = getOfficialUtcNow();
+
+const DEFAULT_VIP_INDICATOR_CONFIG: VipIndicatorConfig = {
+  enabled: false,
+  spacingMode: 'random_1_3',
+  strengthMode: 'all_candles',
+  timingMode: 'exact_20',
+  showHistoricalSignals: true,
+  showDirectionText: true,
+  soundAlert: true,
+};
+
+let sharedVipAudioCtx: AudioContext | null = null;
+
+function getOrUnlockVipAudioContext(): AudioContext | null {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedVipAudioCtx) {
+      sharedVipAudioCtx = new AudioCtx();
+    }
+    if (sharedVipAudioCtx.state === 'suspended') {
+      void sharedVipAudioCtx.resume().catch(() => {});
+    }
+    return sharedVipAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function getVipTriggerOffsetMs(timingMode: VipIndicatorConfig['timingMode'], stepMs: number): number {
+  if (timingMode === 'before_1m') {
+    return Math.max(0, stepMs - 60_000);
+  }
+  if (timingMode === 'exact_30') {
+    return stepMs >= 35_000 ? stepMs - 30_000 : Math.round(stepMs * 0.5);
+  }
+  return stepMs >= 25_000 ? stepMs - 20_000 : Math.round(stepMs * (40 / 60));
+}
+
+function getSignalBodyBounds(
+  vol: number,
+  strength: CandleSignal['strength']
+): { minBody: number; maxBody: number } {
+  if (strength === 'doji') {
+    return {
+      minBody: vol * 0.06,
+      maxBody: vol * 0.28,
+    };
+  }
+  if (strength === 'strong') {
+    return {
+      minBody: vol * 1.24,
+      maxBody: vol * 2.15,
+    };
+  }
+  return {
+    minBody: vol * 0.72,
+    maxBody: vol * 1.48,
+  };
+}
+
+function playVipSignalChime(direction: 'buy' | 'sell') {
+  try {
+    const ctx = getOrUnlockVipAudioContext();
+    if (!ctx) return;
+
+    const scheduleBeep = () => {
+      const now = ctx.currentTime + 0.01;
+      const tones = direction === 'buy' ? [680, 960] : [620, 420];
+      tones.forEach((freq, idx) => {
+        const start = now + idx * 0.095;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.14, start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.15);
+      });
+    };
+
+    if (ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(scheduleBeep)
+        .catch(() => {});
+    } else {
+      scheduleBeep();
+    }
+  } catch {
+    // Ignore audio context restriction errors
+  }
+}
+
+function deriveHistoricalSignalsForPair(
+  pair: AssetPair,
+  candles: Candle[],
+  stepMs: number
+): CandleSignal[] {
+  const out: CandleSignal[] = [];
+  if (candles.length < 10) return out;
+  const startIdx = Math.max(0, candles.length - 95);
+  const endIdx = candles.length - 2;
+  const tfScale = Math.max(0.55, Math.min(2.6, Math.pow(stepMs / 60_000, 0.25)));
+  const minBody = pair.volatility * tfScale * 0.72;
+
+  let i = startIdx;
+  while (i < endIdx) {
+    const sigCandle = candles[i];
+    const targetCandle = candles[i + 1];
+    const body = targetCandle.close - targetCandle.open;
+    const absBody = Math.abs(body);
+    if (absBody >= minBody) {
+      const direction: 'buy' | 'sell' = body > 0 ? 'buy' : 'sell';
+      const strength: 'medium' | 'strong' =
+        absBody >= pair.volatility * tfScale * 1.15 ? 'strong' : 'medium';
+      out.push({
+        id: `hist-${pair.id}-${sigCandle.time}`,
+        pairId: pair.id,
+        signalCandleTime: sigCandle.time,
+        targetCandleTime: targetCandle.time,
+        direction,
+        strength,
+        triggerAtMs: sigCandle.time + Math.round(stepMs * (40 / 60)),
+        isHistorical: true,
+      });
+      // Skip 1-3 candles randomly so spacing looks organic (1-2 or 2-3 candles apart)
+      const hash = Math.abs((sigCandle.time / Math.max(1000, stepMs)) | 0) % 3;
+      i += 2 + hash;
+      continue;
+    }
+    i += 1;
+  }
+  return out;
+}
 
 function pickRandomPairPayout(isOtc: boolean): { payout: number; payout5m: number } {
   if (isOtc) {
@@ -285,7 +429,13 @@ function AppWorkspace() {
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
   const [activeSidebarSection, setActiveSidebarSection] = useState<SidebarSection>('trade');
   const [supportRequests, setSupportRequests] = useState<DemoSupportRequest[]>([]);
-  const [soundMuted, setSoundMuted] = useState(true);
+  const [soundMuted, setSoundMuted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('qx_sound_muted_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [fullscreenMode, setFullscreenMode] = useState<'off' | 'native' | 'viewport'>('off');
   const isFullscreen = fullscreenMode !== 'off';
   const appContainerRef = useRef<HTMLDivElement>(null);
@@ -301,7 +451,85 @@ function AppWorkspace() {
     }
     return null;
   });
-  const [vipGateOpen, setVipGateOpen] = useState(false);
+  const [vipIndicatorsLicenseKey, setVipIndicatorsLicenseKey] = useState<string | null>(() => {
+    try {
+      const raw = localStorage.getItem('qx_vip_indicators_verified_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { verified?: boolean; licenseKey?: string };
+        if (parsed.verified && parsed.licenseKey) return parsed.licenseKey;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return null;
+  });
+  const [vipGateTarget, setVipGateTarget] = useState<'members' | 'indicators' | null>(null);
+  const [vipIndicatorConfig, setVipIndicatorConfig] = useState<VipIndicatorConfig>(() => {
+    try {
+      const raw = localStorage.getItem('qx_vip_indicator_config_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<VipIndicatorConfig> & {
+          timingMode?: string;
+          spacingMode?: string;
+          strengthMode?: string;
+        };
+        const validTiming: VipIndicatorConfig['timingMode'] =
+          parsed.timingMode === 'exact_20' ||
+          parsed.timingMode === 'exact_30' ||
+          parsed.timingMode === 'before_1m'
+            ? parsed.timingMode
+            : 'exact_20';
+        const validSpacing: VipIndicatorConfig['spacingMode'] =
+          parsed.spacingMode === 'random_1_3' ||
+          parsed.spacingMode === 'fast_1_2' ||
+          parsed.spacingMode === 'every_candle'
+            ? parsed.spacingMode
+            : 'random_1_3';
+        const validStrength: VipIndicatorConfig['strengthMode'] =
+          parsed.strengthMode === 'all_candles' ||
+          parsed.strengthMode === 'medium_only' ||
+          parsed.strengthMode === 'strong_with_doji'
+            ? parsed.strengthMode
+            : parsed.strengthMode === 'strong_only'
+            ? 'strong_with_doji'
+            : 'all_candles';
+        return {
+          ...DEFAULT_VIP_INDICATOR_CONFIG,
+          ...parsed,
+          timingMode: validTiming,
+          spacingMode: validSpacing,
+          strengthMode: validStrength,
+        };
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return DEFAULT_VIP_INDICATOR_CONFIG;
+  });
+  const vipIndicatorConfigRef = useRef(vipIndicatorConfig);
+  vipIndicatorConfigRef.current = vipIndicatorConfig;
+  const soundMutedRef = useRef(soundMuted);
+  soundMutedRef.current = soundMuted;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('qx_sound_muted_v1', String(soundMuted));
+    } catch {
+      // Ignore storage error
+    }
+  }, [soundMuted]);
+
+  useEffect(() => {
+    const unlock = () => {
+      getOrUnlockVipAudioContext();
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
 
   const [accountProfile, setAccountProfile] = useState<AccountProfileState>(() => {
     try {
@@ -691,16 +919,35 @@ function AppWorkspace() {
     };
   });
 
+  const [candleSignalsMap, setCandleSignalsMap] = useState<Record<string, CandleSignal[]>>(() => {
+    const initialOpen = Math.floor(INITIAL_BOOT_UTC_MS / 60_000) * 60_000;
+    const initialPair = ASSET_PAIRS.find((p) => p.id === 'usd-pkr') ?? ASSET_PAIRS[18];
+    const seedCandles = generateInitialCandles(initialPair, initialOpen, 4320);
+    return {
+      [initialPair.id]: deriveHistoricalSignalsForPair(initialPair, seedCandles, 60_000),
+    };
+  });
+  const candleSignalsMapRef = useRef(candleSignalsMap);
+  candleSignalsMapRef.current = candleSignalsMap;
+
   // Lazily ensure any selected pair has full 3-day (4,320 candles) history cached for the active timeframe
   const ensurePairCandles = (pair: AssetPair, tf: TimeframeKey = timeframe) => {
+    const step = TIMEFRAME_MS[tf];
+    const simNow = getOfficialUtcNow();
+    const curOpen = Math.floor(simNow / step) * step;
+    const randomSeed =
+      tf === '1m' ? undefined : (Math.floor(Math.random() * 1_000_000_000) ^ curOpen) >>> 0;
+
     setCandlesMap((prev) => {
       if (prev[pair.id] && prev[pair.id].length > 0) return prev;
-      const step = TIMEFRAME_MS[tf];
-      const simNow = getOfficialUtcNow();
-      const curOpen = Math.floor(simNow / step) * step;
-      const randomSeed =
-        tf === '1m' ? undefined : (Math.floor(Math.random() * 1_000_000_000) ^ curOpen) >>> 0;
       const gen = generateInitialCandles(pair, curOpen, 4320, tf, randomSeed);
+      setCandleSignalsMap((sigPrev) => {
+        if (sigPrev[pair.id] && sigPrev[pair.id].length > 0) return sigPrev;
+        return {
+          ...sigPrev,
+          [pair.id]: deriveHistoricalSignalsForPair(pair, gen, step),
+        };
+      });
       return {
         ...prev,
         [pair.id]: gen,
@@ -718,6 +965,9 @@ function AppWorkspace() {
   interface PairLiveSim {
     targetPrice: number;
     displayPrice: number;
+    currentCandleOpenPrice: number;
+    prevClosedCandleTime: number;
+    prevClosedTargetPrice: number;
     legDir: 1 | -1;
     legCandlesLeft: number;
     candleDir: 1 | -1;
@@ -727,25 +977,37 @@ function AppWorkspace() {
     ticksInCandle: number;
     lastCandleOpenMs: number;
     nextTickAtMs: number;
+    cooldownCandles: number;
+    scheduledSignal: CandleSignal | null;
+    activeTargetSignal: CandleSignal | null;
+    lastSoundSignalId: string | null;
+    bigMoveCooldown: number;
+    isBigSwingCandle: boolean;
+    swingDir: 1 | -1;
+    swingUntilMs: number;
+    signalConvergeProgress: number;
+    nextCandleSizeFactor: number | null;
+    strengthSkipCount: number;
+    checkedSignalCandleMs: number;
   }
 
   const pickLiveSizeFactor = () => {
     const r = Math.random();
     const tier =
-      r < 0.16
-        ? 0.08 // flat doji / micro candle
+      r < 0.14
+        ? 0.10 // flat doji / micro candle
         : r < 0.34
-        ? 0.28 // small candle
-        : r < 0.56
+        ? 0.30 // small candle
+        : r < 0.62
         ? 0.55 // medium-small candle
-        : r < 0.76
-        ? 0.90 // medium candle
-        : r < 0.90
-        ? 1.35 // tall candle
-        : r < 0.96
-        ? 1.75 // strong impulse candle
-        : 2.15; // extra tall candle
-    return tier * (0.85 + Math.random() * 0.30);
+        : r < 0.82
+        ? 0.80 // medium candle
+        : r < 0.92
+        ? 1.02 // medium-strong candle
+        : r < 0.97
+        ? 1.20 // moderate strong candle
+        : 1.34; // capped upper-medium candle (no oversized spike)
+    return tier * (0.88 + Math.random() * 0.24);
   };
 
   const pickLiveWickFactor = () => {
@@ -762,10 +1024,46 @@ function AppWorkspace() {
     return 7 + Math.floor(Math.random() * 4); // 7 to 10
   };
 
+  const pickSignalCooldown = (mode: VipIndicatorConfig['spacingMode']) => {
+    if (mode === 'every_candle') return 0; // Signal on every single candle
+    if (mode === 'fast_1_2') return 1 + Math.floor(Math.random() * 2); // 1 or 2 candles
+    return 1 + Math.floor(Math.random() * 3); // 1, 2, or 3 candles (default)
+  };
+
+  const pickBigMoveCooldown = () => {
+    const r = Math.random();
+    if (r < 0.35) return 4 + Math.floor(Math.random() * 2); // 4 or 5 candles
+    if (r < 0.70) return 5 + Math.floor(Math.random() * 2); // 5 or 6 candles
+    return 10 + Math.floor(Math.random() * 6); // 10 to 15 candles
+  };
+
+  const pickSignalConvergeProgress = (stepMs: number): number => {
+    const r = Math.random();
+    if (r < 0.22) {
+      // Moves toward signal direction right from early in the candle
+      return 0.06 + Math.random() * 0.12;
+    }
+    if (r < 0.48) {
+      // Crosses red/green until ~30s remaining, then turns to signal direction
+      return 0.44 + Math.random() * 0.14;
+    }
+    if (r < 0.74) {
+      // Oscillates red/green until ~10s remaining
+      return stepMs >= 20_000
+        ? Math.max(0.60, Math.min(0.88, 1 - (9_000 + Math.random() * 4_000) / stepMs))
+        : 0.72 + Math.random() * 0.08;
+    }
+    // Flips red/green right up until the final 2–5 seconds before breaking into signal direction
+    return stepMs >= 15_000
+      ? Math.max(0.75, Math.min(0.955, 1 - (2_400 + Math.random() * 3_400) / stepMs))
+      : 0.80 + Math.random() * 0.08;
+  };
+
   const getOrInitPairSim = (
     pair: AssetPair,
     seedPrice: number,
-    curOpenMs: number
+    curOpenMs: number,
+    openPrice?: number
   ): PairLiveSim => {
     const existing = pairSimRef.current[pair.id];
     if (existing) return existing;
@@ -773,6 +1071,9 @@ function AppWorkspace() {
     const created: PairLiveSim = {
       targetPrice: seedPrice,
       displayPrice: seedPrice,
+      currentCandleOpenPrice: openPrice ?? seedPrice,
+      prevClosedCandleTime: 0,
+      prevClosedTargetPrice: seedPrice,
       legDir,
       legCandlesLeft: pickLiveLegLength(),
       candleDir: legDir,
@@ -782,6 +1083,18 @@ function AppWorkspace() {
       ticksInCandle: 0,
       lastCandleOpenMs: curOpenMs,
       nextTickAtMs: 0,
+      cooldownCandles: 0,
+      scheduledSignal: null,
+      activeTargetSignal: null,
+      lastSoundSignalId: null,
+      bigMoveCooldown: pickBigMoveCooldown(),
+      isBigSwingCandle: false,
+      swingDir: legDir,
+      swingUntilMs: 0,
+      signalConvergeProgress: 0.48,
+      nextCandleSizeFactor: null,
+      strengthSkipCount: 0,
+      checkedSignalCandleMs: 0,
     };
     pairSimRef.current[pair.id] = created;
     return created;
@@ -826,6 +1139,7 @@ function AppWorkspace() {
 
     const sim = getOrInitPairSim(activePair, seedPrice, curOpen);
     sim.lastCandleOpenMs = curOpen;
+    sim.nextTickAtMs = 0;
     if (last && Math.abs(sim.targetPrice - last.close) > activePair.volatility * 60) {
       sim.targetPrice = seedPrice;
       sim.displayPrice = seedPrice;
@@ -849,6 +1163,9 @@ function AppWorkspace() {
       [activePair.id]: {
         targetPrice: lastClose,
         displayPrice: lastClose,
+        currentCandleOpenPrice: lastClose,
+        prevClosedCandleTime: 0,
+        prevClosedTargetPrice: lastClose,
         legDir,
         legCandlesLeft: pickLiveLegLength(),
         candleDir: legDir,
@@ -858,6 +1175,18 @@ function AppWorkspace() {
         ticksInCandle: 0,
         lastCandleOpenMs: curOpen,
         nextTickAtMs: 0,
+        cooldownCandles: 0,
+        scheduledSignal: null,
+        activeTargetSignal: null,
+        lastSoundSignalId: null,
+        bigMoveCooldown: pickBigMoveCooldown(),
+        isBigSwingCandle: false,
+        swingDir: legDir,
+        swingUntilMs: 0,
+        signalConvergeProgress: 0.48,
+        nextCandleSizeFactor: null,
+        strengthSkipCount: 0,
+        checkedSignalCandleMs: 0,
       },
     };
     liveTargetPriceRef.current = lastClose;
@@ -865,13 +1194,18 @@ function AppWorkspace() {
     setCandlesMap({
       [activePair.id]: gen,
     });
+    setCandleSignalsMap({
+      [activePair.id]: deriveHistoricalSignalsForPair(activePair, gen, step),
+    });
   };
 
-  // Independent per-pair organic Quotex tick engine (consistent movement & 120fps across all timeframes)
+  // Independent per-pair organic Quotex tick engine (timeframe-calibrated movement; 1m preserved identically)
   useEffect(() => {
     const stepMs = TIMEFRAME_MS[timeframe];
+    const motionProfile = TIMEFRAME_MOTION_PROFILE[timeframe] ?? TIMEFRAME_MOTION_PROFILE['1m'];
     const tfScale = Math.max(0.55, Math.min(2.6, Math.pow(stepMs / 60_000, 0.25)));
-    const expectedTicksPerCandle = Math.max(12, Math.round(stepMs / 360));
+    const avgTickMs = motionProfile.tickMinMs + motionProfile.tickJitterMs * 0.5;
+    const expectedTicksPerCandle = Math.max(12, Math.round(stepMs / avgTickMs));
     const motionDivisor = Math.max(12, Math.min(48, expectedTicksPerCandle));
 
     const advancePairTick = (
@@ -882,8 +1216,11 @@ function AppWorkspace() {
       activeSig?: AutoSignalItem
     ) => {
       const list = candlesMapRef.current[pair.id];
-      const seed = list?.[list.length - 1]?.close ?? pair.basePrice;
-      const sim = getOrInitPairSim(pair, seed, curOpen);
+      const lastCandle = list?.[list.length - 1];
+      const seed = lastCandle?.close ?? pair.basePrice;
+      const sim = getOrInitPairSim(pair, seed, curOpen, lastCandle?.open ?? seed);
+      const vipCfg = vipIndicatorConfigRef.current;
+      const vol = pair.volatility * tfScale;
 
       // Register or retrieve 5-minute active signal guide for this pair
       let guide: (typeof signalGuidesRef.current)[string] | undefined =
@@ -905,38 +1242,234 @@ function AppWorkspace() {
         }
       }
 
-      // On new candle opening: pick new random candle size & random small/big wick profile
+      // On new candle opening: finalize previous target signal candle (never doji!) & promote next
       if (curOpen > sim.lastCandleOpenMs) {
-        sim.lastCandleOpenMs = curOpen;
-        sim.ticksInCandle = 0;
-        sim.nextTickAtMs = nowMs + 180;
-        sim.legCandlesLeft -= 1;
+        const closingTime = sim.lastCandleOpenMs;
 
-        if (sim.legCandlesLeft <= 0) {
-          if (guide) {
-            const sigDir: 1 | -1 = guide.direction === 'buy' ? 1 : -1;
-            sim.legDir = Math.random() < 0.7 ? sigDir : ((sigDir * -1) as 1 | -1);
-            sim.legCandlesLeft = 1 + Math.floor(Math.random() * 3);
-          } else {
-            const dist = sim.targetPrice - pair.basePrice;
-            if (Math.abs(dist) > pair.volatility * 45 && Math.random() < 0.76) {
-              sim.legDir = dist > 0 ? -1 : 1;
-            } else {
-              sim.legDir = sim.legDir === 1 ? -1 : 1;
-            }
-            sim.legCandlesLeft = pickLiveLegLength();
+        if (sim.activeTargetSignal && sim.activeTargetSignal.targetCandleTime === closingTime) {
+          const tSig = sim.activeTargetSignal;
+          const sigDir: 1 | -1 = tSig.direction === 'buy' ? 1 : -1;
+          const { minBody, maxBody } = getSignalBodyBounds(vol, tSig.strength);
+          const signedBody = (sim.targetPrice - sim.currentCandleOpenPrice) * sigDir;
+          if (signedBody < minBody) {
+            sim.targetPrice = Number(
+              Math.max(
+                pair.priceStep * 4,
+                sim.currentCandleOpenPrice + sigDir * minBody * (1.05 + Math.random() * 0.20)
+              ).toFixed(pair.decimals + 1)
+            );
+            sim.displayPrice = sim.targetPrice;
+          } else if (signedBody > maxBody) {
+            sim.targetPrice = Number(
+              Math.max(
+                pair.priceStep * 4,
+                sim.currentCandleOpenPrice + sigDir * maxBody * (0.90 + Math.random() * 0.08)
+              ).toFixed(pair.decimals + 1)
+            );
+            sim.displayPrice = sim.targetPrice;
           }
         }
 
-        // Occasional minor counter-candle inside longer legs for natural zigzag texture
-        sim.candleDir =
-          sim.legCandlesLeft >= 2 && Math.random() < 0.24
-            ? ((sim.legDir * -1) as 1 | -1)
-            : sim.legDir;
-        sim.candleSizeFactor = pickLiveSizeFactor();
-        sim.wickOpenFactor = pickLiveWickFactor();
-        sim.wickCloseFactor = pickLiveWickFactor();
+        sim.prevClosedCandleTime = closingTime;
+        sim.prevClosedTargetPrice = Number(sim.targetPrice.toFixed(pair.decimals));
+        sim.currentCandleOpenPrice = sim.prevClosedTargetPrice;
+        sim.lastCandleOpenMs = curOpen;
+        sim.ticksInCandle = 0;
+        sim.nextTickAtMs = nowMs + motionProfile.openTickDelayMs;
+
+        sim.bigMoveCooldown -= 1;
+        if (sim.bigMoveCooldown <= 0) {
+          sim.isBigSwingCandle = true;
+          sim.bigMoveCooldown = pickBigMoveCooldown();
+          sim.swingDir = Math.random() < 0.5 ? 1 : -1;
+          sim.swingUntilMs =
+            nowMs +
+            (stepMs < 60_000
+              ? Math.max(320, Math.min(2400, stepMs * (0.14 + Math.random() * 0.12)))
+              : Math.min(Math.max(1100, stepMs * 0.35), 2100 + Math.random() * 1100));
+        } else {
+          sim.isBigSwingCandle = false;
+          sim.swingUntilMs = 0;
+        }
+
+        const preRolledSizeFactor = sim.nextCandleSizeFactor;
+        sim.nextCandleSizeFactor = null;
+
+        if (sim.scheduledSignal && sim.scheduledSignal.targetCandleTime === curOpen) {
+          const promoted = sim.scheduledSignal;
+          sim.activeTargetSignal = promoted;
+          sim.scheduledSignal = null;
+          sim.legDir = promoted.direction === 'buy' ? 1 : -1;
+          sim.candleDir = sim.legDir;
+          sim.legCandlesLeft = 1 + Math.floor(Math.random() * 2);
+          sim.candleSizeFactor =
+            preRolledSizeFactor ??
+            (promoted.strength === 'doji'
+              ? 0.12 + Math.random() * 0.08
+              : promoted.strength === 'strong'
+              ? 1.02 + Math.random() * 0.24
+              : 0.58 + Math.random() * 0.30);
+          sim.wickOpenFactor = pickLiveWickFactor();
+          sim.wickCloseFactor = 0.14 + Math.random() * 0.34;
+          sim.cooldownCandles = pickSignalCooldown(vipCfg.spacingMode);
+          sim.signalConvergeProgress = pickSignalConvergeProgress(stepMs);
+          if (!sim.isBigSwingCandle) {
+            const sigDir: 1 | -1 = promoted.direction === 'buy' ? 1 : -1;
+            sim.swingDir = Math.random() < 0.65 ? ((-sigDir) as 1 | -1) : sigDir;
+            sim.swingUntilMs =
+              nowMs +
+              (stepMs < 60_000
+                ? Math.max(280, Math.min(2200, stepMs * (0.12 + Math.random() * 0.10)))
+                : Math.min(Math.max(900, stepMs * 0.22), 1800 + Math.random() * 1400));
+          }
+        } else {
+          sim.activeTargetSignal = null;
+          sim.cooldownCandles = Math.max(0, sim.cooldownCandles - 1);
+          sim.legCandlesLeft -= 1;
+
+          if (sim.legCandlesLeft <= 0) {
+            if (guide) {
+              const sigDir: 1 | -1 = guide.direction === 'buy' ? 1 : -1;
+              sim.legDir = Math.random() < 0.7 ? sigDir : ((sigDir * -1) as 1 | -1);
+              sim.legCandlesLeft = 1 + Math.floor(Math.random() * 3);
+            } else {
+              const dist = sim.targetPrice - pair.basePrice;
+              if (Math.abs(dist) > pair.volatility * 45 && Math.random() < 0.76) {
+                sim.legDir = dist > 0 ? -1 : 1;
+              } else {
+                sim.legDir = sim.legDir === 1 ? -1 : 1;
+              }
+              sim.legCandlesLeft = pickLiveLegLength();
+            }
+          }
+
+          sim.candleDir =
+            sim.legCandlesLeft >= 2 && Math.random() < 0.24
+              ? ((sim.legDir * -1) as 1 | -1)
+              : sim.legDir;
+          sim.candleSizeFactor = preRolledSizeFactor ?? pickLiveSizeFactor();
+          sim.wickOpenFactor = pickLiveWickFactor();
+          sim.wickCloseFactor = pickLiveWickFactor();
+        }
       } else {
+        // Schedule next-candle BUY / SELL signal on the running candle while preserving natural candle flow
+        if (
+          (!sim.activeTargetSignal || vipCfg.spacingMode === 'every_candle') &&
+          !sim.scheduledSignal &&
+          sim.cooldownCandles <= 0 &&
+          sim.checkedSignalCandleMs !== curOpen &&
+          nowMs - curOpen < stepMs * 0.92
+        ) {
+          sim.checkedSignalCandleMs = curOpen;
+          const naturalFactor = pickLiveSizeFactor();
+          let shouldSchedule = true;
+          let strength: CandleSignal['strength'] = 'medium';
+          let chosenSizeFactor = naturalFactor;
+
+          if (vipCfg.strengthMode === 'medium_only') {
+            const isNaturalMedium = naturalFactor >= 0.42 && naturalFactor <= 0.96;
+            if (
+              !isNaturalMedium &&
+              vipCfg.spacingMode !== 'every_candle' &&
+              sim.strengthSkipCount < 2
+            ) {
+              shouldSchedule = false;
+              sim.strengthSkipCount += 1;
+              sim.nextCandleSizeFactor = naturalFactor;
+            } else {
+              sim.strengthSkipCount = 0;
+              strength = 'medium';
+              chosenSizeFactor = isNaturalMedium ? naturalFactor : 0.56 + Math.random() * 0.30;
+            }
+          } else if (vipCfg.strengthMode === 'strong_with_doji') {
+            const isNaturalDoji = naturalFactor <= 0.22;
+            const isNaturalStrong = naturalFactor >= 0.92;
+            if (
+              !isNaturalDoji &&
+              !isNaturalStrong &&
+              vipCfg.spacingMode !== 'every_candle' &&
+              sim.strengthSkipCount < 2
+            ) {
+              shouldSchedule = false;
+              sim.strengthSkipCount += 1;
+              sim.nextCandleSizeFactor = naturalFactor;
+            } else {
+              sim.strengthSkipCount = 0;
+              if (isNaturalDoji || (!isNaturalStrong && Math.random() < 0.34)) {
+                strength = 'doji';
+                chosenSizeFactor = isNaturalDoji
+                  ? Math.max(0.08, naturalFactor)
+                  : 0.11 + Math.random() * 0.08;
+              } else {
+                strength = 'strong';
+                chosenSizeFactor = isNaturalStrong
+                  ? Math.min(1.28, naturalFactor)
+                  : 1.02 + Math.random() * 0.22;
+              }
+            }
+          } else {
+            // all_candles (Default): keep 100% natural random candle sizes including Doji, no Doji lock
+            sim.strengthSkipCount = 0;
+            strength =
+              naturalFactor < 0.22 ? 'doji' : naturalFactor >= 0.94 ? 'strong' : 'medium';
+            chosenSizeFactor = naturalFactor;
+          }
+
+          if (shouldSchedule) {
+            sim.nextCandleSizeFactor = chosenSizeFactor;
+            const dist = sim.targetPrice - pair.basePrice;
+            let dir: 'buy' | 'sell';
+            if (Math.abs(dist) > pair.volatility * 48) {
+              dir =
+                dist > 0
+                  ? Math.random() < 0.72
+                    ? 'sell'
+                    : 'buy'
+                  : Math.random() < 0.72
+                  ? 'buy'
+                  : 'sell';
+            } else {
+              dir = Math.random() < 0.5 ? 'buy' : 'sell';
+            }
+
+            const triggerOffsetMs = getVipTriggerOffsetMs(vipCfg.timingMode, stepMs);
+
+            const newSig: CandleSignal = {
+              id: `csig-${pair.id}-${curOpen}`,
+              pairId: pair.id,
+              signalCandleTime: curOpen,
+              targetCandleTime: curOpen + stepMs,
+              direction: dir,
+              strength,
+              triggerAtMs: curOpen + triggerOffsetMs,
+            };
+            sim.scheduledSignal = newSig;
+
+            setCandleSignalsMap((prev) => {
+              const existing = prev[pair.id] ?? [];
+              if (existing.some((x) => x.signalCandleTime === curOpen)) return prev;
+              return {
+                ...prev,
+                [pair.id]: [...existing.slice(-140), newSig],
+              };
+            });
+          }
+        }
+
+        // Play signal chime once when the running candle hits its scheduled trigger
+        if (
+          isActive &&
+          vipCfg.enabled &&
+          vipCfg.soundAlert &&
+          !soundMutedRef.current &&
+          sim.scheduledSignal &&
+          nowMs >= sim.scheduledSignal.triggerAtMs &&
+          sim.lastSoundSignalId !== sim.scheduledSignal.id
+        ) {
+          sim.lastSoundSignalId = sim.scheduledSignal.id;
+          playVipSignalChime(sim.scheduledSignal.direction);
+        }
+
         if (nowMs < sim.nextTickAtMs) {
           if (!isActive) {
             sim.displayPrice += (sim.targetPrice - sim.displayPrice) * 0.34;
@@ -944,13 +1477,14 @@ function AppWorkspace() {
           return;
         }
         sim.ticksInCandle += 1;
-        // Crisp organic quote rhythm (220ms–500ms)
-        sim.nextTickAtMs = nowMs + 220 + Math.random() * 280;
+        // Timeframe-calibrated organic quote rhythm (220ms–500ms on 1m, faster on 5s–30s, slower on 2m–1d)
+        sim.nextTickAtMs =
+          nowMs + motionProfile.tickMinMs + Math.random() * motionProfile.tickJitterMs;
       }
 
-      // Compute organic intra-candle path (consistent lively movement & wicks across 5s through 1d)
-      const progress = Math.min(1, sim.ticksInCandle / expectedTicksPerCandle);
-      const vol = pair.volatility * tfScale;
+      // Compute organic intra-candle path (timeframe-scaled rejection/reaction; 1m unchanged)
+      const progress = Math.min(1, Math.max(0, (nowMs - curOpen) / stepMs));
+      const amp = motionProfile.reactionAmp;
       const perTickTarget = (vol * 4.35 * sim.candleSizeFactor) / motionDivisor;
 
       const paceRoll = Math.random();
@@ -958,34 +1492,122 @@ function AppWorkspace() {
         paceRoll < 0.22
           ? 0.24 // brief micro pause
           : paceRoll < 0.70
-          ? 1.05 // lively organic drift
-          : 2.15; // decisive directional impulse
+          ? 1.05 // smooth organic drift
+          : 2.15; // steady directional impulse
 
       let directionalPush: number;
-      if (progress < 0.26) {
+      if (sim.isBigSwingCandle && (!sim.activeTargetSignal || progress < sim.signalConvergeProgress)) {
+        // Rare candle (every 4-6 or 10-15 candles): smooth larger up and down waves
+        const offsetFromOpen = sim.targetPrice - sim.currentCandleOpenPrice;
+        const swingBounds = vol * (2.6 + sim.candleSizeFactor * 1.4);
+        if (nowMs >= sim.swingUntilMs || Math.abs(offsetFromOpen) > swingBounds) {
+          sim.swingDir =
+            Math.abs(offsetFromOpen) > swingBounds * 0.78
+              ? offsetFromOpen > 0
+                ? -1
+                : 1
+              : ((sim.swingDir * -1) as 1 | -1);
+          const waveDurMs =
+            stepMs < 60_000
+              ? Math.max(320, Math.min(2400, stepMs * (0.14 + Math.random() * 0.12)))
+              : Math.min(Math.max(1100, stepMs * 0.35), 2000 + Math.random() * 1200);
+          sim.swingUntilMs = nowMs + waveDurMs;
+        }
+        const waveScale = Math.max(1.15, paceMultiplier * 0.95);
+        directionalPush =
+          sim.swingDir * ((vol * 6.8) / motionDivisor) * waveScale * amp;
+      } else if (sim.activeTargetSignal && progress < sim.signalConvergeProgress) {
+        // Natural red/green crossing over open price until randomized lock-in timing
+        const offsetFromOpen = sim.targetPrice - sim.currentCandleOpenPrice;
+        const crossBound =
+          sim.activeTargetSignal.strength === 'doji'
+            ? vol * 0.42
+            : vol * (0.65 + sim.candleSizeFactor * 0.55);
+        if (
+          nowMs >= sim.swingUntilMs ||
+          (sim.swingDir === 1 && offsetFromOpen > crossBound) ||
+          (sim.swingDir === -1 && offsetFromOpen < -crossBound)
+        ) {
+          sim.swingDir = offsetFromOpen >= 0 ? -1 : 1;
+          const waveDurMs =
+            stepMs < 60_000
+              ? Math.max(280, Math.min(2200, stepMs * (0.12 + Math.random() * 0.10)))
+              : Math.min(Math.max(900, stepMs * 0.24), 1900 + Math.random() * 1700);
+          sim.swingUntilMs = nowMs + waveDurMs;
+        }
+        directionalPush =
+          sim.swingDir * ((vol * 3.6) / motionDivisor) * Math.max(0.8, paceMultiplier * 0.9) * amp;
+      } else if (progress < 0.22) {
         // Opening wick probe (small or big randomly via wickOpenFactor)
         const probeReverse = Math.random() < 0.72;
         directionalPush =
           (probeReverse ? -sim.candleDir : sim.candleDir) *
           ((vol * 2.4 * sim.wickOpenFactor) / motionDivisor) *
-          (0.9 + paceMultiplier * 0.65);
-      } else if (progress > 0.78 && sim.wickCloseFactor > 0.45 && Math.random() < 0.58) {
-        // Closing wick pullback (small or big randomly via wickCloseFactor)
+          (0.9 + paceMultiplier * 0.65) *
+          amp;
+      } else if (
+        !sim.activeTargetSignal &&
+        progress > 0.78 &&
+        sim.wickCloseFactor > 0.45 &&
+        Math.random() < 0.58
+      ) {
+        // Closing wick pullback (disabled on active target signal candles so no Doji occurs)
         directionalPush =
           -sim.candleDir *
           ((vol * 1.9 * sim.wickCloseFactor) / motionDivisor) *
-          (0.85 + paceMultiplier * 0.5);
+          (0.85 + paceMultiplier * 0.5) *
+          amp;
       } else {
-        // Main body impulse (gentle oscillation if long timeframe so candle never drifts infinitely)
-        const flipLongTf = expectedTicksPerCandle > 60 && Math.random() < 0.38 ? -1 : 1;
-        directionalPush = sim.candleDir * flipLongTf * perTickTarget * 1.55 * paceMultiplier;
+        // Main body impulse (fast red/green rejections on 5s–30s; original behavior on 1m+)
+        const flipShortTf =
+          !sim.activeTargetSignal &&
+          stepMs < 60_000 &&
+          motionProfile.fastFlipChance > 0 &&
+          Math.random() < motionProfile.fastFlipChance
+            ? -1
+            : 1;
+        const flipLongTf =
+          !sim.activeTargetSignal &&
+          stepMs >= 60_000 &&
+          Math.round(stepMs / 360) > 60 &&
+          Math.random() < 0.38
+            ? -1
+            : 1;
+        directionalPush =
+          sim.candleDir * flipShortTf * flipLongTf * perTickTarget * 1.55 * paceMultiplier * amp;
       }
 
-      const jitterScale = vol * (0.20 + sim.candleSizeFactor * 0.36) * paceMultiplier;
+      const jitterScale =
+        vol *
+        (sim.isBigSwingCandle ? 0.32 + sim.candleSizeFactor * 0.42 : 0.20 + sim.candleSizeFactor * 0.36) *
+        paceMultiplier *
+        amp;
       const noise = (Math.random() - 0.5) * jitterScale;
 
       let signalBias = 0;
-      if (guide) {
+      if (sim.activeTargetSignal) {
+        // 100%-accuracy enforcement for VIP signaled next candle (natural wicks/body matching selected strength filter)
+        const tSig = sim.activeTargetSignal;
+        const sigDir: 1 | -1 = tSig.direction === 'buy' ? 1 : -1;
+        const { minBody, maxBody } = getSignalBodyBounds(vol, tSig.strength);
+        const currentSignedBody = (sim.targetPrice - sim.currentCandleOpenPrice) * sigDir;
+
+        const convergeStart = sim.signalConvergeProgress;
+        if (progress >= convergeStart) {
+          const convergeFrac = Math.min(
+            1,
+            (progress - convergeStart) / Math.max(0.03, 1 - convergeStart)
+          );
+          const desiredMinBody = minBody * (0.28 + convergeFrac * 0.86);
+          const pullK = 0.36 + convergeFrac * 0.44;
+          if (currentSignedBody < desiredMinBody) {
+            const deficit = desiredMinBody - currentSignedBody;
+            signalBias += sigDir * Math.max(deficit * pullK, (vol * 0.48) / motionDivisor);
+          } else if (currentSignedBody > maxBody) {
+            signalBias -= sigDir * ((currentSignedBody - maxBody) * 0.38);
+          }
+        }
+      } else if (guide) {
         const sigDir = guide.direction === 'buy' ? 1 : -1;
         const sigProgress = Math.min(
           1,
@@ -1070,11 +1692,16 @@ function AppWorkspace() {
             const last = list[list.length - 1];
             if (curCandleOpen > last.time) {
               changed = true;
+              const bSim = pairSimRef.current[pid];
+              const closedPrice =
+                bSim && bSim.prevClosedCandleTime === last.time
+                  ? bSim.prevClosedTargetPrice
+                  : pVal;
               const closed: Candle = {
                 ...last,
-                close: pVal,
-                high: Math.max(last.high, pVal),
-                low: Math.min(last.low, pVal),
+                close: closedPrice,
+                high: Math.max(last.high, closedPrice),
+                low: Math.min(last.low, closedPrice),
               };
               const updated = [...list.slice(0, -1), closed];
               let t = last.time + stepMs;
@@ -1109,7 +1736,7 @@ function AppWorkspace() {
           return changed ? next : prev;
         });
       }
-    }, 120);
+    }, motionProfile.loopIntervalMs);
 
     return () => clearInterval(tickInterval);
   }, [activePair.id, timeframe]);
@@ -1163,11 +1790,54 @@ function AppWorkspace() {
           const last = pairList[pairList.length - 1];
 
           if (expectedOpen > last.time) {
+            let finalClose =
+              activeSim.prevClosedCandleTime === last.time
+                ? activeSim.prevClosedTargetPrice
+                : smoothActiveP;
+
+            if (
+              activeSim.prevClosedCandleTime !== last.time &&
+              activeSim.activeTargetSignal &&
+              activeSim.activeTargetSignal.targetCandleTime === last.time
+            ) {
+              const tSig = activeSim.activeTargetSignal;
+              const sigDir: 1 | -1 = tSig.direction === 'buy' ? 1 : -1;
+              const tfScaleSync = Math.max(0.55, Math.min(2.6, Math.pow(ivMs / 60_000, 0.25)));
+              const { minBody, maxBody } = getSignalBodyBounds(
+                curPair.volatility * tfScaleSync,
+                tSig.strength
+              );
+              const signedBody = (finalClose - last.open) * sigDir;
+              if (signedBody < minBody) {
+                finalClose = Number(
+                  Math.max(
+                    curPair.priceStep * 4,
+                    last.open + sigDir * minBody * 1.06
+                  ).toFixed(curPair.decimals)
+                );
+                activeSim.targetPrice = finalClose;
+                activeSim.displayPrice = finalClose;
+                activeSim.prevClosedCandleTime = last.time;
+                activeSim.prevClosedTargetPrice = finalClose;
+              } else if (signedBody > maxBody) {
+                finalClose = Number(
+                  Math.max(
+                    curPair.priceStep * 4,
+                    last.open + sigDir * maxBody * 0.95
+                  ).toFixed(curPair.decimals)
+                );
+                activeSim.targetPrice = finalClose;
+                activeSim.displayPrice = finalClose;
+                activeSim.prevClosedCandleTime = last.time;
+                activeSim.prevClosedTargetPrice = finalClose;
+              }
+            }
+
             const closedCandle: Candle = {
               ...last,
-              close: smoothActiveP,
-              high: Math.max(last.high, smoothActiveP),
-              low: Math.min(last.low, smoothActiveP),
+              close: finalClose,
+              high: Math.max(last.high, finalClose),
+              low: Math.min(last.low, finalClose),
             };
             const updated = [...pairList.slice(0, -1), closedCandle];
 
@@ -1579,7 +2249,18 @@ function AppWorkspace() {
         }
         setActiveSidebarSection('vipMembers');
       } else {
-        setVipGateOpen(true);
+        setVipGateTarget('members');
+      }
+      return;
+    }
+    if (sec === 'vipIndicators') {
+      if (vipIndicatorsLicenseKey) {
+        if (activeSidebarSection !== 'vipIndicators') {
+          triggerLoading(460);
+        }
+        setActiveSidebarSection('vipIndicators');
+      } else {
+        setVipGateTarget('indicators');
       }
       return;
     }
@@ -1589,7 +2270,6 @@ function AppWorkspace() {
       sec === 'tournaments' ||
       sec === 'market' ||
       sec === 'analytics' ||
-      sec === 'vipIndicators' ||
       sec === 'trade'
     ) {
       if (sec !== activeSidebarSection) {
@@ -1800,7 +2480,13 @@ function AppWorkspace() {
           isFullscreen={isFullscreen}
           onSelectSection={handleSidebarSelect}
           onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
-          onToggleMute={() => setSoundMuted((m) => !m)}
+          onToggleMute={() => {
+            setSoundMuted((m) => {
+              const next = !m;
+              if (!next) getOrUnlockVipAudioContext();
+              return next;
+            });
+          }}
           onToggleFullscreen={handleToggleFullscreen}
         />
 
@@ -1979,24 +2665,83 @@ function AppWorkspace() {
                 />
               )}
 
-              {activeSidebarSection === 'vipIndicators' && (
-                <div className="flex-1 bg-[#1B1F2C] overflow-y-auto dark-scroll p-6 flex flex-col items-center justify-center text-center gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-[#262C3E] border border-[#323A52] flex items-center justify-center">
-                    <img
-                      src="/assets/icons/icon_live_vip.png"
-                      alt="VIP"
-                      className="w-7 h-7 object-contain"
-                    />
-                  </div>
-                  <h2 className="text-[20px] font-bold text-white">VIP Indicators</h2>
-                  <button
-                    type="button"
-                    onClick={() => handleSidebarSelect('trade')}
-                    className="px-4 py-2 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[13px] font-bold cursor-pointer transition-colors"
-                  >
-                    Back to Trade
-                  </button>
-                </div>
+              {activeSidebarSection === 'vipIndicators' && vipIndicatorsLicenseKey && (
+                <VipIndicatorsPage
+                  accountEmail="quotexpro@support.mail"
+                  accountId="91973015"
+                  profile={accountProfile}
+                  licenseKey={vipIndicatorsLicenseKey}
+                  activePairSymbol={activePair.symbol}
+                  config={vipIndicatorConfig}
+                  latestActiveSignal={
+                    (candleSignalsMap[activePair.id] ?? [])
+                      .filter((s) => !s.isHistorical)
+                      .slice(-1)[0] ?? null
+                  }
+                  utcNowMs={utcNowMs}
+                  onSaveConfig={(nextCfg) => {
+                    if (nextCfg.enabled && nextCfg.soundAlert) {
+                      getOrUnlockVipAudioContext();
+                    }
+                    setVipIndicatorConfig(nextCfg);
+                    const stepMs = TIMEFRAME_MS[timeframe];
+                    const nextOffsetMs = getVipTriggerOffsetMs(nextCfg.timingMode, stepMs);
+                    const maxCooldown =
+                      nextCfg.spacingMode === 'every_candle'
+                        ? 0
+                        : nextCfg.spacingMode === 'fast_1_2'
+                        ? 2
+                        : 3;
+
+                    for (const pid of Object.keys(pairSimRef.current)) {
+                      const s = pairSimRef.current[pid];
+                      if (!s) continue;
+                      if (s.cooldownCandles > maxCooldown) {
+                        s.cooldownCandles = maxCooldown;
+                      }
+                      s.checkedSignalCandleMs = 0;
+                      s.strengthSkipCount = 0;
+                      if (s.scheduledSignal) {
+                        const updatedStrength: CandleSignal['strength'] =
+                          nextCfg.strengthMode === 'medium_only'
+                            ? 'medium'
+                            : nextCfg.strengthMode === 'strong_with_doji'
+                            ? s.scheduledSignal.strength === 'doji'
+                              ? 'doji'
+                              : 'strong'
+                            : s.scheduledSignal.strength;
+                        s.scheduledSignal = {
+                          ...s.scheduledSignal,
+                          strength: updatedStrength,
+                          triggerAtMs: s.scheduledSignal.signalCandleTime + nextOffsetMs,
+                        };
+                      }
+                    }
+
+                    setCandleSignalsMap((prev) => {
+                      const nextMap = { ...prev };
+                      let changed = false;
+                      for (const pid of Object.keys(nextMap)) {
+                        const s = pairSimRef.current[pid];
+                        if (!s?.scheduledSignal) continue;
+                        const list = nextMap[pid];
+                        if (!list) continue;
+                        nextMap[pid] = list.map((item) =>
+                          item.id === s.scheduledSignal?.id ? s.scheduledSignal : item
+                        );
+                        changed = true;
+                      }
+                      return changed ? nextMap : prev;
+                    });
+
+                    try {
+                      localStorage.setItem('qx_vip_indicator_config_v1', JSON.stringify(nextCfg));
+                    } catch {
+                      // Ignore storage error
+                    }
+                  }}
+                  onBackToTrade={() => handleSidebarSelect('trade')}
+                />
               )}
 
               {activeSidebarSection === 'vipMembers' && vipLicenseKey && (
@@ -2161,6 +2906,8 @@ function AppWorkspace() {
               onOpenMobileOrders={() => setModal({ type: 'mobileOrders' })}
               onOpenTrader2026={() => setModal({ type: 'sidebar', section: 'trader2026' })}
               liveTargetPriceRef={liveTargetPriceRef}
+              vipIndicatorConfig={vipIndicatorConfig}
+              candleSignals={candleSignalsMap[activePair.id] ?? []}
               onAddAlert={(price) => {
                 setAlerts((prev) => [
                   {
@@ -2296,36 +3043,49 @@ function AppWorkspace() {
         onConfirmLogout={() => {
           try {
             localStorage.removeItem('qx_vip_members_verified_v1');
+            localStorage.removeItem('qx_vip_indicators_verified_v1');
           } catch {
             // Ignore storage error
           }
           setVipLicenseKey(null);
-          setVipGateOpen(false);
-          if (activeSidebarSection === 'vipMembers') {
+          setVipIndicatorsLicenseKey(null);
+          setVipGateTarget(null);
+          if (
+            activeSidebarSection === 'vipMembers' ||
+            activeSidebarSection === 'vipIndicators'
+          ) {
             setActiveSidebarSection('trade');
           }
           triggerLoading(460);
         }}
       />
 
-      {/* VIP Members License Verification Modal */}
+      {/* VIP Members & VIP Indicators License Verification Modal */}
       <VipLicenseGateModal
-        open={vipGateOpen}
-        onClose={() => setVipGateOpen(false)}
+        open={vipGateTarget !== null}
+        targetMode={vipGateTarget ?? 'members'}
+        onClose={() => setVipGateTarget(null)}
         onVerified={(licenseKey) => {
+          const target = vipGateTarget ?? 'members';
           try {
             localStorage.setItem(
-              'qx_vip_members_verified_v1',
+              target === 'indicators'
+                ? 'qx_vip_indicators_verified_v1'
+                : 'qx_vip_members_verified_v1',
               JSON.stringify({ verified: true, licenseKey, verifiedAt: Date.now() })
             );
           } catch {
             // Ignore storage error
           }
-          setVipLicenseKey(licenseKey);
-          setVipGateOpen(false);
+          if (target === 'indicators') {
+            setVipIndicatorsLicenseKey(licenseKey);
+          } else {
+            setVipLicenseKey(licenseKey);
+          }
+          setVipGateTarget(null);
           triggerLoading(540);
           window.setTimeout(() => {
-            setActiveSidebarSection('vipMembers');
+            setActiveSidebarSection(target === 'indicators' ? 'vipIndicators' : 'vipMembers');
           }, 260);
         }}
       />

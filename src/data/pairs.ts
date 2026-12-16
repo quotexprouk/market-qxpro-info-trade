@@ -693,25 +693,25 @@ function seededRand(seed: number): () => number {
   };
 }
 
-const HIST_SIZE_TIERS = [0.04, 0.22, 0.44, 0.72, 1.10, 1.48, 1.85];
+const HIST_SIZE_TIERS = [0.08, 0.28, 0.52, 0.76, 0.96, 1.14, 1.28];
 
 function pickHistSizeFactor(rng: () => number): number {
   const r = rng();
   const base =
-    r < 0.16
+    r < 0.14
       ? HIST_SIZE_TIERS[0] // flat doji / micro body
       : r < 0.34
       ? HIST_SIZE_TIERS[1] // small body
-      : r < 0.56
+      : r < 0.62
       ? HIST_SIZE_TIERS[2] // medium-small body
-      : r < 0.76
+      : r < 0.82
       ? HIST_SIZE_TIERS[3] // medium body
-      : r < 0.90
-      ? HIST_SIZE_TIERS[4] // tall body
-      : r < 0.96
-      ? HIST_SIZE_TIERS[5] // strong impulse body
-      : HIST_SIZE_TIERS[6]; // extra tall candle
-  return base * (0.85 + rng() * 0.30);
+      : r < 0.92
+      ? HIST_SIZE_TIERS[4] // medium-strong body
+      : r < 0.97
+      ? HIST_SIZE_TIERS[5] // moderate strong body
+      : HIST_SIZE_TIERS[6]; // capped upper-medium body (never max/giant)
+  return base * (0.88 + rng() * 0.24);
 }
 
 function pickHistWick(rng: () => number, baseUnit: number, sizeFactor: number): number {

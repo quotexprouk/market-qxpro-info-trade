@@ -198,3 +198,29 @@ export interface PlatformSettings {
   chartBackgroundName?: string | null;
   chartBackgroundOpacity: number; // 1 - 100 (default 35)
 }
+
+export type VipSignalSpacingMode = 'random_1_3' | 'fast_1_2' | 'every_candle';
+export type VipSignalStrengthMode = 'all_candles' | 'medium_only' | 'strong_with_doji';
+export type VipSignalTimingMode = 'exact_20' | 'exact_30' | 'before_1m';
+
+export interface VipIndicatorConfig {
+  enabled: boolean;
+  spacingMode: VipSignalSpacingMode;
+  strengthMode: VipSignalStrengthMode;
+  timingMode: VipSignalTimingMode;
+  showHistoricalSignals: boolean;
+  showDirectionText: boolean;
+  soundAlert: boolean;
+}
+
+export interface CandleSignal {
+  id: string;
+  pairId: string;
+  signalCandleTime: number;
+  targetCandleTime: number;
+  direction: 'buy' | 'sell';
+  strength: 'doji' | 'medium' | 'strong';
+  triggerAtMs: number;
+  isHistorical?: boolean;
+}
+
