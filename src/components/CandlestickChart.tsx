@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { ArrowRight, Bell, ChevronDown, ChevronUp, Info, Minus, Plus, X } from 'lucide-react';
+import { ArrowRight, Bell, ChevronDown, ChevronUp, Minus, Plus, X } from 'lucide-react';
 import {
   AccountMode,
   AssetPair,
@@ -84,6 +84,7 @@ interface CandlestickChartProps {
   liveTargetPriceRef?: React.MutableRefObject<number>;
   vipIndicatorConfig?: VipIndicatorConfig;
   candleSignals?: CandleSignal[];
+  hoveredTradeDirection?: 'buy' | 'sell' | null;
 }
 
 const MONTH_SHORT = [
@@ -217,6 +218,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   liveTargetPriceRef,
   vipIndicatorConfig,
   candleSignals = [],
+  hoveredTradeDirection = null,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -252,13 +254,93 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const wasHiddenRightRef = useRef(false);
   const [chipsCollapsed, setChipsCollapsed] = useState(false);
 
+  const [openedToast, setOpenedToast] = useState<{
+    id: string;
+    priceText: string;
+    symbol: string;
+    phase: 'entering' | 'exiting';
+  } | null>(null);
+  const seenOpenIdsRef = useRef<Set<string> | null>(null);
+  const toastFadeTimerRef = useRef<number | null>(null);
+  const toastRemoveTimerRef = useRef<number | null>(null);
+
+  const clearToastTimers = useCallback(() => {
+    if (toastFadeTimerRef.current !== null) {
+      window.clearTimeout(toastFadeTimerRef.current);
+      toastFadeTimerRef.current = null;
+    }
+    if (toastRemoveTimerRef.current !== null) {
+      window.clearTimeout(toastRemoveTimerRef.current);
+      toastRemoveTimerRef.current = null;
+    }
+  }, []);
+
+  const dismissOpenedToast = useCallback(() => {
+    clearToastTimers();
+    setOpenedToast((prev) => (prev ? { ...prev, phase: 'exiting' } : null));
+    toastRemoveTimerRef.current = window.setTimeout(() => {
+      setOpenedToast(null);
+      toastRemoveTimerRef.current = null;
+    }, 280);
+  }, [clearToastTimers]);
+
+  const prevOpenAccountModeRef = useRef<AccountMode>(accountMode);
+
+  useEffect(() => {
+    const openTrades = activeTrades.filter(
+      (t) => t.status === 'open' && (t.accountMode ?? 'live') === accountMode
+    );
+    if (prevOpenAccountModeRef.current !== accountMode) {
+      prevOpenAccountModeRef.current = accountMode;
+      clearToastTimers();
+      setOpenedToast(null);
+      seenOpenIdsRef.current = new Set(openTrades.map((t) => t.id));
+      return;
+    }
+
+    if (seenOpenIdsRef.current === null) {
+      seenOpenIdsRef.current = new Set(openTrades.map((t) => t.id));
+      return;
+    }
+
+    const newlyOpened = openTrades.filter((t) => !seenOpenIdsRef.current!.has(t.id));
+    if (newlyOpened.length === 0) return;
+
+    for (const tr of newlyOpened) {
+      seenOpenIdsRef.current.add(tr.id);
+    }
+
+    const latest = newlyOpened[0];
+    const trPair = allPairs.find((x) => x.id === latest.pairId) ?? pair;
+    const priceText = latest.entryPrice.toFixed(trPair.decimals);
+
+    clearToastTimers();
+    setOpenedToast({
+      id: latest.id,
+      priceText,
+      symbol: latest.symbol,
+      phase: 'entering',
+    });
+
+    toastFadeTimerRef.current = window.setTimeout(() => {
+      setOpenedToast((cur) => (cur && cur.id === latest.id ? { ...cur, phase: 'exiting' } : cur));
+      toastFadeTimerRef.current = null;
+    }, 2300);
+
+    toastRemoveTimerRef.current = window.setTimeout(() => {
+      setOpenedToast((cur) => (cur && cur.id === latest.id ? null : cur));
+      toastRemoveTimerRef.current = null;
+    }, 2650);
+  }, [activeTrades, accountMode, allPairs, pair, clearToastTimers]);
+
   useEffect(() => {
     return () => {
       if (jumpResetTimerRef.current !== null) {
         window.clearTimeout(jumpResetTimerRef.current);
       }
+      clearToastTimers();
     };
-  }, []);
+  }, [clearToastTimers]);
   const [allOverlaysVisible, setAllOverlaysVisible] = useState(true);
   const [tfReloading, setTfReloading] = useState(false);
   const prevTimeframeRef = useRef<TimeframeKey>(timeframe);
@@ -362,18 +444,34 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     Array<{ tradeId: string; x: number; y: number; w: number; h: number }>
   >([]);
 
+  const prevResultAccountModeRef = useRef<AccountMode>(accountMode);
+
   useEffect(() => {
     const prevMap = prevTradeStatusRef.current;
+    const modeTrades = activeTrades.filter((tr) => (tr.accountMode ?? 'live') === accountMode);
+
+    if (prevResultAccountModeRef.current !== accountMode) {
+      prevResultAccountModeRef.current = accountMode;
+      settledOverlaysRef.current = [];
+      setToastResults([]);
+      prevMap.clear();
+      statusInitRef.current = true;
+      for (const tr of modeTrades) {
+        prevMap.set(tr.id, tr.status);
+      }
+      return;
+    }
+
     if (!statusInitRef.current) {
       statusInitRef.current = true;
-      for (const tr of activeTrades) {
+      for (const tr of modeTrades) {
         prevMap.set(tr.id, tr.status);
       }
       return;
     }
 
     const newlySettled: TradeOrder[] = [];
-    for (const tr of activeTrades) {
+    for (const tr of modeTrades) {
       const prevSt = prevMap.get(tr.id);
       if (
         (tr.status === 'won' || tr.status === 'lost') &&
@@ -397,7 +495,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ...newlySettled.map((trade) => ({ trade, expiresAtMs: nowWall + 9500 })),
       ].slice(-4));
     }
-  }, [activeTrades]);
+  }, [activeTrades, accountMode]);
 
   useEffect(() => {
     if (toastResults.length === 0) return;
@@ -529,6 +627,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     utcSyncRef.current = { utcMs: utcNowMs, perfMs: performance.now() };
   }, [utcNowMs]);
 
+  const hoverZoneAnimRef = useRef<{ buyAlpha: number; sellAlpha: number }>({
+    buyAlpha: 0,
+    sellAlpha: 0,
+  });
+
   const latestRef = useRef({
     accountMode,
     pair,
@@ -549,6 +652,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     liveTargetPriceRef,
     vipIndicatorConfig,
     candleSignals,
+    hoveredTradeDirection,
     settings,
     t,
   });
@@ -572,6 +676,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     liveTargetPriceRef,
     vipIndicatorConfig,
     candleSignals,
+    hoveredTradeDirection,
     settings,
     t,
   };
@@ -911,6 +1016,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         liveTargetPriceRef: targetRef,
         vipIndicatorConfig: vipCfg,
         candleSignals: sigList,
+        hoveredTradeDirection: hoveredDir,
         settings: cfg,
         t: trText,
       } = latestRef.current;
@@ -924,6 +1030,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const dt = Math.min(0.05, Math.max(0.001, (nowPerf - sm.lastPerfMs) / 1000));
       sm.lastPerfMs = nowPerf;
       const tSec = nowPerf * 0.001;
+
+      const hz = hoverZoneAnimRef.current;
+      const hzStep = 1 - Math.exp(-15 * dt);
+      hz.buyAlpha += ((hoveredDir === 'buy' ? 1 : 0) - hz.buyAlpha) * hzStep;
+      hz.sellAlpha += ((hoveredDir === 'sell' ? 1 : 0) - hz.sellAlpha) * hzStep;
+      if (hz.buyAlpha < 0.002 && hoveredDir !== 'buy') hz.buyAlpha = 0;
+      if (hz.sellAlpha < 0.002 && hoveredDir !== 'sell') hz.sellAlpha = 0;
 
       // Silky 120fps candle open & close glide matching real Quotex feed (no artificial jitter)
       if (rawLive.time !== sm.candleTime) {
@@ -1239,6 +1352,43 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const liveX = timeToX(live.time);
       const expiryX = timeToX(expiryMs);
       const exactCloseY = priceToY(smoothClose);
+
+      // 3c. Buy / Sell Button Hover Directional Profit-Zone Gradient Overlay anchored to live market price
+      if (hz.buyAlpha > 0.002 || hz.sellAlpha > 0.002) {
+        const zoneLineY = Math.max(0, Math.min(mainHeight, exactCloseY));
+        ctx.save();
+        if (hz.buyAlpha > 0.002 && zoneLineY > 0) {
+          const buyGrad = ctx.createLinearGradient(0, zoneLineY, 0, 0);
+          buyGrad.addColorStop(0, `rgba(15, 175, 89, ${(0.24 * hz.buyAlpha).toFixed(4)})`);
+          buyGrad.addColorStop(0.45, `rgba(15, 175, 89, ${(0.11 * hz.buyAlpha).toFixed(4)})`);
+          buyGrad.addColorStop(1, `rgba(15, 175, 89, ${(0.025 * hz.buyAlpha).toFixed(4)})`);
+          ctx.fillStyle = buyGrad;
+          ctx.fillRect(0, 0, width, zoneLineY);
+
+          ctx.strokeStyle = `rgba(15, 175, 89, ${(0.55 * hz.buyAlpha).toFixed(4)})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(0, zoneLineY);
+          ctx.lineTo(width, zoneLineY);
+          ctx.stroke();
+        }
+        if (hz.sellAlpha > 0.002 && zoneLineY < mainHeight) {
+          const sellGrad = ctx.createLinearGradient(0, zoneLineY, 0, mainHeight);
+          sellGrad.addColorStop(0, `rgba(236, 85, 67, ${(0.26 * hz.sellAlpha).toFixed(4)})`);
+          sellGrad.addColorStop(0.45, `rgba(236, 85, 67, ${(0.12 * hz.sellAlpha).toFixed(4)})`);
+          sellGrad.addColorStop(1, `rgba(236, 85, 67, ${(0.03 * hz.sellAlpha).toFixed(4)})`);
+          ctx.fillStyle = sellGrad;
+          ctx.fillRect(0, zoneLineY, width, mainHeight - zoneLineY);
+
+          ctx.strokeStyle = `rgba(236, 85, 67, ${(0.55 * hz.sellAlpha).toFixed(4)})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(0, zoneLineY);
+          ctx.lineTo(width, zoneLineY);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
 
       ctx.save();
       ctx.strokeStyle = isLightTheme
@@ -1797,7 +1947,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         );
         for (const item of settledOverlaysRef.current) {
           const tr = item.trade;
-          if (tr.pairId !== p.id || dismissedResultIdsRef.current.has(tr.id)) continue;
+          if (
+            tr.pairId !== p.id ||
+            (tr.accountMode ?? 'live') !== accMode ||
+            dismissedResultIdsRef.current.has(tr.id)
+          )
+            continue;
 
           const closeX = timeToX(tr.expiryTime);
           if (closeX < -40 || closeX > width + 40) continue;
@@ -2895,27 +3050,57 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             )}
           </div>
 
-          <div className="flex items-start gap-2 pt-0.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#AEB6CC] tabular-nums">
-              <span className="w-[6px] h-[6px] rounded-full bg-[#0FAF59] inline-block" />
-              <div className="flex flex-col leading-[1.2]">
-                <span className="font-mono-num">
-                  {formatTzHms(utcNowMs, settings.timezoneOffsetMin)}
-                </span>
-                <span className="text-[#7D859E] text-[10px] font-semibold">
-                  {getTzLabel(settings.timezoneOffsetMin)}
-                </span>
+          <div className="flex flex-col items-start gap-1.5 pt-0.5">
+            <div className="flex items-start gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#AEB6CC] tabular-nums">
+                <span className="w-[6px] h-[6px] rounded-full bg-[#0FAF59] inline-block" />
+                <div className="flex flex-col leading-[1.2]">
+                  <span className="font-mono-num">
+                    {formatTzHms(utcNowMs, settings.timezoneOffsetMin)}
+                  </span>
+                  <span className="text-[#7D859E] text-[10px] font-semibold">
+                    {getTzLabel(settings.timezoneOffsetMin)}
+                  </span>
+                </div>
               </div>
+
+              <button
+                type="button"
+                onClick={onOpenPairInfo}
+                aria-label="Pair information"
+                className="pointer-events-auto w-[24px] h-[24px] rounded-full bg-[#15243C]/90 flex items-center justify-center cursor-pointer"
+              >
+                <span className="w-[15px] h-[15px] rounded-full bg-[#026FD3] flex items-center justify-center">
+                  <svg viewBox="0 0 12 12" className="w-[9px] h-[9px] fill-white" aria-hidden="true">
+                    <circle cx="6" cy="3" r="1.15" />
+                    <rect x="5.1" y="5" width="1.8" height="4.8" rx="0.8" />
+                  </svg>
+                </span>
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={onOpenPairInfo}
-              aria-label="Pair information"
-              className="pointer-events-auto w-[22px] h-[22px] rounded-full bg-[#1D2D48]/95 border border-[#244372]/70 flex items-center justify-center cursor-pointer"
-            >
-              <Info className="w-4 h-4 fill-[#0095FF] text-[#1D2D48]" />
-            </button>
+            {openedToast && (
+              <div
+                key={`mob-${openedToast.id}`}
+                className={`pointer-events-auto inline-flex items-center gap-1.5 pl-2 pr-1.5 py-[4.5px] rounded-[4px] bg-[#0FAF59] shadow-[0_4px_14px_rgba(15,175,89,0.38)] max-w-[calc(100vw-80px)] ${
+                  openedToast.phase === 'exiting'
+                    ? 'trade-opened-toast-exit'
+                    : 'trade-opened-toast-enter'
+                }`}
+              >
+                <span className="text-[8.5px] font-medium text-white leading-none truncate tabular-nums">
+                  Trade opened with price: {openedToast.priceText} {openedToast.symbol}
+                </span>
+                <button
+                  type="button"
+                  onClick={dismissOpenedToast}
+                  aria-label="Dismiss notification"
+                  className="w-[12px] h-[12px] rounded-full bg-[#1C2331]/85 hover:bg-[#1C2331] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                >
+                  <X className="w-[7px] h-[7px] text-white stroke-[2.5]" />
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -2934,10 +3119,17 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           <button
             type="button"
             onClick={onOpenPairInfo}
-            className="pointer-events-auto h-[26px] px-2.5 rounded-[5px] bg-[#1D2D48]/95 hover:bg-[#233759] border border-[#244372]/60 text-[#269BFF] text-[10px] font-bold tracking-[0.04em] flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="pointer-events-auto h-[30px] pl-[8px] pr-[13px] rounded-full bg-[#16233C]/90 hover:bg-[#1C2D4D] flex items-center gap-[7px] transition-colors cursor-pointer"
           >
-            <Info className="w-3.5 h-3.5 fill-[#269BFF] text-[#1D2D48]" />
-            <span>{t('pairInformation')}</span>
+            <span className="w-[16px] h-[16px] rounded-full bg-[#026FD3] flex items-center justify-center shrink-0">
+              <svg viewBox="0 0 12 12" className="w-[9.5px] h-[9.5px] fill-white" aria-hidden="true">
+                <circle cx="6" cy="3" r="1.15" />
+                <rect x="5.1" y="5" width="1.8" height="4.8" rx="0.8" />
+              </svg>
+            </span>
+            <span className="font-['Roboto',Arial,Helvetica,sans-serif] text-[10px] leading-[12px] font-medium tracking-[0.02em] text-[#026FD3] uppercase whitespace-nowrap">
+              {t('pairInformation')}
+            </span>
           </button>
 
           {/* Active Chips Row matching Screenshot_2026-12-15_092940 & 092952 */}
@@ -3080,6 +3272,30 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                   })}
                 </>
               )}
+            </div>
+          )}
+
+          {/* Instant Trade Opened Notification Banner (20% more compact size) */}
+          {openedToast && (
+            <div
+              key={openedToast.id}
+              className={`pointer-events-auto inline-flex items-center gap-2 pl-[11px] pr-[8px] py-[6px] rounded-[4px] bg-[#0FAF59] shadow-[0_4px_14px_rgba(15,175,89,0.4)] ${
+                openedToast.phase === 'exiting'
+                  ? 'trade-opened-toast-exit'
+                  : 'trade-opened-toast-enter'
+              }`}
+            >
+              <span className="text-[9.5px] font-medium text-white tracking-[0.01em] leading-none whitespace-nowrap tabular-nums">
+                Trade opened with price: {openedToast.priceText} {openedToast.symbol}
+              </span>
+              <button
+                type="button"
+                onClick={dismissOpenedToast}
+                aria-label="Dismiss notification"
+                className="w-[14px] h-[14px] rounded-full bg-[#1C2331]/85 hover:bg-[#1C2331] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                <X className="w-[8px] h-[8px] text-white stroke-[2.5]" />
+              </button>
             </div>
           )}
         </div>

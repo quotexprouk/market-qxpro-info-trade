@@ -40,6 +40,7 @@ interface TopHeaderProps {
   onOpenMyAccount: () => void;
   onOpenVipIndicators: () => void;
   onOpenVipMembers: () => void;
+  onOpenVipAccess: () => void;
   onOpenLogout: () => void;
   onClearNotifications: () => void;
   onDecrementNotification: () => void;
@@ -107,6 +108,7 @@ interface AccountSwitcherPanelProps {
       | 'account'
       | 'vipIndicators'
       | 'vipMembers'
+      | 'vipAccess'
       | 'logout'
   ) => void;
 }
@@ -371,6 +373,22 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
               {label}
             </button>
           ))}
+
+          {/* Admin-only VIP ACCESS button at bottom of dark menu */}
+          <button
+            type="button"
+            onClick={() => onNavAction('vipAccess')}
+            className="keep-light-text mt-0.5 w-full h-[31px] px-2 rounded-[5px] bg-[#211836] hover:bg-[#2B1F48] border border-[#6E34BC] hover:border-[#8D4EE6] shadow-[0_0_10px_rgba(110,52,188,0.2)] flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.98]"
+          >
+            <img
+              src="/assets/icons/icon_live_vip.png"
+              alt="VIP Access"
+              className="w-[13px] h-[13px] object-contain shrink-0"
+            />
+            <span className="text-[10.5px] font-extrabold tracking-[0.04em] uppercase bg-gradient-to-r from-[#EEDBFF] via-[#D8B4FF] to-[#F4CAFF] bg-clip-text text-transparent leading-none whitespace-nowrap">
+              VIP ACCESS
+            </span>
+          </button>
         </div>
 
         <button
@@ -415,6 +433,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenMyAccount,
   onOpenVipIndicators,
   onOpenVipMembers,
+  onOpenVipAccess,
   onOpenLogout,
   onClearNotifications,
   onDecrementNotification,
@@ -491,6 +510,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       | 'account'
       | 'vipIndicators'
       | 'vipMembers'
+      | 'vipAccess'
       | 'logout'
   ) => {
     setAccountDropdownOpen(false);
@@ -501,6 +521,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     else if (act === 'account') onOpenMyAccount();
     else if (act === 'vipIndicators') onOpenVipIndicators();
     else if (act === 'vipMembers') onOpenVipMembers();
+    else if (act === 'vipAccess') onOpenVipAccess();
     else onOpenLogout();
   };
 

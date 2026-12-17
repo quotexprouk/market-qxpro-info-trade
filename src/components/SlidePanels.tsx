@@ -339,9 +339,11 @@ interface MoreSlidePanelProps {
   userAvatarUrl?: string | null;
   currencySymbol: string;
   liveCycleTrades: TradeOrder[];
-  liveBalanceDelta: number;
   vipLeaderboardOverrides: PublicLeaderboardOverride[];
   currentAuthUid: string | null;
+  personalResetAtMs?: number;
+  globalRefreshAtMs?: number;
+  leaderboardRefreshNonce?: number;
   onClose: () => void;
   onOpenAnalytics: () => void;
   onExecuteSignal: (signal: AutoSignalItem) => void;
@@ -365,9 +367,11 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
   userAvatarUrl,
   currencySymbol,
   liveCycleTrades,
-  liveBalanceDelta,
   vipLeaderboardOverrides,
   currentAuthUid,
+  personalResetAtMs = 0,
+  globalRefreshAtMs = 0,
+  leaderboardRefreshNonce = 0,
   onClose,
   onOpenAnalytics,
   onExecuteSignal,
@@ -385,22 +389,29 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
     () => getDailyLeaderboardCycle(utcNowMs, settings.timezoneOffsetMin),
     [utcNowMs, settings.timezoneOffsetMin]
   );
+  const userTradeCutoffMs = Math.max(
+    cycleInfo.cycleStartMs,
+    personalResetAtMs,
+    globalRefreshAtMs
+  );
+  const overrideCutoffMs = Math.max(cycleInfo.cycleStartMs, globalRefreshAtMs);
+  const effectiveCycleSeed = cycleInfo.cycleIndex + leaderboardRefreshNonce * 17;
+
   const demoTraders = useMemo(
-    () => getDemoLeaderboardForCycle(cycleInfo.cycleIndex),
-    [cycleInfo.cycleIndex]
+    () => getDemoLeaderboardForCycle(effectiveCycleSeed),
+    [effectiveCycleSeed]
   );
 
   const userLiveStats = useMemo(() => {
     const settled = liveCycleTrades.filter(
       (t) =>
         (t.status === 'won' || t.status === 'lost') &&
-        t.openTime >= cycleInfo.cycleStartMs &&
-        t.openTime < cycleInfo.cycleEndMs
+        t.expiryTime >= userTradeCutoffMs &&
+        t.expiryTime < cycleInfo.cycleEndMs
     );
 
     const tradesPnl = settled.reduce((sum, t) => sum + (t.profit ?? 0), 0);
-    const netProfit =
-      settled.length > 0 ? Number(tradesPnl.toFixed(2)) : Number(liveBalanceDelta.toFixed(2));
+    const netProfit = settled.length > 0 ? Number(tradesPnl.toFixed(2)) : 0;
     const profitableCount = settled.filter((t) => (t.profit ?? 0) > 0).length;
     const avgProfit =
       settled.length > 0 ? Number((netProfit / settled.length).toFixed(2)) : 0;
@@ -417,7 +428,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
       minTrade,
       maxTrade,
     };
-  }, [liveCycleTrades, cycleInfo.cycleStartMs, cycleInfo.cycleEndMs, liveBalanceDelta]);
+  }, [liveCycleTrades, userTradeCutoffMs, cycleInfo.cycleEndMs]);
 
   const {
     rankedList,
@@ -432,6 +443,8 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
       demoTraders,
       vipOverrides: vipLeaderboardOverrides,
       currentAuthUid,
+      cycleIndex: effectiveCycleSeed,
+      cycleStartMs: overrideCutoffMs,
       currentUser: {
         accountId,
         name: nick,
@@ -449,6 +462,8 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
     demoTraders,
     vipLeaderboardOverrides,
     currentAuthUid,
+    effectiveCycleSeed,
+    overrideCutoffMs,
     accountId,
     userNickname,
     userCountry,
@@ -609,7 +624,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                 <div>
                   <span className="text-[#8E96B0] font-medium">Your position:</span>
                   <span className="font-bold text-white tabular-nums ml-1.5">
-                    {userRank ? userRank : userDisplayProfit !== 0 ? '100+' : '-'}
+                    {userRank !== null ? userRank.toLocaleString('en-US') : '-'}
                   </span>
                 </div>
               </div>

@@ -13,6 +13,7 @@ import {
   DrawingTool,
   DrawingToolType,
   IndicatorType,
+  ManagedUserRecord,
   TimeframeKey,
   TradeOrder,
   VipIndicatorConfig,
@@ -35,6 +36,20 @@ import {
   VipIndicatorsPage,
   VipLeaderboardDraft,
 } from './components/VipMembersWorkspace';
+import {
+  clearTrustedVipDevice,
+  ClosedAccountLoginGate,
+  createInitialDemoUsers,
+  loadTrustedVipDevice,
+  saveTrustedVipDevice,
+  TrustedVipDeviceRecord,
+  UserAccountLockOverlay,
+  UserReminderCenterOverlay,
+  VipAccessGateModal,
+  VipAccessNotificationBanner,
+  VipAccessPage,
+  VipAccessSession,
+} from './components/VipAccessWorkspace';
 import { SettingsProvider, useSettings } from './context/SettingsContext';
 import {
   AccountPage,
@@ -54,7 +69,9 @@ import { TIMEFRAME_MOTION_PROFILE, TIMEFRAME_MS, createIndicatorInstance } from 
 import {
   auth,
   deletePublicLeaderboardOverride,
+  GLOBAL_REFRESH_ACCOUNT_MARKER,
   PublicLeaderboardOverride,
+  publishGlobalLeaderboardRefreshSignal,
   savePublicLeaderboardOverride,
   signInWithGooglePopup,
   subscribeAuthUser,
@@ -164,6 +181,60 @@ function playVipSignalChime(direction: 'buy' | 'sell') {
   }
 }
 
+function playVipAccessNotificationSound() {
+  try {
+    const ctx = getOrUnlockVipAudioContext();
+    if (!ctx) return;
+
+    const scheduleChime = () => {
+      const now = ctx.currentTime + 0.015;
+      const notes = [
+        { freq: 880, offset: 0, dur: 0.16, gain: 0.13 },
+        { freq: 1318.51, offset: 0.095, dur: 0.28, gain: 0.15 },
+      ];
+      notes.forEach(({ freq, offset, dur, gain: peakGain }) => {
+        const start = now + offset;
+        const osc = ctx.createOscillator();
+        const harmonic = ctx.createOscillator();
+        const gainNode = ctx.createGain();
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        harmonic.type = 'triangle';
+        harmonic.frequency.setValueAtTime(freq * 2, start);
+
+        const harmonicGain = ctx.createGain();
+        harmonicGain.gain.setValueAtTime(0.18, start);
+
+        gainNode.gain.setValueAtTime(0.0001, start);
+        gainNode.gain.linearRampToValueAtTime(peakGain, start + 0.014);
+        gainNode.gain.exponentialRampToValueAtTime(0.0008, start + dur);
+
+        osc.connect(gainNode);
+        harmonic.connect(harmonicGain);
+        harmonicGain.connect(gainNode);
+        gainNode.connect(ctx.destination);
+
+        osc.start(start);
+        harmonic.start(start);
+        osc.stop(start + dur + 0.02);
+        harmonic.stop(start + dur + 0.02);
+      });
+    };
+
+    if (ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(scheduleChime)
+        .catch(() => {});
+    } else {
+      scheduleChime();
+    }
+  } catch {
+    // Ignore audio context restriction errors
+  }
+}
+
 function deriveHistoricalSignalsForPair(
   pair: AssetPair,
   candles: Candle[],
@@ -206,14 +277,27 @@ function deriveHistoricalSignalsForPair(
   return out;
 }
 
-function pickRandomPairPayout(isOtc: boolean): { payout: number; payout5m: number } {
-  if (isOtc) {
-    const payout = 74 + Math.floor(Math.random() * 20); // 74% - 93%
-    const payout5m = Math.max(75, Math.min(95, payout + (Math.floor(Math.random() * 7) - 2)));
-    return { payout, payout5m };
+function pickRandomPairPayout(
+  prev?: { payout: number; payout5m: number }
+): { payout: number; payout5m: number } {
+  let payout: number;
+  if (prev && Math.random() < 0.9) {
+    // Gentle natural up/down drift (±1% to ±6%), strictly within 30% - 95%
+    const step = (Math.floor(Math.random() * 6) + 1) * (Math.random() < 0.5 ? -1 : 1);
+    payout = Math.max(30, Math.min(95, prev.payout + step));
+  } else {
+    // Weighted random generation within 30% - 95%
+    const bucket = Math.random();
+    if (bucket < 0.55) {
+      payout = 72 + Math.floor(Math.random() * 24); // 72% - 95%
+    } else if (bucket < 0.82) {
+      payout = 50 + Math.floor(Math.random() * 22); // 50% - 71%
+    } else {
+      payout = 30 + Math.floor(Math.random() * 20); // 30% - 49%
+    }
   }
-  const payout = 68 + Math.floor(Math.random() * 24); // 68% - 91%
-  const payout5m = Math.max(70, Math.min(93, payout + (Math.floor(Math.random() * 7) - 2)));
+  const delta5m = Math.floor(Math.random() * 9) - 4;
+  const payout5m = Math.max(30, Math.min(95, payout + delta5m));
   return { payout, payout5m };
 }
 
@@ -222,7 +306,7 @@ function generateInitialPayoutMap(
 ): Record<string, { payout: number; payout5m: number }> {
   const map: Record<string, { payout: number; payout5m: number }> = {};
   for (const p of pairs) {
-    map[p.id] = pickRandomPairPayout(p.isOtc);
+    map[p.id] = pickRandomPairPayout();
   }
   return map;
 }
@@ -403,13 +487,6 @@ function AppWorkspace() {
     return 2838.86;
   });
   const [demoBalance, setDemoBalance] = useState<number>(4913.75);
-  const [liveCycleBaseline, setLiveCycleBaseline] = useState<{
-    cycleIndex: number;
-    startBalance: number;
-  }>(() => ({
-    cycleIndex: getDailyLeaderboardCycle(INITIAL_BOOT_UTC_MS, settings.timezoneOffsetMin).cycleIndex,
-    startBalance: liveBalance,
-  }));
   const [balanceHidden, setBalanceHidden] = useState<boolean>(false);
   const [dailyLossLimit, setDailyLossLimit] = useState<number | null>(null);
   const [dailyNetLoss, setDailyNetLoss] = useState<number>(0);
@@ -464,6 +541,27 @@ function AppWorkspace() {
     return null;
   });
   const [vipGateTarget, setVipGateTarget] = useState<'members' | 'indicators' | null>(null);
+  const [trustedVipDevice, setTrustedVipDevice] = useState<TrustedVipDeviceRecord | null>(() =>
+    loadTrustedVipDevice()
+  );
+  const [vipAccessSession, setVipAccessSession] = useState<VipAccessSession | null>(null);
+  const [vipAccessGateOpen, setVipAccessGateOpen] = useState(false);
+  const [vipAccessDemoCode, setVipAccessDemoCode] = useState<string | null>(null);
+  const [vipAccessNotifVisible, setVipAccessNotifVisible] = useState(false);
+  const vipAccessNotifTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.removeItem('qx_vip_access_verified_v1');
+    } catch {
+      // Ignore storage error
+    }
+    return () => {
+      if (vipAccessNotifTimerRef.current !== null) {
+        window.clearTimeout(vipAccessNotifTimerRef.current);
+      }
+    };
+  }, []);
   const [vipIndicatorConfig, setVipIndicatorConfig] = useState<VipIndicatorConfig>(() => {
     try {
       const raw = localStorage.getItem('qx_vip_indicator_config_v1');
@@ -602,6 +700,200 @@ function AppWorkspace() {
     }
   }, [accountProfile]);
 
+  // Admin VIP Access: Managed Active Users & Per-User Controls
+  const [activeManagedUserId, setActiveManagedUserId] = useState<string>('current-session-user');
+  const [managedUsers, setManagedUsers] = useState<ManagedUserRecord[]>(() => {
+    const defaultSessionUser: ManagedUserRecord = {
+      id: 'current-session-user',
+      uid: '91973015',
+      nickname: '#91973015',
+      email: 'quotexpro@support.mail',
+      firstName: '',
+      lastName: '',
+      dob: '',
+      country: 'Bangladesh',
+      address: '',
+      avatarUrl: null,
+      liveBalance: 2838.86,
+      demoBalance: 4913.75,
+      currency: 'USD',
+      isOnline: true,
+      lastSeenLabel: 'Active session',
+      licenseKey: null,
+      vipIndicatorsEnabled: true,
+      vipMembersEnabled: true,
+      reminderMessage: null,
+      lockState: null,
+      isClosed: false,
+      closedReason: '',
+      closedAtMs: null,
+      isCurrentSession: true,
+    };
+    try {
+      const raw = localStorage.getItem('qx_vip_managed_users_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as ManagedUserRecord[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const hasSession = parsed.some((u) => u.id === 'current-session-user');
+          return hasSession ? parsed : [defaultSessionUser, ...parsed];
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return [defaultSessionUser, ...createInitialDemoUsers()];
+  });
+
+  const [previewClosedUser, setPreviewClosedUser] = useState<ManagedUserRecord | null>(null);
+  const [dismissedReminderId, setDismissedReminderId] = useState<string | null>(null);
+  const [adminVipNotice, setAdminVipNotice] = useState<string | null>(null);
+  const adminVipNoticeTimerRef = useRef<number | null>(null);
+
+  const showAdminVipNotice = useCallback((msg: string) => {
+    setAdminVipNotice(msg);
+    if (adminVipNoticeTimerRef.current !== null) {
+      window.clearTimeout(adminVipNoticeTimerRef.current);
+    }
+    adminVipNoticeTimerRef.current = window.setTimeout(() => {
+      setAdminVipNotice(null);
+      adminVipNoticeTimerRef.current = null;
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (adminVipNoticeTimerRef.current !== null) {
+        window.clearTimeout(adminVipNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const syncedManagedUsers = useMemo(() => {
+    const activeLicense = vipIndicatorsLicenseKey ?? vipLicenseKey ?? null;
+    return managedUsers.map((user) => {
+      if (user.id !== activeManagedUserId) return user;
+      return {
+        ...user,
+        nickname: accountProfile.nickname.trim() || `#${user.uid}`,
+        firstName: accountProfile.firstName,
+        lastName: accountProfile.lastName,
+        dob: accountProfile.dob,
+        country: accountProfile.country || user.country,
+        address: accountProfile.address,
+        avatarUrl: accountProfile.avatarUrl,
+        liveBalance,
+        demoBalance,
+        currency: accountCurrency,
+        licenseKey: activeLicense ?? user.licenseKey,
+        isOnline: !user.isClosed,
+        lastSeenLabel: user.isClosed ? 'Closed' : 'Active session',
+        isCurrentSession: true,
+      };
+    });
+  }, [
+    managedUsers,
+    activeManagedUserId,
+    accountProfile,
+    liveBalance,
+    demoBalance,
+    accountCurrency,
+    vipIndicatorsLicenseKey,
+    vipLicenseKey,
+  ]);
+
+  const currentActiveUser = useMemo(
+    () =>
+      syncedManagedUsers.find((u) => u.id === activeManagedUserId) ??
+      syncedManagedUsers[0] ??
+      null,
+    [syncedManagedUsers, activeManagedUserId]
+  );
+
+  const activeAccountEmail = currentActiveUser?.email ?? 'quotexpro@support.mail';
+  const activeAccountId = currentActiveUser?.uid ?? '91973015';
+  const effectiveVipIndicatorsAllowed = currentActiveUser?.vipIndicatorsEnabled ?? true;
+  const effectiveVipMembersAllowed = currentActiveUser?.vipMembersEnabled ?? true;
+
+  const handleUpdateManagedUser = useCallback(
+    (userId: string, updater: (prev: ManagedUserRecord) => ManagedUserRecord) => {
+      let updatedTarget: ManagedUserRecord | null = null;
+      setManagedUsers((prev) => {
+        const nextList = prev.map((u) => {
+          if (u.id !== userId) return u;
+          const next = updater(u);
+          updatedTarget = next;
+          return next;
+        });
+        try {
+          localStorage.setItem('qx_vip_managed_users_v1', JSON.stringify(nextList));
+        } catch {
+          // Ignore storage error
+        }
+        return nextList;
+      });
+
+      if (userId === activeManagedUserId && updatedTarget) {
+        const nextUser = updatedTarget as ManagedUserRecord;
+        if (nextUser.reminderMessage?.id) {
+          setDismissedReminderId((cur) =>
+            cur === nextUser.reminderMessage?.id ? cur : null
+          );
+        }
+        if (!nextUser.vipIndicatorsEnabled) {
+          setVipIndicatorConfig((prevCfg) => {
+            if (!prevCfg.enabled) return prevCfg;
+            const disabledCfg = { ...prevCfg, enabled: false };
+            try {
+              localStorage.setItem('qx_vip_indicator_config_v1', JSON.stringify(disabledCfg));
+            } catch {
+              // Ignore storage error
+            }
+            return disabledCfg;
+          });
+          setActiveSidebarSection((cur) => (cur === 'vipIndicators' ? 'trade' : cur));
+        }
+        if (!nextUser.vipMembersEnabled) {
+          setActiveSidebarSection((cur) => (cur === 'vipMembers' ? 'trade' : cur));
+        }
+      }
+    },
+    [activeManagedUserId]
+  );
+
+  const handleSwitchManagedLogin = useCallback(
+    (user: ManagedUserRecord) => {
+      setActiveManagedUserId(user.id);
+      setAccountProfile((prev) => ({
+        ...prev,
+        nickname: user.nickname || `#${user.uid}`,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        dob: user.dob,
+        country: user.country,
+        address: user.address,
+        avatarUrl: user.avatarUrl,
+      }));
+      setLiveBalance(user.liveBalance);
+      setDemoBalance(user.demoBalance);
+      setAccountCurrency(user.currency);
+      setManagedUsers((prev) => {
+        const next = prev.map((u) => ({
+          ...u,
+          isCurrentSession: u.id === user.id,
+        }));
+        try {
+          localStorage.setItem('qx_vip_managed_users_v1', JSON.stringify(next));
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+      setPreviewClosedUser(null);
+      setDismissedReminderId(null);
+    },
+    []
+  );
+
   // Shared Firebase Leaderboard & Auth State
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid ?? null);
   const [authEmail, setAuthEmail] = useState<string | null>(() => auth.currentUser?.email ?? null);
@@ -617,6 +909,49 @@ function AppWorkspace() {
     }
     return null;
   });
+
+  const [personalLeaderboardResetAtMs, setPersonalLeaderboardResetAtMs] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('qx_lb_manual_reset_at_v1');
+      if (raw) {
+        const num = Number(raw);
+        if (!Number.isNaN(num) && num > 0) return num;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return 0;
+  });
+  const [localGlobalRefreshAtMs, setLocalGlobalRefreshAtMs] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('qx_lb_global_refresh_at_v1');
+      if (raw) {
+        const num = Number(raw);
+        if (!Number.isNaN(num) && num > 0) return num;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return 0;
+  });
+  const [localGlobalRefreshNonce, setLocalGlobalRefreshNonce] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('qx_lb_manual_seed_v1');
+      if (raw) {
+        const num = Number(raw);
+        if (!Number.isNaN(num) && num >= 0) return num;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return 0;
+  });
+
+  const { cycleIndex: currentLbCycleIndex, cycleStartMs: currentLbCycleStartMs } = useMemo(
+    () => getDailyLeaderboardCycle(utcNowMs, settings.timezoneOffsetMin),
+    [utcNowMs, settings.timezoneOffsetMin]
+  );
+  const lastLbCycleIndexRef = useRef<number>(currentLbCycleIndex);
 
   useEffect(() => {
     const unsubAuth = subscribeAuthUser((u) => {
@@ -635,21 +970,175 @@ function AppWorkspace() {
     };
   }, []);
 
+  const latestCloudGlobalRefresh = useMemo(() => {
+    let maxAtMs = 0;
+    let nonce = 0;
+    for (const ov of firestoreOverrides) {
+      if (
+        ov.accountUid === GLOBAL_REFRESH_ACCOUNT_MARKER &&
+        typeof ov.updatedAtMs === 'number' &&
+        ov.updatedAtMs >= currentLbCycleStartMs &&
+        ov.updatedAtMs >= maxAtMs
+      ) {
+        maxAtMs = ov.updatedAtMs;
+        const parsed = parseInt(ov.displayName.replace('GLOBAL_REFRESH_', ''), 10);
+        if (!Number.isNaN(parsed) && parsed > 0) {
+          nonce = Math.max(nonce, parsed);
+        }
+      }
+    }
+    return { updatedAtMs: maxAtMs, nonce };
+  }, [firestoreOverrides, currentLbCycleStartMs]);
+
+  // Latch cloud-broadcast All Refresh timestamps locally so subsequent overrides don't erase the cutoff
+  useEffect(() => {
+    if (
+      latestCloudGlobalRefresh.updatedAtMs > 0 &&
+      Math.abs(latestCloudGlobalRefresh.updatedAtMs - localGlobalRefreshAtMs) > 500 &&
+      latestCloudGlobalRefresh.nonce >= localGlobalRefreshNonce
+    ) {
+      setLocalGlobalRefreshAtMs(latestCloudGlobalRefresh.updatedAtMs);
+      try {
+        localStorage.setItem(
+          'qx_lb_global_refresh_at_v1',
+          String(latestCloudGlobalRefresh.updatedAtMs)
+        );
+      } catch {
+        // Ignore storage error
+      }
+    }
+    if (latestCloudGlobalRefresh.nonce > localGlobalRefreshNonce) {
+      setLocalGlobalRefreshNonce(latestCloudGlobalRefresh.nonce);
+      try {
+        localStorage.setItem('qx_lb_manual_seed_v1', String(latestCloudGlobalRefresh.nonce));
+      } catch {
+        // Ignore storage error
+      }
+    }
+  }, [latestCloudGlobalRefresh, localGlobalRefreshAtMs, localGlobalRefreshNonce]);
+
+  const effectiveGlobalRefreshAtMs = useMemo(
+    () =>
+      Math.max(
+        localGlobalRefreshAtMs >= currentLbCycleStartMs ? localGlobalRefreshAtMs : 0,
+        latestCloudGlobalRefresh.updatedAtMs
+      ),
+    [localGlobalRefreshAtMs, currentLbCycleStartMs, latestCloudGlobalRefresh.updatedAtMs]
+  );
+
+  const effectiveGlobalRefreshNonce = useMemo(
+    () => Math.max(localGlobalRefreshNonce, latestCloudGlobalRefresh.nonce),
+    [localGlobalRefreshNonce, latestCloudGlobalRefresh.nonce]
+  );
+
+  const effectiveOverrideCutoffMs = Math.max(currentLbCycleStartMs, effectiveGlobalRefreshAtMs);
+
+  // At 06:00 AM daily cycle rollover, expire & clean up any Admin/VIP overrides and manual refresh offsets
+  useEffect(() => {
+    if (lastLbCycleIndexRef.current !== currentLbCycleIndex) {
+      lastLbCycleIndexRef.current = currentLbCycleIndex;
+      setDailyNetLoss(0);
+      setLocalGlobalRefreshNonce(0);
+      try {
+        localStorage.removeItem('qx_lb_manual_seed_v1');
+      } catch {
+        // Ignore storage error
+      }
+    }
+    if (
+      personalLeaderboardResetAtMs > 0 &&
+      personalLeaderboardResetAtMs < currentLbCycleStartMs
+    ) {
+      setPersonalLeaderboardResetAtMs(0);
+      try {
+        localStorage.removeItem('qx_lb_manual_reset_at_v1');
+      } catch {
+        // Ignore storage error
+      }
+    }
+    if (localGlobalRefreshAtMs > 0 && localGlobalRefreshAtMs < currentLbCycleStartMs) {
+      setLocalGlobalRefreshAtMs(0);
+      setLocalGlobalRefreshNonce(0);
+      try {
+        localStorage.removeItem('qx_lb_global_refresh_at_v1');
+        localStorage.removeItem('qx_lb_manual_seed_v1');
+      } catch {
+        // Ignore storage error
+      }
+    }
+    if (
+      localVipOverride &&
+      (!localVipOverride.updatedAtMs || localVipOverride.updatedAtMs < effectiveOverrideCutoffMs)
+    ) {
+      setLocalVipOverride(null);
+      try {
+        localStorage.removeItem('qx_vip_leaderboard_local_v1');
+      } catch {
+        // Ignore storage error
+      }
+    }
+    if (auth.currentUser && authUid) {
+      const expiredMine = firestoreOverrides.find(
+        (ov) =>
+          ov.ownerUid === authUid &&
+          ov.accountUid !== GLOBAL_REFRESH_ACCOUNT_MARKER &&
+          (!ov.updatedAtMs || ov.updatedAtMs < currentLbCycleStartMs)
+      );
+      if (expiredMine) {
+        void deletePublicLeaderboardOverride().catch(() => {
+          // Non-blocking cleanup
+        });
+      }
+    }
+  }, [
+    currentLbCycleIndex,
+    currentLbCycleStartMs,
+    effectiveOverrideCutoffMs,
+    personalLeaderboardResetAtMs,
+    localGlobalRefreshAtMs,
+    localVipOverride,
+    firestoreOverrides,
+    authUid,
+  ]);
+
+  const activeFirestoreOverrides = useMemo(
+    () =>
+      firestoreOverrides.filter(
+        (ov) =>
+          ov.accountUid !== GLOBAL_REFRESH_ACCOUNT_MARKER &&
+          typeof ov.updatedAtMs === 'number' &&
+          ov.updatedAtMs >= effectiveOverrideCutoffMs
+      ),
+    [firestoreOverrides, effectiveOverrideCutoffMs]
+  );
+
+  const activeLocalVipOverride = useMemo(() => {
+    if (
+      localVipOverride &&
+      localVipOverride.accountUid !== GLOBAL_REFRESH_ACCOUNT_MARKER &&
+      typeof localVipOverride.updatedAtMs === 'number' &&
+      localVipOverride.updatedAtMs >= effectiveOverrideCutoffMs
+    ) {
+      return localVipOverride;
+    }
+    return null;
+  }, [localVipOverride, effectiveOverrideCutoffMs]);
+
   const mergedVipOverrides = useMemo(() => {
-    if (!localVipOverride) return firestoreOverrides;
+    if (!activeLocalVipOverride) return activeFirestoreOverrides;
     const hasCloudMine = Boolean(
-      authUid && firestoreOverrides.some((ov) => ov.ownerUid === authUid)
+      authUid && activeFirestoreOverrides.some((ov) => ov.ownerUid === authUid)
     );
-    if (hasCloudMine) return firestoreOverrides;
-    return [localVipOverride, ...firestoreOverrides];
-  }, [firestoreOverrides, localVipOverride, authUid]);
+    if (hasCloudMine) return activeFirestoreOverrides;
+    return [activeLocalVipOverride, ...activeFirestoreOverrides];
+  }, [activeFirestoreOverrides, activeLocalVipOverride, authUid]);
 
   const mySavedLeaderboardOverride = useMemo(() => {
     const cloudMine = authUid
-      ? firestoreOverrides.find((ov) => ov.ownerUid === authUid)
+      ? activeFirestoreOverrides.find((ov) => ov.ownerUid === authUid)
       : undefined;
-    return cloudMine ?? localVipOverride;
-  }, [firestoreOverrides, localVipOverride, authUid]);
+    return cloudMine ?? activeLocalVipOverride;
+  }, [activeFirestoreOverrides, activeLocalVipOverride, authUid]);
 
   const handleSaveProfile = useCallback(
     (nextProfile: AccountProfileState) => {
@@ -806,10 +1295,17 @@ function AppWorkspace() {
     [accountProfile.nickname, accountProfile.avatarUrl]
   );
 
-  const handleResetVipLeaderboard = useCallback(async () => {
+  const handleResetPersonalLeaderboard = useCallback(async () => {
     setLocalVipOverride(null);
     try {
       localStorage.removeItem('qx_vip_leaderboard_local_v1');
+    } catch {
+      // Ignore storage error
+    }
+    const nowMs = getOfficialUtcNow();
+    setPersonalLeaderboardResetAtMs(nowMs);
+    try {
+      localStorage.setItem('qx_lb_manual_reset_at_v1', String(nowMs));
     } catch {
       // Ignore storage error
     }
@@ -822,8 +1318,48 @@ function AppWorkspace() {
     }
   }, []);
 
+  const handleRefreshAllLeaderboard = useCallback(async (): Promise<{
+    status: 'synced' | 'local';
+    message?: string;
+  }> => {
+    setLocalVipOverride(null);
+    setPersonalLeaderboardResetAtMs(0);
+    const nowMs = getOfficialUtcNow();
+    setLocalGlobalRefreshAtMs(nowMs);
+    const nextNonce = effectiveGlobalRefreshNonce + 1;
+    setLocalGlobalRefreshNonce(nextNonce);
+    try {
+      localStorage.removeItem('qx_vip_leaderboard_local_v1');
+      localStorage.removeItem('qx_lb_manual_reset_at_v1');
+      localStorage.setItem('qx_lb_global_refresh_at_v1', String(nowMs));
+      localStorage.setItem('qx_lb_manual_seed_v1', String(nextNonce));
+    } catch {
+      // Ignore storage error
+    }
+
+    if (auth.currentUser) {
+      try {
+        await publishGlobalLeaderboardRefreshSignal(nextNonce);
+        return { status: 'synced' };
+      } catch {
+        return {
+          status: 'local',
+          message:
+            'Refreshed all rankings locally. Connect Google above to broadcast to all online website users.',
+        };
+      }
+    }
+
+    return {
+      status: 'local',
+      message:
+        'All leaderboard rankings refreshed on this device. Connect Google above to broadcast to all active website users.',
+    };
+  }, [effectiveGlobalRefreshNonce]);
+
   const [timeframe, setTimeframe] = useState<TimeframeKey>('1m');
   const [chartStyle, setChartStyle] = useState<ChartStyle>('candles');
+  const [hoveredTradeDirection, setHoveredTradeDirection] = useState<'buy' | 'sell' | null>(null);
   const [drawingTool, setDrawingTool] = useState<DrawingTool>('none');
   const [drawings, setDrawings] = useState<ChartDrawing[]>([]);
   const [indicatorsList, setIndicatorsList] = useState<ChartIndicator[]>([]);
@@ -841,7 +1377,28 @@ function AppWorkspace() {
   const [timeAsClock, setTimeAsClock] = useState<boolean>(true);
   const [investment, setInvestment] = useState<number>(50);
   const [pendingTrade, setPendingTrade] = useState<boolean>(false);
-  const [trades, setTrades] = useState<TradeOrder[]>(() => INITIAL_SEEDED_TRADES);
+  const [trades, setTrades] = useState<TradeOrder[]>(() => {
+    try {
+      const raw = localStorage.getItem('qx_user_trades_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as TradeOrder[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return INITIAL_SEEDED_TRADES;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('qx_user_trades_v1', JSON.stringify(trades.slice(0, 250)));
+    } catch {
+      // Ignore storage error
+    }
+  }, [trades]);
   const [alerts, setAlerts] = useState<Array<{ id: string; symbol: string; price: number }>>([]);
   const [modal, setModal] = useState<ActiveModal>(null);
 
@@ -849,19 +1406,19 @@ function AppWorkspace() {
     Record<string, { payout: number; payout5m: number }>
   >(() => generateInitialPayoutMap(ASSET_PAIRS));
 
-  // Automatically update random payout percentages periodically across pairs
+  // Gradually & naturally update random payout percentages after long intervals (30% min - 95% max)
   useEffect(() => {
     const timer = window.setInterval(() => {
       setPairPayoutMap((prev) => {
         const next = { ...prev };
         for (const p of ASSET_PAIRS) {
-          if (Math.random() < 0.38) {
-            next[p.id] = pickRandomPairPayout(p.isOtc);
+          if (Math.random() < 0.18) {
+            next[p.id] = pickRandomPairPayout(prev[p.id]);
           }
         }
         return next;
       });
-    }, 15_000);
+    }, 90_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -882,8 +1439,8 @@ function AppWorkspace() {
         const basePayout5m = dyn ? dyn.payout5m : p.payout5m;
         return {
           ...p,
-          payout: Math.min(99, basePayout + liveVipBonus),
-          payout5m: Math.min(99, basePayout5m + liveVipBonus),
+          payout: Math.max(30, Math.min(95, basePayout + liveVipBonus)),
+          payout5m: Math.max(30, Math.min(95, basePayout5m + liveVipBonus)),
         };
       }),
     [pairPayoutMap, liveVipBonus]
@@ -1118,8 +1675,6 @@ function AppWorkspace() {
   const liveTargetPriceRef = useRef<number>(289.647);
   const candlesMapRef = useRef(candlesMap);
   candlesMapRef.current = candlesMap;
-  const liveBalanceRef = useRef(liveBalance);
-  liveBalanceRef.current = liveBalance;
 
   // Sync displayPrice & initialize sim when switching pair or timeframe
   useEffect(() => {
@@ -1635,14 +2190,6 @@ function AppWorkspace() {
       const now = getOfficialUtcNow();
       setUtcNowMs(now);
 
-      // Daily 06:00 AM -> 06:00 AM local timezone leaderboard cycle roll check
-      const curCycle = getDailyLeaderboardCycle(now, settings.timezoneOffsetMin).cycleIndex;
-      setLiveCycleBaseline((prev) =>
-        prev.cycleIndex === curCycle
-          ? prev
-          : { cycleIndex: curCycle, startBalance: liveBalanceRef.current }
-      );
-
       const curSignals = getAutoSignalsAtTime(now, ASSET_PAIRS);
       const activeSignalByPair = new Map<string, AutoSignalItem>();
       for (const s of curSignals) {
@@ -1912,15 +2459,25 @@ function AppWorkspace() {
           const settlePrice =
             tr.pairId === activePair.id
               ? displayPrice
-              : trList?.[trList.length - 1]?.close ?? tr.entryPrice;
+              : trList?.[trList.length - 1]?.close ??
+                tr.priceHistory?.[tr.priceHistory.length - 1] ??
+                tr.entryPrice;
           const won =
             (tr.direction === 'buy' && settlePrice > tr.entryPrice) ||
             (tr.direction === 'sell' && settlePrice < tr.entryPrice);
           const draw = settlePrice === tr.entryPrice;
-          const profit = won ? tr.amount * (tr.payoutRate / 100) : draw ? 0 : -tr.amount;
-          const returnAmount = won ? tr.amount + profit : draw ? tr.amount : 0;
+          const profit = won
+            ? Number((tr.amount * (tr.payoutRate / 100)).toFixed(2))
+            : draw
+            ? 0
+            : Number((-tr.amount).toFixed(2));
+          const returnAmount = won
+            ? Number((tr.amount + profit).toFixed(2))
+            : draw
+            ? tr.amount
+            : 0;
 
-          const tradeMode = tr.accountMode ?? accountMode;
+          const tradeMode = tr.accountMode ?? 'live';
           if (returnAmount > 0) {
             if (tradeMode === 'live') {
               setLiveBalance((b) => Number((b + returnAmount).toFixed(2)));
@@ -1944,7 +2501,7 @@ function AppWorkspace() {
       });
       return changed ? next : prev;
     });
-  }, [utcNowMs, displayPrice, accountMode, activePair.id, candlesMap]);
+  }, [utcNowMs, displayPrice, activePair.id, candlesMap]);
 
   const activeCandles = candlesMap[activePair.id] ?? [];
   const effectiveDisplayPrice =
@@ -1974,10 +2531,6 @@ function AppWorkspace() {
     if (targetCurrency === accountCurrency) return;
     const rate = getExchangeRate(accountCurrency, targetCurrency);
     setLiveBalance((b) => Number((b * rate * 0.97).toFixed(2)));
-    setLiveCycleBaseline((prev) => ({
-      ...prev,
-      startBalance: Number((prev.startBalance * rate * 0.97).toFixed(2)),
-    }));
     setDemoBalance((b) => Number((b * rate).toFixed(2)));
     setInvestment((inv) => clampTradeAmount(inv * rate));
     setDailyLossLimit((lim) => (lim !== null ? Number((lim * rate).toFixed(2)) : null));
@@ -2197,9 +2750,22 @@ function AppWorkspace() {
     }
   };
 
-  const ordersList = trades.filter((t) => t.status === 'pending');
-  const tradesList = trades.filter((t) => t.status !== 'pending');
-  const openTradesList = trades.filter((t) => t.status === 'open');
+  const activeModeTrades = useMemo(
+    () => trades.filter((t) => (t.accountMode ?? 'live') === accountMode),
+    [trades, accountMode]
+  );
+  const ordersList = useMemo(
+    () => activeModeTrades.filter((t) => t.status === 'pending'),
+    [activeModeTrades]
+  );
+  const tradesList = useMemo(
+    () => activeModeTrades.filter((t) => t.status !== 'pending'),
+    [activeModeTrades]
+  );
+  const openTradesList = useMemo(
+    () => activeModeTrades.filter((t) => t.status === 'open'),
+    [activeModeTrades]
+  );
   const pairLivePrices = useMemo(() => {
     const map: Record<string, number> = {};
     for (const tab of openTabs) {
@@ -2212,8 +2778,10 @@ function AppWorkspace() {
     }
     return map;
   }, [openTabs, activePair.id, effectiveDisplayPrice, candlesMap]);
-  const liveOnlyTrades = trades.filter((t) => (t.accountMode ?? 'live') === 'live');
-  const liveBalanceDelta = Number((liveBalance - liveCycleBaseline.startBalance).toFixed(2));
+  const liveOnlyTrades = useMemo(
+    () => trades.filter((t) => (t.accountMode ?? 'live') === 'live'),
+    [trades]
+  );
 
   const handleToggleAccountMode = (nextMode: AccountMode) => {
     if (nextMode === accountMode) return;
@@ -2243,6 +2811,10 @@ function AppWorkspace() {
       return;
     }
     if (sec === 'vipMembers') {
+      if (!effectiveVipMembersAllowed) {
+        showAdminVipNotice('VIP Members access is disabled for your account by Admin.');
+        return;
+      }
       if (vipLicenseKey) {
         if (activeSidebarSection !== 'vipMembers') {
           triggerLoading(460);
@@ -2254,6 +2826,10 @@ function AppWorkspace() {
       return;
     }
     if (sec === 'vipIndicators') {
+      if (!effectiveVipIndicatorsAllowed) {
+        showAdminVipNotice('VIP Indicators access is disabled for your account by Admin.');
+        return;
+      }
       if (vipIndicatorsLicenseKey) {
         if (activeSidebarSection !== 'vipIndicators') {
           triggerLoading(460);
@@ -2261,6 +2837,17 @@ function AppWorkspace() {
         setActiveSidebarSection('vipIndicators');
       } else {
         setVipGateTarget('indicators');
+      }
+      return;
+    }
+    if (sec === 'vipAccess') {
+      if (vipAccessSession) {
+        if (activeSidebarSection !== 'vipAccess') {
+          triggerLoading(460);
+        }
+        setActiveSidebarSection('vipAccess');
+      } else {
+        setVipAccessGateOpen(true);
       }
       return;
     }
@@ -2406,7 +2993,8 @@ function AppWorkspace() {
     activeSidebarSection === 'market' ||
     activeSidebarSection === 'analytics' ||
     activeSidebarSection === 'vipIndicators' ||
-    activeSidebarSection === 'vipMembers';
+    activeSidebarSection === 'vipMembers' ||
+    activeSidebarSection === 'vipAccess';
 
   return (
     <div
@@ -2426,8 +3014,8 @@ function AppWorkspace() {
         balanceHidden={balanceHidden}
         dailyLossLimit={dailyLossLimit}
         dailyNetLoss={dailyNetLoss}
-        accountEmail="quotexpro@support.mail"
-        accountId="91973015"
+        accountEmail={activeAccountEmail}
+        accountId={activeAccountId}
         unreadNotifications={unreadNotifications}
         alerts={alerts}
         onToggleAccountMode={handleToggleAccountMode}
@@ -2452,6 +3040,7 @@ function AppWorkspace() {
         onOpenMyAccount={() => handleSidebarSelect('account')}
         onOpenVipIndicators={() => handleSidebarSelect('vipIndicators')}
         onOpenVipMembers={() => handleSidebarSelect('vipMembers')}
+        onOpenVipAccess={() => handleSidebarSelect('vipAccess')}
         onOpenLogout={() => setModal({ type: 'logout' })}
         onClearNotifications={() => setUnreadNotifications(0)}
         onDecrementNotification={() => setUnreadNotifications((n) => Math.max(0, n - 1))}
@@ -2576,9 +3165,11 @@ function AppWorkspace() {
             userAvatarUrl={accountProfile.avatarUrl}
             currencySymbol={currencyCfg.symbol}
             liveCycleTrades={liveOnlyTrades}
-            liveBalanceDelta={liveBalanceDelta}
             vipLeaderboardOverrides={mergedVipOverrides}
             currentAuthUid={authUid}
+            personalResetAtMs={personalLeaderboardResetAtMs}
+            globalRefreshAtMs={effectiveGlobalRefreshAtMs}
+            leaderboardRefreshNonce={effectiveGlobalRefreshNonce}
             onClose={() => setActiveSidebarSection('trade')}
             onOpenAnalytics={() => handleSidebarSelect('analytics')}
             onExecuteSignal={handleExecuteSignal}
@@ -2620,8 +3211,8 @@ function AppWorkspace() {
 
               {activeSidebarSection === 'account' && (
                 <AccountPage
-                  accountEmail="quotexpro@support.mail"
-                  accountId="91973015"
+                  accountEmail={activeAccountEmail}
+                  accountId={activeAccountId}
                   accountCurrency={accountCurrency}
                   currencySymbol={currencyCfg.symbol}
                   liveBalance={liveBalance}
@@ -2648,8 +3239,8 @@ function AppWorkspace() {
 
               {activeSidebarSection === 'analytics' && (
                 <AnalyticsPage
-                  accountEmail="quotexpro@support.mail"
-                  accountId="91973015"
+                  accountEmail={activeAccountEmail}
+                  accountId={activeAccountId}
                   accountCurrency={accountCurrency}
                   currencySymbol={currencyCfg.symbol}
                   liveBalance={liveBalance}
@@ -2665,10 +3256,12 @@ function AppWorkspace() {
                 />
               )}
 
-              {activeSidebarSection === 'vipIndicators' && vipIndicatorsLicenseKey && (
+              {activeSidebarSection === 'vipIndicators' &&
+                vipIndicatorsLicenseKey &&
+                effectiveVipIndicatorsAllowed && (
                 <VipIndicatorsPage
-                  accountEmail="quotexpro@support.mail"
-                  accountId="91973015"
+                  accountEmail={activeAccountEmail}
+                  accountId={activeAccountId}
                   profile={accountProfile}
                   licenseKey={vipIndicatorsLicenseKey}
                   activePairSymbol={activePair.symbol}
@@ -2744,10 +3337,12 @@ function AppWorkspace() {
                 />
               )}
 
-              {activeSidebarSection === 'vipMembers' && vipLicenseKey && (
+              {activeSidebarSection === 'vipMembers' &&
+                vipLicenseKey &&
+                effectiveVipMembersAllowed && (
                 <VipMembersPage
-                  accountEmail="quotexpro@support.mail"
-                  accountId="91973015"
+                  accountEmail={activeAccountEmail}
+                  accountId={activeAccountId}
                   accountMode={accountMode}
                   accountCurrency={accountCurrency}
                   liveBalance={liveBalance}
@@ -2760,10 +3355,6 @@ function AppWorkspace() {
                   onSaveLiveBalance={(nextBal) => {
                     setLiveBalance(nextBal);
                     setAccountMode('live');
-                    setLiveCycleBaseline((prev) => ({
-                      ...prev,
-                      startBalance: nextBal,
-                    }));
                     try {
                       localStorage.setItem('qx_live_balance_v1', String(nextBal));
                       localStorage.setItem('qx_account_mode_v1', 'live');
@@ -2772,9 +3363,25 @@ function AppWorkspace() {
                     }
                   }}
                   onSaveLeaderboardSettings={handleSaveVipLeaderboard}
-                  onResetLeaderboardSettings={handleResetVipLeaderboard}
+                  onResetPersonalLeaderboard={handleResetPersonalLeaderboard}
+                  onRefreshAllLeaderboard={handleRefreshAllLeaderboard}
                   onSwitchToLive={() => setAccountMode('live')}
                   onOpenMyAccount={() => handleSidebarSelect('account')}
+                  onBackToTrade={() => handleSidebarSelect('trade')}
+                />
+              )}
+
+              {activeSidebarSection === 'vipAccess' && vipAccessSession && (
+                <VipAccessPage
+                  session={vipAccessSession}
+                  accountEmail={activeAccountEmail}
+                  accountId={activeAccountId}
+                  accountCurrency={accountCurrency}
+                  profile={accountProfile}
+                  managedUsers={syncedManagedUsers}
+                  utcNowMs={utcNowMs}
+                  onUpdateUser={handleUpdateManagedUser}
+                  onPreviewClosedUser={(u) => setPreviewClosedUser(u)}
                   onBackToTrade={() => handleSidebarSelect('trade')}
                 />
               )}
@@ -2869,7 +3476,7 @@ function AppWorkspace() {
               indicatorsPanelOpen={chartToolPanel === 'indicators'}
               placementRequest={placementRequest}
               activeTrades={tradesList}
-              mobileTradesCount={trades.length}
+              mobileTradesCount={activeModeTrades.length}
               onChangeTimeframe={handleTimeframeChange}
               onChangeChartStyle={setChartStyle}
               onSelectDrawingTool={setDrawingTool}
@@ -2906,8 +3513,14 @@ function AppWorkspace() {
               onOpenMobileOrders={() => setModal({ type: 'mobileOrders' })}
               onOpenTrader2026={() => setModal({ type: 'sidebar', section: 'trader2026' })}
               liveTargetPriceRef={liveTargetPriceRef}
-              vipIndicatorConfig={vipIndicatorConfig}
-              candleSignals={candleSignalsMap[activePair.id] ?? []}
+              vipIndicatorConfig={{
+                ...vipIndicatorConfig,
+                enabled: vipIndicatorConfig.enabled && effectiveVipIndicatorsAllowed,
+              }}
+              candleSignals={
+                effectiveVipIndicatorsAllowed ? candleSignalsMap[activePair.id] ?? [] : []
+              }
+              hoveredTradeDirection={hoveredTradeDirection}
               onAddAlert={(price) => {
                 setAlerts((prev) => [
                   {
@@ -2960,6 +3573,7 @@ function AppWorkspace() {
             onChangeInvestment={handleChangeInvestment}
             onTogglePending={() => setPendingTrade((v) => !v)}
             onPlaceTrade={handlePlaceTrade}
+            onHoverTradeDirection={setHoveredTradeDirection}
           />
 
           {/* Mobile Bottom Trade Ticket & 5-Icon Navigation (< 768px) */}
@@ -3019,7 +3633,7 @@ function AppWorkspace() {
         dailyLossLimit={dailyLossLimit}
         dailyNetLoss={dailyNetLoss}
         alerts={alerts}
-        trades={trades}
+        trades={activeModeTrades}
         onClose={() => {
           setModal(null);
         }}
@@ -3044,15 +3658,23 @@ function AppWorkspace() {
           try {
             localStorage.removeItem('qx_vip_members_verified_v1');
             localStorage.removeItem('qx_vip_indicators_verified_v1');
+            localStorage.removeItem('qx_vip_access_verified_v1');
           } catch {
             // Ignore storage error
           }
+          clearTrustedVipDevice();
+          setTrustedVipDevice(null);
           setVipLicenseKey(null);
           setVipIndicatorsLicenseKey(null);
+          setVipAccessSession(null);
           setVipGateTarget(null);
+          setVipAccessGateOpen(false);
+          setVipAccessNotifVisible(false);
+          setVipAccessDemoCode(null);
           if (
             activeSidebarSection === 'vipMembers' ||
-            activeSidebarSection === 'vipIndicators'
+            activeSidebarSection === 'vipIndicators' ||
+            activeSidebarSection === 'vipAccess'
           ) {
             setActiveSidebarSection('trade');
           }
@@ -3090,11 +3712,57 @@ function AppWorkspace() {
         }}
       />
 
+      {/* Admin VIP Access 2-Step Verification Modal */}
+      <VipAccessGateModal
+        open={vipAccessGateOpen}
+        trustedDevice={trustedVipDevice}
+        onClose={() => setVipAccessGateOpen(false)}
+        onGenerateDemoCode={(code) => {
+          if (vipAccessNotifTimerRef.current !== null) {
+            window.clearTimeout(vipAccessNotifTimerRef.current);
+          }
+          setVipAccessDemoCode(code);
+          setVipAccessNotifVisible(true);
+          if (!soundMutedRef.current) {
+            playVipAccessNotificationSound();
+          }
+          vipAccessNotifTimerRef.current = window.setTimeout(() => {
+            setVipAccessNotifVisible(false);
+            vipAccessNotifTimerRef.current = null;
+          }, 60_000);
+        }}
+        onClearDemoCode={() => {
+          if (vipAccessNotifTimerRef.current !== null) {
+            window.clearTimeout(vipAccessNotifTimerRef.current);
+            vipAccessNotifTimerRef.current = null;
+          }
+          setVipAccessNotifVisible(false);
+          setVipAccessDemoCode(null);
+        }}
+        onVerified={(session) => {
+          const savedDevice = saveTrustedVipDevice(session.email, session.licenseKey);
+          setTrustedVipDevice(savedDevice);
+          setVipAccessSession(session);
+          setVipAccessGateOpen(false);
+          triggerLoading(540);
+          window.setTimeout(() => {
+            setActiveSidebarSection('vipAccess');
+          }, 260);
+        }}
+      />
+
+      {/* Top Smooth Slide-Down Notification for 6-Digit Demo Code */}
+      <VipAccessNotificationBanner
+        visible={vipAccessNotifVisible}
+        code={vipAccessDemoCode}
+        onDismiss={() => setVipAccessNotifVisible(false)}
+      />
+
       {/* Top-Left Corner Navigation Drawer */}
       <NavigationDrawer
         open={menuDrawerOpen}
         activeSection={activeSidebarSection}
-        email="quotexpro@support.mail"
+        email={activeAccountEmail}
         onClose={() => setMenuDrawerOpen(false)}
         onSelectSection={handleSidebarSelect}
         onOpenDeposit={() => {
@@ -3115,6 +3783,72 @@ function AppWorkspace() {
           setModal({ type: 'about' });
         }}
         onLogout={() => setModal({ type: 'logout' })}
+      />
+
+      {/* Admin VIP Restriction Toast Banner */}
+      {adminVipNotice && (
+        <div className="fixed top-16 right-4 z-[142] max-w-[360px] px-4 py-3 rounded-[8px] bg-[#222738] border border-[#EC5543]/55 text-[#FF8C82] text-[12.5px] font-bold shadow-[0_16px_42px_rgba(0,0,0,0.65)]">
+          {adminVipNotice}
+        </div>
+      )}
+
+      {/* User-Side Center Reminder / Update Message Overlay */}
+      <UserReminderCenterOverlay
+        reminder={
+          currentActiveUser &&
+          !currentActiveUser.isClosed &&
+          activeSidebarSection !== 'vipAccess' &&
+          currentActiveUser.reminderMessage &&
+          currentActiveUser.reminderMessage.id !== dismissedReminderId
+            ? currentActiveUser.reminderMessage
+            : null
+        }
+        utcNowMs={utcNowMs}
+        onDismiss={() => {
+          if (currentActiveUser?.reminderMessage?.id) {
+            setDismissedReminderId(currentActiveUser.reminderMessage.id);
+          }
+        }}
+      />
+
+      {/* User-Side Timed Account Lock Overlay (Redirects to Telegram Support) */}
+      <UserAccountLockOverlay
+        lockState={
+          activeSidebarSection !== 'vipAccess' &&
+          !vipAccessGateOpen &&
+          !previewClosedUser &&
+          !currentActiveUser?.isClosed
+            ? currentActiveUser?.lockState ?? null
+            : null
+        }
+        utcNowMs={utcNowMs}
+        onOpenAdminGate={() => handleSidebarSelect('vipAccess')}
+      />
+
+      {/* Closed Account Login Block Gate (or Admin Preview) */}
+      <ClosedAccountLoginGate
+        open={
+          previewClosedUser !== null ||
+          (Boolean(currentActiveUser?.isClosed) &&
+            activeSidebarSection !== 'vipAccess' &&
+            !vipAccessGateOpen)
+        }
+        closedEmail={
+          previewClosedUser?.email ??
+          (currentActiveUser?.isClosed ? currentActiveUser.email : null)
+        }
+        closedReason={
+          previewClosedUser?.closedReason ??
+          (currentActiveUser?.isClosed ? currentActiveUser.closedReason : null)
+        }
+        managedUsers={syncedManagedUsers}
+        onLoginSuccess={handleSwitchManagedLogin}
+        onOpenAdminGate={() => {
+          setPreviewClosedUser(null);
+          handleSidebarSelect('vipAccess');
+        }}
+        isPreview={previewClosedUser !== null}
+        onClosePreview={() => setPreviewClosedUser(null)}
       />
 
       {/* 120 FPS Transparent Logo + Thin Blue Circular Loading Overlay */}

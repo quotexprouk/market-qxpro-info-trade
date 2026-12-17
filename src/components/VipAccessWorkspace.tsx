@@ -1,0 +1,2826 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Ban,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Copy,
+  Eye,
+  EyeOff,
+  ImagePlus,
+  KeyRound,
+  Lock,
+  Mail,
+  MessageSquarePlus,
+  Power,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+  Sliders,
+  Unlock,
+  UserCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  CurrencyCode,
+  ManagedUserRecord,
+  UserLockState,
+  UserReminderMessage,
+} from '../types/trading';
+import { getCurrencyConfig } from '../data/currencies';
+import { AccountProfileState } from './WorkspacePages';
+
+export const VIP_ACCESS_ADMIN_EMAILS = [
+  'quotex.pro_info@yahoo.com',
+  'market-qx-info@gmail.com',
+  'qx.noreply@quotex.com',
+] as const;
+
+export const VIP_ACCESS_VALID_PASSWORDS = [
+  '@trader_rifat_132',
+  'qxpro-Admin-access',
+  'main-VIP-Access',
+  'Access_for_VIP',
+  'quotex-Manage-VIP',
+  'Main_admin_Site',
+  'controL-ofVIP',
+  'quotex_VIP_Pro',
+  'VIP/Trader_nabil',
+  'VIP/Trader_rifat',
+] as const;
+
+export const VIP_TELEGRAM_SUPPORT_URL = 'https://t.me/Trader_rifat_132';
+export const VIP_OFFICIAL_SUPPORT_EMAIL = 'quotex.pro_info@yahoo.com';
+
+export interface VipAccessSession {
+  email: string;
+  licenseKey: string;
+  verifiedAt: number;
+}
+
+export function isValidVipAccessEmail(raw: string): boolean {
+  const normalized = raw.trim().toLowerCase();
+  return (VIP_ACCESS_ADMIN_EMAILS as readonly string[]).includes(normalized);
+}
+
+export function isValidVipAccessPassword(raw: string): boolean {
+  const normalized = raw.trim();
+  return (VIP_ACCESS_VALID_PASSWORDS as readonly string[]).includes(normalized);
+}
+
+export function generateSixDigitDemoCode(): string {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+export const VIP_ACCESS_TRUSTED_DEVICE_KEY = 'qx_vip_access_trusted_device_v1';
+
+export interface TrustedVipDeviceRecord {
+  trusted: boolean;
+  email: string;
+  licenseKey: string;
+  trustedAt: number;
+}
+
+export function loadTrustedVipDevice(): TrustedVipDeviceRecord | null {
+  try {
+    const raw = localStorage.getItem(VIP_ACCESS_TRUSTED_DEVICE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<TrustedVipDeviceRecord>;
+    if (
+      parsed.trusted === true &&
+      typeof parsed.email === 'string' &&
+      typeof parsed.licenseKey === 'string' &&
+      isValidVipAccessEmail(parsed.email) &&
+      isValidVipAccessPassword(parsed.licenseKey)
+    ) {
+      return {
+        trusted: true,
+        email: parsed.email.trim().toLowerCase(),
+        licenseKey: parsed.licenseKey.trim(),
+        trustedAt: typeof parsed.trustedAt === 'number' ? parsed.trustedAt : Date.now(),
+      };
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return null;
+}
+
+export function saveTrustedVipDevice(email: string, licenseKey: string): TrustedVipDeviceRecord {
+  const record: TrustedVipDeviceRecord = {
+    trusted: true,
+    email: email.trim().toLowerCase(),
+    licenseKey: licenseKey.trim(),
+    trustedAt: Date.now(),
+  };
+  try {
+    localStorage.setItem(VIP_ACCESS_TRUSTED_DEVICE_KEY, JSON.stringify(record));
+  } catch {
+    // Ignore storage error
+  }
+  return record;
+}
+
+export function clearTrustedVipDevice(): void {
+  try {
+    localStorage.removeItem(VIP_ACCESS_TRUSTED_DEVICE_KEY);
+  } catch {
+    // Ignore storage error
+  }
+}
+
+const VIP_LANG_STORAGE_KEY = 'qx_vip_workspace_lang_v1';
+
+function useVipAccessLang(): ['en' | 'bn', (next: 'en' | 'bn') => void] {
+  const [lang, setLangState] = useState<'en' | 'bn'>(() => {
+    try {
+      const saved = localStorage.getItem(VIP_LANG_STORAGE_KEY);
+      if (saved === 'bn' || saved === 'en') return saved;
+    } catch {
+      // Ignore storage error
+    }
+    return 'en';
+  });
+
+  const setLang = (next: 'en' | 'bn') => {
+    setLangState(next);
+    try {
+      localStorage.setItem(VIP_LANG_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  return [lang, setLang];
+}
+
+function formatCountdownMs(msRemaining: number): string {
+  const totalSec = Math.max(0, Math.ceil(msRemaining / 1000));
+  const days = Math.floor(totalSec / 86400);
+  const hrs = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (days > 0) {
+    return `${days}d ${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function createInitialDemoUsers(): ManagedUserRecord[] {
+  return [
+    {
+      id: 'demo-user-1',
+      uid: '84291044',
+      nickname: 'Arif_FX_Pro',
+      email: 'arif.trader99@gmail.com',
+      firstName: 'Ariful',
+      lastName: 'Islam',
+      dob: '1997-04-18',
+      country: 'Bangladesh',
+      address: 'Banani, Dhaka 1213',
+      avatarUrl: '/assets/icons/more/lb_zoro_avatar.png',
+      liveBalance: 12450.8,
+      demoBalance: 10000.0,
+      currency: 'USD',
+      isOnline: true,
+      lastSeenLabel: 'Online now',
+      licenseKey: 'QUOTEXVIP132',
+      vipIndicatorsEnabled: true,
+      vipMembersEnabled: true,
+      reminderMessage: null,
+      lockState: null,
+      isClosed: false,
+      closedReason: '',
+      closedAtMs: null,
+    },
+    {
+      id: 'demo-user-2',
+      uid: '77401829',
+      nickname: 'NabilScalper',
+      email: 'nabil.fx24@yahoo.com',
+      firstName: 'Nabil',
+      lastName: 'Hasan',
+      dob: '1999-09-12',
+      country: 'Bangladesh',
+      address: 'Agrabad, Chattogram',
+      avatarUrl: '/assets/icons/more/lb_tg_avatar.png',
+      liveBalance: 5840.25,
+      demoBalance: 8420.5,
+      currency: 'USD',
+      isOnline: true,
+      lastSeenLabel: 'Online now',
+      licenseKey: 'QUOTEXVIP017',
+      vipIndicatorsEnabled: true,
+      vipMembersEnabled: false,
+      reminderMessage: null,
+      lockState: null,
+      isClosed: false,
+      closedReason: '',
+      closedAtMs: null,
+    },
+    {
+      id: 'demo-user-3',
+      uid: '63918452',
+      nickname: 'RohanOptions',
+      email: 'rohan.kumar.trade@gmail.com',
+      firstName: 'Rohan',
+      lastName: 'Verma',
+      dob: '1995-11-03',
+      country: 'India',
+      address: 'Andheri West, Mumbai',
+      avatarUrl: null,
+      liveBalance: 2190.4,
+      demoBalance: 14250.0,
+      currency: 'USD',
+      isOnline: true,
+      lastSeenLabel: 'Online now',
+      licenseKey: null,
+      vipIndicatorsEnabled: false,
+      vipMembersEnabled: false,
+      reminderMessage: null,
+      lockState: null,
+      isClosed: false,
+      closedReason: '',
+      closedAtMs: null,
+    },
+    {
+      id: 'demo-user-4',
+      uid: '51829403',
+      nickname: 'MateusSilva',
+      email: 'mateus.silva.br@gmail.com',
+      firstName: 'Mateus',
+      lastName: 'Silva',
+      dob: '1994-07-22',
+      country: 'Brazil',
+      address: 'Paulista Ave, São Paulo',
+      avatarUrl: null,
+      liveBalance: 15920.0,
+      demoBalance: 9800.0,
+      currency: 'USD',
+      isOnline: true,
+      lastSeenLabel: 'Online now',
+      licenseKey: 'QUOTEXVIP018',
+      vipIndicatorsEnabled: true,
+      vipMembersEnabled: true,
+      reminderMessage: null,
+      lockState: null,
+      isClosed: false,
+      closedReason: '',
+      closedAtMs: null,
+    },
+    {
+      id: 'demo-user-5',
+      uid: '49012735',
+      nickname: 'ZayedAlMansoor',
+      email: 'zayed.uae.fx@outlook.com',
+      firstName: 'Zayed',
+      lastName: 'Al Mansoor',
+      dob: '1992-02-14',
+      country: 'United Arab Emirates',
+      address: 'Business Bay, Dubai',
+      avatarUrl: null,
+      liveBalance: 740.0,
+      demoBalance: 10000.0,
+      currency: 'USD',
+      isOnline: false,
+      lastSeenLabel: '14m ago',
+      licenseKey: null,
+      vipIndicatorsEnabled: false,
+      vipMembersEnabled: false,
+      reminderMessage: null,
+      lockState: null,
+      isClosed: false,
+      closedReason: '',
+      closedAtMs: null,
+    },
+  ];
+}
+
+const PRESET_MESSAGE_ICONS: Array<{ id: string; label: string; src: string }> = [
+  {
+    id: 'quotex',
+    label: 'QUOTEX Logo',
+    src: '/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png',
+  },
+  { id: 'vip', label: 'VIP Diamond', src: '/assets/icons/icon_live_vip.png' },
+  { id: 'notif', label: 'Notification', src: '/assets/icons/notif_promo_icon.png' },
+  { id: 'pro', label: 'PRO Badge', src: '/assets/icons/icon_live_pro.png' },
+  { id: 'support', label: 'Support', src: '/assets/icons/help_support.png' },
+  { id: 'trophy', label: 'Trophy', src: '/assets/icons/more/lb_medal_1.png' },
+];
+
+/* ============================================================================
+   1. TOP NOTIFICATION BANNER FOR 6-DIGIT DEMO VERIFY
+   ============================================================================ */
+
+interface VipAccessNotificationBannerProps {
+  visible: boolean;
+  code: string | null;
+  onDismiss: () => void;
+}
+
+export const VipAccessNotificationBanner: React.FC<VipAccessNotificationBannerProps> = ({
+  visible,
+  code,
+  onDismiss,
+}) => {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [code, visible]);
+
+  const handleCopy = () => {
+    if (!code) return;
+    try {
+      void navigator.clipboard?.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Ignore clipboard restriction
+    }
+  };
+
+  return (
+    <div className="fixed top-3 inset-x-0 z-[140] flex justify-center px-3 pointer-events-none select-none">
+      <AnimatePresence>
+        {visible && code && (
+          <motion.div
+            key={code}
+            initial={{ opacity: 0, y: -72, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -56, scale: 0.97 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 28, mass: 0.85 }}
+            role="status"
+            aria-live="polite"
+            className="w-full max-w-[540px] pointer-events-auto"
+          >
+            <div className="keep-light-text rounded-[10px] bg-[#161A27]/95 backdrop-blur-md border border-[#38405C] shadow-[0_20px_54px_rgba(0,0,0,0.8)] px-3.5 py-3 flex items-center gap-3.5">
+              {/* Left Side: Main Logo (3rd uploaded image) */}
+              <div className="w-[44px] h-[44px] rounded-[8px] bg-[#090B11] border border-[#2C334B] flex items-center justify-center shrink-0">
+                <img
+                  src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
+                  alt="QUOTEX"
+                  className="w-[29px] h-[29px] object-contain"
+                />
+              </div>
+
+              {/* Center: Exact 2-Line Notification Message */}
+              <div className="flex-1 min-w-0 leading-snug">
+                <div className="text-[12.5px] sm:text-[13px] font-bold text-white">
+                  Congratulations you have join quotex VIP Membership!
+                </div>
+                <div className="text-[11.5px] sm:text-[12px] font-medium text-[#C5CDE2] mt-1 flex flex-wrap items-center gap-1.5">
+                  <span>Your 6-Digit authenticator secure code is</span>
+                  <button
+                    type="button"
+                    onClick={handleCopy}
+                    title="Copy 6-digit code"
+                    className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-[4px] bg-[#0FAF59]/18 hover:bg-[#0FAF59]/28 border border-[#0FAF59]/45 font-mono-num font-extrabold text-[12.5px] tracking-[0.08em] text-[#2CE07F] cursor-pointer transition-colors"
+                  >
+                    <span>{code}</span>
+                    {copied ? (
+                      <Check className="w-3 h-3 text-[#2CE07F]" />
+                    ) : (
+                      <Copy className="w-2.5 h-2.5 opacity-75" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Right: Dismiss button */}
+              <button
+                type="button"
+                onClick={onDismiss}
+                aria-label="Close notification"
+                className="w-7 h-7 rounded-[6px] hover:bg-white/10 text-[#8E96B0] hover:text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+/* ============================================================================
+   2. VIP ACCESS 2-STEP ADMIN VERIFICATION MODAL
+   ============================================================================ */
+
+interface VipAccessGateModalProps {
+  open: boolean;
+  trustedDevice?: TrustedVipDeviceRecord | null;
+  onClose: () => void;
+  onGenerateDemoCode: (code: string) => void;
+  onClearDemoCode: () => void;
+  onVerified: (session: VipAccessSession) => void;
+}
+
+export const VipAccessGateModal: React.FC<VipAccessGateModalProps> = ({
+  open,
+  trustedDevice = null,
+  onClose,
+  onGenerateDemoCode,
+  onClearDemoCode,
+  onVerified,
+}) => {
+  const [step, setStep] = useState<'credentials' | 'otp'>('credentials');
+  const [isQuickTrustedMode, setIsQuickTrustedMode] = useState(false);
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [verifiedEmail, setVerifiedEmail] = useState('');
+  const [verifiedLicense, setVerifiedLicense] = useState('');
+  const [activeCode, setActiveCode] = useState<string | null>(null);
+  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const prevOpenRef = useRef(false);
+  const onGenerateDemoCodeRef = useRef(onGenerateDemoCode);
+  onGenerateDemoCodeRef.current = onGenerateDemoCode;
+
+  useEffect(() => {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
+
+    const hasValidTrustedDevice = Boolean(
+      trustedDevice &&
+        trustedDevice.trusted &&
+        isValidVipAccessEmail(trustedDevice.email) &&
+        isValidVipAccessPassword(trustedDevice.licenseKey)
+    );
+
+    if (hasValidTrustedDevice && trustedDevice) {
+      const demoCode = generateSixDigitDemoCode();
+      setIsQuickTrustedMode(true);
+      setStep('otp');
+      setEmailInput('');
+      setPasswordInput('');
+      setShowPassword(false);
+      setVerifiedEmail(trustedDevice.email);
+      setVerifiedLicense(trustedDevice.licenseKey);
+      setActiveCode(demoCode);
+      setOtpDigits(['', '', '', '', '', '']);
+      setErrorMsg(null);
+      onGenerateDemoCodeRef.current(demoCode);
+    } else {
+      setIsQuickTrustedMode(false);
+      setStep('credentials');
+      setEmailInput('');
+      setPasswordInput('');
+      setShowPassword(false);
+      setVerifiedEmail('');
+      setVerifiedLicense('');
+      setActiveCode(null);
+      setOtpDigits(['', '', '', '', '', '']);
+      setErrorMsg(null);
+    }
+  }, [open, trustedDevice]);
+
+  useEffect(() => {
+    if (open && step === 'otp') {
+      const timer = window.setTimeout(() => {
+        otpInputRefs.current[0]?.focus();
+      }, 60);
+      return () => window.clearTimeout(timer);
+    }
+  }, [open, step]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClearDemoCode();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClearDemoCode, onClose]);
+
+  if (!open) return null;
+
+  const handleClose = () => {
+    onClearDemoCode();
+    onClose();
+  };
+
+  const handleCredentialsSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedEmail = emailInput.trim().toLowerCase();
+    const cleanedPassword = passwordInput.trim();
+
+    if (!cleanedEmail) {
+      setErrorMsg('Please enter your admin email address.');
+      return;
+    }
+    if (!isValidVipAccessEmail(cleanedEmail)) {
+      setErrorMsg('Unauthorized admin email. Access is restricted to project administrators.');
+      return;
+    }
+    if (!cleanedPassword) {
+      setErrorMsg('Please enter your license password.');
+      return;
+    }
+    if (!isValidVipAccessPassword(cleanedPassword)) {
+      setErrorMsg('Invalid license password. Please enter a valid admin license.');
+      return;
+    }
+
+    const demoCode = generateSixDigitDemoCode();
+    setVerifiedEmail(cleanedEmail);
+    setVerifiedLicense(cleanedPassword);
+    setActiveCode(demoCode);
+    setOtpDigits(['', '', '', '', '', '']);
+    setErrorMsg(null);
+    setStep('otp');
+    onGenerateDemoCode(demoCode);
+  };
+
+  const handleResendCode = () => {
+    const demoCode = generateSixDigitDemoCode();
+    setActiveCode(demoCode);
+    setOtpDigits(['', '', '', '', '', '']);
+    setErrorMsg(null);
+    onGenerateDemoCode(demoCode);
+    otpInputRefs.current[0]?.focus();
+  };
+
+  const handleOtpChange = (index: number, rawVal: string) => {
+    const digitsOnly = rawVal.replace(/\D/g, '');
+    if (errorMsg) setErrorMsg(null);
+
+    if (!digitsOnly) {
+      setOtpDigits((prev) => {
+        const next = [...prev];
+        next[index] = '';
+        return next;
+      });
+      return;
+    }
+
+    if (digitsOnly.length > 1) {
+      const chars = digitsOnly.slice(0, 6).split('');
+      setOtpDigits((prev) => {
+        const next = [...prev];
+        for (let i = 0; i < 6; i++) {
+          if (i >= index && chars[i - index] !== undefined) {
+            next[i] = chars[i - index];
+          }
+        }
+        return next;
+      });
+      const focusIdx = Math.min(5, index + chars.length);
+      otpInputRefs.current[focusIdx]?.focus();
+      return;
+    }
+
+    setOtpDigits((prev) => {
+      const next = [...prev];
+      next[index] = digitsOnly;
+      return next;
+    });
+    if (index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace' && !otpDigits[index] && index > 0) {
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      e.preventDefault();
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && index < 5) {
+      e.preventDefault();
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (!pasted) return;
+    const next = ['', '', '', '', '', ''];
+    for (let i = 0; i < pasted.length; i++) {
+      next[i] = pasted[i];
+    }
+    setOtpDigits(next);
+    setErrorMsg(null);
+    otpInputRefs.current[Math.min(5, pasted.length)]?.focus();
+  };
+
+  const handleOtpSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const entered = otpDigits.join('');
+    if (entered.length < 6) {
+      setErrorMsg('Please enter the complete 6-digit authenticator code.');
+      return;
+    }
+    if (!activeCode || entered !== activeCode) {
+      setErrorMsg('Incorrect 6-digit code. Please enter the exact code shown in the notification above.');
+      return;
+    }
+
+    setErrorMsg(null);
+    onClearDemoCode();
+    onVerified({
+      email: verifiedEmail,
+      licenseKey: verifiedLicense,
+      verifiedAt: Date.now(),
+    });
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="vip-access-modal-title"
+      className="fixed inset-0 z-[135] bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-4 select-none"
+      onClick={handleClose}
+    >
+      <div
+        className="w-full max-w-[420px] rounded-[8px] bg-[#1F2433] border border-[#2F364B] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top QUOTEX PRO Brand Banner */}
+        <div className="px-6 pt-6 pb-4 bg-[#181C29] border-b border-[#2A3145] flex flex-col items-center text-center">
+          <div className="flex items-center gap-2.5 mb-2">
+            <img
+              src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
+              alt="QUOTEX PRO Logo"
+              className="w-[34px] h-[34px] object-contain shrink-0 theme-invert-icon"
+            />
+            <span className="text-[20px] font-extrabold tracking-[0.06em] text-white leading-none">
+              QUOTEX PRO
+            </span>
+          </div>
+
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-[#211836] border border-[#6E34BC] mt-1">
+            <img
+              src="/assets/icons/icon_live_vip.png"
+              alt="VIP Access"
+              className="w-[15px] h-[15px] object-contain shrink-0"
+            />
+            <span
+              id="vip-access-modal-title"
+              className="text-[11px] font-extrabold tracking-[0.06em] text-[#D8B8FF] uppercase"
+            >
+              {step === 'credentials' ? 'Admin Verification' : '6-Digit Verification'}
+            </span>
+          </div>
+        </div>
+
+        {step === 'credentials' ? (
+          <form onSubmit={handleCredentialsSubmit} className="p-6 flex flex-col gap-4">
+            <p className="text-[12.5px] text-[#9BA3BC] leading-relaxed text-center">
+              Enter your authorized admin email address and license password to unlock VIP Access.
+            </p>
+
+            {/* 1. Admin Gmail / Email */}
+            <div>
+              <label
+                htmlFor="vip-access-email"
+                className="block text-[11px] font-bold uppercase tracking-[0.05em] text-[#8E96B0] mb-1.5"
+              >
+                Admin Email Address
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#7D859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="vip-access-email"
+                  type="email"
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={emailInput}
+                  onChange={(e) => {
+                    setEmailInput(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  placeholder="Enter admin email..."
+                  className="w-full h-[42px] pl-9 pr-3 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[13px] font-semibold text-white placeholder-[#565E78] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* 2. License Password */}
+            <div>
+              <label
+                htmlFor="vip-access-password"
+                className="block text-[11px] font-bold uppercase tracking-[0.05em] text-[#8E96B0] mb-1.5"
+              >
+                License Password
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-[#7D859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="vip-access-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={passwordInput}
+                  onChange={(e) => {
+                    setPasswordInput(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  placeholder="Enter license password..."
+                  className="w-full h-[42px] pl-9 pr-10 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[13px] font-mono-num font-bold text-white placeholder-[#565E78] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide license password' : 'Show license password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7D859F] hover:text-white p-1 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div className="flex items-start gap-2 px-3 py-2.5 rounded-[5px] bg-[#DE4A3F]/15 border border-[#DE4A3F]/40 text-[#FF7A70] text-[12px] font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="h-[40px] px-4 rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] text-[#D6DBE8] text-[13px] font-bold cursor-pointer transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 h-[40px] px-4 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.99] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Verify & Continue</span>
+              </button>
+            </div>
+          </form>
+        ) : (
+          <form onSubmit={handleOtpSubmit} className="p-6 flex flex-col gap-4">
+            <div className="flex items-center justify-center gap-2 px-3 py-1.5 rounded-[5px] bg-[#141824] border border-[#2B3349] text-[11.5px] font-semibold text-[#A8B1CC]">
+              <Check className="w-3.5 h-3.5 text-[#2CE07F] shrink-0" />
+              <span className="truncate">{verifiedEmail}</span>
+              {isQuickTrustedMode && (
+                <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0FAF59]/18 text-[#2CE07F] text-[9.5px] font-extrabold shrink-0">
+                  TRUSTED DEVICE
+                </span>
+              )}
+            </div>
+
+            <p className="text-[12.5px] text-[#9BA3BC] leading-relaxed text-center">
+              Enter the 6-digit authenticator code generated in the notification at the top of your screen.
+            </p>
+
+            {/* 6-Digit Code Input Grid */}
+            <div className="flex items-center justify-center gap-2 py-1">
+              {otpDigits.map((digit, idx) => (
+                <input
+                  key={idx}
+                  ref={(el) => {
+                    otpInputRefs.current[idx] = el;
+                  }}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  aria-label={`Digit ${idx + 1}`}
+                  value={digit}
+                  onChange={(e) => handleOtpChange(idx, e.target.value)}
+                  onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                  onPaste={handleOtpPaste}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-[44px] sm:w-[48px] h-[50px] rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-center text-[18px] font-mono-num font-extrabold text-white focus:outline-none transition-colors"
+                />
+              ))}
+            </div>
+
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={handleResendCode}
+                className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Generate New 6-Digit Code</span>
+              </button>
+            </div>
+
+            {errorMsg && (
+              <div className="flex items-start gap-2 px-3 py-2.5 rounded-[5px] bg-[#DE4A3F]/15 border border-[#DE4A3F]/40 text-[#FF7A70] text-[12px] font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-1">
+              {isQuickTrustedMode ? (
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="h-[40px] px-4 rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] text-[#D6DBE8] text-[13px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <span>Cancel</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearDemoCode();
+                    setStep('credentials');
+                    setErrorMsg(null);
+                  }}
+                  className="h-[40px] px-4 rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] text-[#D6DBE8] text-[13px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back</span>
+                </button>
+              )}
+              <button
+                type="submit"
+                className="flex-1 h-[40px] px-4 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.99] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Verify 6-Digit Code</span>
+              </button>
+            </div>
+
+            {isQuickTrustedMode && (
+              <div className="flex justify-center pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearDemoCode();
+                    setIsQuickTrustedMode(false);
+                    setStep('credentials');
+                    setErrorMsg(null);
+                  }}
+                  className="text-[11px] font-semibold text-[#7D859F] hover:text-[#CBD3E6] cursor-pointer transition-colors"
+                >
+                  Switch Admin Email / Full Verification
+                </button>
+              </div>
+            )}
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/* ============================================================================
+   3. USER-SIDE CENTER REMINDER / UPDATE MESSAGE OVERLAY (EXACT TIMER)
+   ============================================================================ */
+
+interface UserReminderCenterOverlayProps {
+  reminder: UserReminderMessage | null;
+  utcNowMs: number;
+  onDismiss: () => void;
+}
+
+export const UserReminderCenterOverlay: React.FC<UserReminderCenterOverlayProps> = ({
+  reminder,
+  utcNowMs,
+  onDismiss,
+}) => {
+  const isActive = Boolean(reminder && utcNowMs < reminder.expiresAtMs);
+  const remainingMs = reminder ? Math.max(0, reminder.expiresAtMs - utcNowMs) : 0;
+  const totalMs = reminder ? Math.max(1000, reminder.expiresAtMs - reminder.sentAtMs) : 1000;
+  const progressPct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
+
+  return (
+    <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 pointer-events-none select-none">
+      <AnimatePresence>
+        {isActive && reminder && (
+          <motion.div
+            key={reminder.id}
+            initial={{ opacity: 0, scale: 0.9, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.92, y: -10 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+            role="dialog"
+            aria-modal="false"
+            className="keep-light-text w-full max-w-[440px] pointer-events-auto rounded-[10px] bg-[#191E2D]/95 backdrop-blur-md border border-[#3B4462] shadow-[0_28px_72px_rgba(0,0,0,0.85)] overflow-hidden"
+          >
+            {/* Top progress bar */}
+            <div className="h-[3px] w-full bg-[#262C3E]">
+              <div
+                className="h-full bg-[#0095FF] transition-[width] duration-300"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+
+            <div className="p-5 flex flex-col items-center text-center relative">
+              <button
+                type="button"
+                onClick={onDismiss}
+                aria-label="Close reminder"
+                className="absolute top-3 right-3 w-7 h-7 rounded-[6px] hover:bg-white/10 text-[#8E96B0] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              {/* Icon / Custom Uploaded Image */}
+              <div className="w-[64px] h-[64px] rounded-[12px] bg-[#10131D] border border-[#2F3750] flex items-center justify-center mb-3.5 overflow-hidden shadow-inner">
+                <img
+                  src={reminder.iconSrc}
+                  alt="Notice"
+                  className="w-[46px] h-[46px] object-contain"
+                />
+              </div>
+
+              <h3 className="text-[16px] font-extrabold text-white tracking-[0.01em]">
+                {reminder.title}
+              </h3>
+
+              <p className="text-[13px] text-[#CBD3E6] leading-relaxed mt-2 whitespace-pre-line">
+                {reminder.message}
+              </p>
+
+              <div className="mt-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-[5px] bg-[#22283A] border border-[#313952] text-[11px] font-mono-num font-bold text-[#9BA3BC]">
+                <Clock className="w-3.5 h-3.5 text-[#0095FF]" />
+                <span>Auto-closes in {formatCountdownMs(remainingMs)}</span>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+/* ============================================================================
+   4. USER-SIDE ACCOUNT LOCK OVERLAY (TIMED + TELEGRAM SUPPORT LINK)
+   ============================================================================ */
+
+interface UserAccountLockOverlayProps {
+  lockState: UserLockState | null;
+  utcNowMs: number;
+  onOpenAdminGate: () => void;
+}
+
+export const UserAccountLockOverlay: React.FC<UserAccountLockOverlayProps> = ({
+  lockState,
+  utcNowMs,
+  onOpenAdminGate,
+}) => {
+  const isLocked = Boolean(
+    lockState?.locked && (lockState.unlockAtMs === null || utcNowMs < lockState.unlockAtMs)
+  );
+  if (!isLocked || !lockState) return null;
+
+  const remainingMs =
+    lockState.unlockAtMs !== null ? Math.max(0, lockState.unlockAtMs - utcNowMs) : null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="keep-light-text fixed inset-0 z-[125] bg-[#0D1019]/92 backdrop-blur-md flex items-center justify-center p-4 select-none"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+        className="w-full max-w-[460px] rounded-[10px] bg-[#1B2030] border border-[#EC5543]/45 shadow-[0_28px_80px_rgba(0,0,0,0.9)] overflow-hidden"
+      >
+        <div className="px-6 pt-6 pb-4 bg-[#151926] border-b border-[#2B3248] flex flex-col items-center text-center">
+          <div className="flex items-center gap-2 mb-3">
+            <img
+              src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
+              alt="QUOTEX PRO"
+              className="w-[26px] h-[26px] object-contain"
+            />
+            <span className="text-[17px] font-extrabold tracking-[0.06em] text-white">
+              QUOTEX PRO
+            </span>
+          </div>
+
+          <div className="w-[54px] h-[54px] rounded-full bg-[#EC5543]/15 border border-[#EC5543]/45 flex items-center justify-center mb-3">
+            <Lock className="w-6 h-6 text-[#FF6F61]" />
+          </div>
+
+          <h2 className="text-[17px] font-extrabold text-white">
+            {lockState.title || 'Account Locked by QUOTEX Official Site'}
+          </h2>
+        </div>
+
+        <div className="p-6 flex flex-col gap-4 text-center">
+          <p className="text-[13px] text-[#CBD3E6] leading-relaxed">
+            {lockState.reason ||
+              'Your trading account has been temporarily locked by administration. Please contact our official support team to review the reason and unlock your account.'}
+          </p>
+
+          <div className="px-4 py-3 rounded-[7px] bg-[#131722] border border-[#2C3349] flex items-center justify-between">
+            <span className="text-[11.5px] font-bold uppercase tracking-[0.04em] text-[#8E96B0]">
+              Lock Duration
+            </span>
+            <span className="text-[14px] font-mono-num font-extrabold text-[#FF7A70]">
+              {remainingMs !== null ? formatCountdownMs(remainingMs) : 'Until Admin Unlock'}
+            </span>
+          </div>
+
+          <div className="pt-1 flex flex-col gap-2.5">
+            <a
+              href={VIP_TELEGRAM_SUPPORT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full h-[44px] px-4 rounded-[7px] bg-[#0095FF] hover:bg-[#1AA1FF] active:scale-[0.99] text-white text-[13.5px] font-extrabold inline-flex items-center justify-center gap-2 transition-all shadow-[0_6px_20px_rgba(0,149,255,0.25)]"
+            >
+              <Send className="w-4 h-4" />
+              <span>Contact Support on Telegram</span>
+            </a>
+
+            <div className="text-[11px] text-[#7D859F]">
+              Official Support: t.me/Trader_rifat_132
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-[#262C3F] flex justify-center">
+            <button
+              type="button"
+              onClick={onOpenAdminGate}
+              className="text-[11px] font-semibold text-[#6F7894] hover:text-[#AEB6CC] cursor-pointer transition-colors"
+            >
+              Admin VIP Access
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    </div>
+  );
+};
+
+/* ============================================================================
+   5. CLOSED ACCOUNT / LOGIN BLOCK SCREEN (WITH RED BANNER + SUPPORT EMAIL)
+   ============================================================================ */
+
+interface ClosedAccountLoginGateProps {
+  open: boolean;
+  closedEmail: string | null;
+  closedReason: string | null;
+  managedUsers: ManagedUserRecord[];
+  onLoginSuccess: (user: ManagedUserRecord) => void;
+  onOpenAdminGate: () => void;
+  onClosePreview?: () => void;
+  isPreview?: boolean;
+}
+
+export const ClosedAccountLoginGate: React.FC<ClosedAccountLoginGateProps> = ({
+  open,
+  closedEmail,
+  closedReason,
+  managedUsers,
+  onLoginSuccess,
+  onOpenAdminGate,
+  onClosePreview,
+  isPreview = false,
+}) => {
+  const [email, setEmail] = useState(closedEmail ?? '');
+  const [password, setPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [loginBannerError, setLoginBannerError] = useState<string | null>(
+    closedReason
+      ? `Unfortunately, your account has been closed: ${closedReason}`
+      : 'Unfortunately, your account has been closed due to a security or policy issue.'
+  );
+
+  useEffect(() => {
+    if (open) {
+      setEmail(closedEmail ?? '');
+      setPassword('');
+      setLoginBannerError(
+        closedReason
+          ? `Unfortunately, your account has been closed: ${closedReason}`
+          : 'Unfortunately, your account has been closed due to a security or policy issue.'
+      );
+    }
+  }, [open, closedEmail, closedReason]);
+
+  if (!open) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedEmail = email.trim().toLowerCase();
+    if (!cleanedEmail) {
+      setLoginBannerError('Please enter your registered email address.');
+      return;
+    }
+    if (!password.trim()) {
+      setLoginBannerError('Please enter your account password.');
+      return;
+    }
+
+    const matchedUser = managedUsers.find(
+      (u) => u.email.trim().toLowerCase() === cleanedEmail
+    );
+
+    if (matchedUser?.isClosed) {
+      setLoginBannerError(
+        matchedUser.closedReason
+          ? `Unfortunately, your account has been closed (${matchedUser.closedReason}). Login is blocked until reactivated by Admin.`
+          : 'Unfortunately, your account has been closed due to a problem. You cannot access your account until Admin reactivates it.'
+      );
+      return;
+    }
+
+    if (matchedUser && !matchedUser.isClosed) {
+      onLoginSuccess(matchedUser);
+      return;
+    }
+
+    setLoginBannerError(
+      'Unfortunately, your account has been closed or is not authorized to sign in.'
+    );
+  };
+
+  const handleCopySupportEmail = () => {
+    try {
+      void navigator.clipboard?.writeText(VIP_OFFICIAL_SUPPORT_EMAIL);
+      setCopiedEmail(true);
+      window.setTimeout(() => setCopiedEmail(false), 1800);
+    } catch {
+      // Ignore
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="keep-light-text fixed inset-0 z-[128] bg-[#121520] flex items-center justify-center p-4 select-none overflow-y-auto"
+    >
+      <div className="w-full max-w-[440px] rounded-[10px] bg-[#1D2231] border border-[#2F374F] shadow-[0_28px_80px_rgba(0,0,0,0.85)] overflow-hidden my-auto">
+        {/* Top Brand Header */}
+        <div className="px-6 pt-5 pb-4 bg-[#161A26] border-b border-[#2A3146] flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
+              alt="QUOTEX PRO"
+              className="w-[30px] h-[30px] object-contain"
+            />
+            <div>
+              <div className="text-[18px] font-extrabold tracking-[0.05em] text-white leading-none">
+                QUOTEX PRO
+              </div>
+              <div className="text-[10px] font-bold tracking-[0.05em] text-[#7D859F] mt-1">
+                ACCOUNT LOGIN
+              </div>
+            </div>
+          </div>
+
+          {isPreview && onClosePreview && (
+            <button
+              type="button"
+              onClick={onClosePreview}
+              className="px-2.5 py-1 rounded-[5px] bg-[#2B3040] hover:bg-[#363E54] text-[11px] font-bold text-[#D6DBE8] cursor-pointer"
+            >
+              Exit Preview
+            </button>
+          )}
+        </div>
+
+        <div className="p-6 flex flex-col gap-4">
+          {/* RED ACCOUNT CLOSED BANNER AT TOP OF LOGIN PAGE */}
+          {loginBannerError && (
+            <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-[7px] bg-[#DE4A3F]/18 border border-[#EC5543]/55 text-[#FF6B5E]">
+              <Ban className="w-4 h-4 shrink-0 mt-0.5 text-[#FF5E50]" />
+              <div className="text-[12.5px] font-bold leading-snug">{loginBannerError}</div>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+            <div>
+              <label
+                htmlFor="closed-login-email"
+                className="block text-[11px] font-bold uppercase tracking-[0.04em] text-[#8E96B0] mb-1.5"
+              >
+                Email
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#7D859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="closed-login-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Enter your email..."
+                  className="w-full h-[42px] pl-9 pr-3 rounded-[6px] bg-[#131722] border border-[#323A52] focus:border-[#0095FF] text-[13px] font-semibold text-white placeholder-[#565E78] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="closed-login-password"
+                className="block text-[11px] font-bold uppercase tracking-[0.04em] text-[#8E96B0] mb-1.5"
+              >
+                Password
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-[#7D859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="closed-login-password"
+                  type={showPass ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password..."
+                  className="w-full h-[42px] pl-9 pr-10 rounded-[6px] bg-[#131722] border border-[#323A52] focus:border-[#0095FF] text-[13px] font-semibold text-white placeholder-[#565E78] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7D859F] hover:text-white p-1 cursor-pointer"
+                >
+                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full h-[42px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[13.5px] font-extrabold cursor-pointer transition-colors mt-1"
+            >
+              Sign In
+            </button>
+          </form>
+
+          {/* Direct Support Contact Section on Login Page with Official Email */}
+          <div className="mt-1 p-3.5 rounded-[7px] bg-[#141824] border border-[#2B3349] flex flex-col gap-2 text-center">
+            <div className="text-[11.5px] font-bold text-[#AEB6CC]">
+              Need help or want to appeal your closed account? Contact Support directly:
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <a
+                href={`mailto:${VIP_OFFICIAL_SUPPORT_EMAIL}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] bg-[#0095FF]/15 hover:bg-[#0095FF]/25 border border-[#0095FF]/40 text-[#4BB5FF] text-[12px] font-bold transition-colors"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>{VIP_OFFICIAL_SUPPORT_EMAIL}</span>
+              </a>
+              <button
+                type="button"
+                onClick={handleCopySupportEmail}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[5px] bg-[#252B3D] hover:bg-[#31384E] text-[#D6DBE8] text-[11px] font-bold cursor-pointer"
+              >
+                {copiedEmail ? <Check className="w-3.5 h-3.5 text-[#2CE07F]" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedEmail ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex justify-center pt-1">
+            <button
+              type="button"
+              onClick={onOpenAdminGate}
+              className="text-[11px] font-semibold text-[#6E7792] hover:text-[#AEB6CC] cursor-pointer transition-colors"
+            >
+              Admin VIP Access
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ============================================================================
+   6. VIP ACCESS MAIN ADMIN PAGE (PERSONAL INFO + ALL ACTIVE USERS + 4 CONTROLS)
+   ============================================================================ */
+
+type ActiveControlModal =
+  | null
+  | { type: 'message'; userId: string }
+  | { type: 'lock'; userId: string }
+  | { type: 'vip'; userId: string }
+  | { type: 'close'; userId: string };
+
+interface VipAccessPageProps {
+  session: VipAccessSession;
+  accountEmail: string;
+  accountId: string;
+  accountCurrency: CurrencyCode;
+  profile: AccountProfileState;
+  managedUsers: ManagedUserRecord[];
+  utcNowMs: number;
+  onUpdateUser: (userId: string, updater: (prev: ManagedUserRecord) => ManagedUserRecord) => void;
+  onPreviewClosedUser: (user: ManagedUserRecord) => void;
+  onBackToTrade: () => void;
+}
+
+export const VipAccessPage: React.FC<VipAccessPageProps> = ({
+  session,
+  accountEmail,
+  accountId,
+  accountCurrency,
+  profile,
+  managedUsers,
+  utcNowMs,
+  onUpdateUser,
+  onPreviewClosedUser,
+  onBackToTrade,
+}) => {
+  const [lang, setLang] = useVipAccessLang();
+  const isBn = lang === 'bn';
+  const [usersPageOpen, setUsersPageOpen] = useState(false);
+  const [expandedUserIds, setExpandedUserIds] = useState<Record<string, boolean>>({});
+  const [highlightedUserId, setHighlightedUserId] = useState<string | null>(null);
+
+  // All Active Users email search & filter
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'vip' | 'locked' | 'closed'>(
+    'all'
+  );
+  const [controlModal, setControlModal] = useState<ActiveControlModal>(null);
+
+  useEffect(() => {
+    if (!usersPageOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !controlModal) {
+        setUsersPageOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [usersPageOpen, controlModal]);
+
+  // Control Modal 1: Reminder / Update Message states
+  const [msgTitle, setMsgTitle] = useState('Important Platform Update');
+  const [msgBody, setMsgBody] = useState('');
+  const [msgIconSrc, setMsgIconSrc] = useState(PRESET_MESSAGE_ICONS[0].src);
+  const [msgDurationValue, setMsgDurationValue] = useState('30');
+  const [msgDurationUnit, setMsgDurationUnit] = useState<'sec' | 'min' | 'hr'>('sec');
+  const msgImageInputRef = useRef<HTMLInputElement>(null);
+
+  // Control Modal 2: Lock Account states
+  const [lockTitle, setLockTitle] = useState('Account Locked by QUOTEX Official Site');
+  const [lockReason, setLockReason] = useState(
+    'Your account has been temporarily locked by Admin for security verification. Please contact official support to unlock your account.'
+  );
+  const [lockDurationValue, setLockDurationValue] = useState('10');
+  const [lockDurationUnit, setLockDurationUnit] = useState<'sec' | 'min' | 'hr' | 'day' | 'forever'>(
+    'min'
+  );
+
+  // Control Modal 3: VIP Indicators / VIP Members toggle states
+  const [vipIndDraft, setVipIndDraft] = useState(true);
+  const [vipMemDraft, setVipMemDraft] = useState(true);
+
+  // Control Modal 4: Close Account states
+  const [closeReasonDraft, setCloseReasonDraft] = useState(
+    'Account closed due to administrative policy violation or security review.'
+  );
+
+  const selectedModalUser = useMemo(
+    () =>
+      controlModal ? managedUsers.find((u) => u.id === controlModal.userId) ?? null : null,
+    [controlModal, managedUsers]
+  );
+
+  const openControlModal = (next: ActiveControlModal) => {
+    if (!next) {
+      setControlModal(null);
+      return;
+    }
+    const target = managedUsers.find((u) => u.id === next.userId);
+    if (!target) return;
+
+    if (next.type === 'message') {
+      setMsgTitle(target.reminderMessage?.title || 'Important Platform Update');
+      setMsgBody(target.reminderMessage?.message || '');
+      setMsgIconSrc(target.reminderMessage?.iconSrc || PRESET_MESSAGE_ICONS[0].src);
+      setMsgDurationValue('30');
+      setMsgDurationUnit('sec');
+    } else if (next.type === 'lock') {
+      setLockTitle(target.lockState?.title || 'Account Locked by QUOTEX Official Site');
+      setLockReason(
+        target.lockState?.reason ||
+          'Your account has been temporarily locked by Admin for security verification. Please contact official support to unlock your account.'
+      );
+      setLockDurationValue('10');
+      setLockDurationUnit('min');
+    } else if (next.type === 'vip') {
+      setVipIndDraft(target.vipIndicatorsEnabled);
+      setVipMemDraft(target.vipMembersEnabled);
+    } else if (next.type === 'close') {
+      setCloseReasonDraft(
+        target.closedReason ||
+          'Account closed due to administrative policy violation or security review.'
+      );
+    }
+    setControlModal(next);
+  };
+
+  const handleMsgImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setMsgIconSrc(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSendMessageSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedModalUser) return;
+    const cleanMsg = msgBody.trim();
+    if (!cleanMsg) return;
+    const rawNum = Math.max(1, parseInt(msgDurationValue, 10) || 10);
+    const mult =
+      msgDurationUnit === 'hr' ? 3_600_000 : msgDurationUnit === 'min' ? 60_000 : 1_000;
+    const now = Date.now();
+    const reminder: UserReminderMessage = {
+      id: `msg-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      title: msgTitle.trim() || 'Admin Update',
+      message: cleanMsg,
+      iconSrc: msgIconSrc,
+      sentAtMs: now,
+      expiresAtMs: now + rawNum * mult,
+    };
+    onUpdateUser(selectedModalUser.id, (u) => ({
+      ...u,
+      reminderMessage: reminder,
+    }));
+    setControlModal(null);
+  };
+
+  const handleLockSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedModalUser) return;
+    const now = Date.now();
+    let unlockAtMs: number | null = null;
+    if (lockDurationUnit !== 'forever') {
+      const rawNum = Math.max(1, parseInt(lockDurationValue, 10) || 5);
+      const mult =
+        lockDurationUnit === 'day'
+          ? 86_400_000
+          : lockDurationUnit === 'hr'
+          ? 3_600_000
+          : lockDurationUnit === 'min'
+          ? 60_000
+          : 1_000;
+      unlockAtMs = now + rawNum * mult;
+    }
+    const nextLock: UserLockState = {
+      locked: true,
+      title: lockTitle.trim() || 'Account Locked by QUOTEX Official Site',
+      reason:
+        lockReason.trim() ||
+        'Your account has been locked by administration. Contact support on Telegram to resolve.',
+      lockedAtMs: now,
+      unlockAtMs,
+    };
+    onUpdateUser(selectedModalUser.id, (u) => ({
+      ...u,
+      lockState: nextLock,
+    }));
+    setControlModal(null);
+  };
+
+  const handleVipToggleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedModalUser) return;
+    onUpdateUser(selectedModalUser.id, (u) => ({
+      ...u,
+      vipIndicatorsEnabled: vipIndDraft,
+      vipMembersEnabled: vipMemDraft,
+    }));
+    setControlModal(null);
+  };
+
+  const handleCloseToggle = (closeAccount: boolean) => {
+    if (!selectedModalUser) return;
+    onUpdateUser(selectedModalUser.id, (u) => ({
+      ...u,
+      isClosed: closeAccount,
+      closedReason: closeAccount
+        ? closeReasonDraft.trim() ||
+          'Account closed due to administrative policy violation or security review.'
+        : '',
+      closedAtMs: closeAccount ? Date.now() : null,
+    }));
+    setControlModal(null);
+  };
+
+  const totalUsersCount = managedUsers.length;
+  const onlineUsersCount = managedUsers.filter((u) => u.isOnline && !u.isClosed).length;
+  const vipEnabledCount = managedUsers.filter(
+    (u) => u.vipIndicatorsEnabled || u.vipMembersEnabled
+  ).length;
+  const lockedUsersCount = managedUsers.filter(
+    (u) => u.lockState?.locked && (u.lockState.unlockAtMs === null || utcNowMs < u.lockState.unlockAtMs)
+  ).length;
+  const closedUsersCount = managedUsers.filter((u) => u.isClosed).length;
+
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = managedUsers.filter((u) => {
+      const isUserLocked = Boolean(
+        u.lockState?.locked && (u.lockState.unlockAtMs === null || utcNowMs < u.lockState.unlockAtMs)
+      );
+      if (statusFilter === 'online' && (!u.isOnline || u.isClosed)) return false;
+      if (statusFilter === 'vip' && !u.vipIndicatorsEnabled && !u.vipMembersEnabled) return false;
+      if (statusFilter === 'locked' && !isUserLocked) return false;
+      if (statusFilter === 'closed' && !u.isClosed) return false;
+
+      if (!q) return true;
+      return (
+        u.email.toLowerCase().includes(q) ||
+        u.nickname.toLowerCase().includes(q) ||
+        u.uid.toLowerCase().includes(q)
+      );
+    });
+
+    if (!q) return list;
+    return [...list].sort((a, b) => {
+      const aExactEmail = a.email.toLowerCase() === q ? 0 : a.email.toLowerCase().startsWith(q) ? 1 : 2;
+      const bExactEmail = b.email.toLowerCase() === q ? 0 : b.email.toLowerCase().startsWith(q) ? 1 : 2;
+      return aExactEmail - bExactEmail;
+    });
+  }, [managedUsers, searchQuery, statusFilter, utcNowMs]);
+
+  const openUsersFullscreen = () => {
+    setExpandedUserIds({});
+    setHighlightedUserId(null);
+    setSearchQuery('');
+    setStatusFilter('all');
+    setUsersPageOpen(true);
+  };
+
+  const toggleExpandUser = (userId: string) => {
+    setExpandedUserIds((prev) => ({
+      ...prev,
+      [userId]: !prev[userId],
+    }));
+  };
+
+  const handleEmailSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) {
+      setHighlightedUserId(null);
+      return;
+    }
+    setStatusFilter('all');
+    const exactMatch = managedUsers.find((u) => u.email.toLowerCase() === q);
+    const partialMatch =
+      exactMatch ??
+      managedUsers.find(
+        (u) =>
+          u.email.toLowerCase().includes(q) ||
+          u.nickname.toLowerCase().includes(q) ||
+          u.uid.toLowerCase().includes(q)
+      );
+    if (partialMatch) {
+      setHighlightedUserId(partialMatch.id);
+      setExpandedUserIds((prev) => ({ ...prev, [partialMatch.id]: true }));
+    }
+  };
+
+  const currencyCfg = getCurrencyConfig(accountCurrency);
+
+  return (
+    <div className="flex-1 bg-[#1B1F2C] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
+      <div className="max-w-[1320px] mx-auto flex flex-col gap-5">
+        {/* Top Corner Brand + VIP Access Identity Header (Matching VIP Members & VIP Indicators) */}
+        <div className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-4 sm:px-6 sm:py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3.5">
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
+                alt="QUOTEX PRO Logo"
+                className="w-[30px] h-[30px] object-contain shrink-0 theme-invert-icon"
+              />
+              <span className="text-[19px] font-extrabold tracking-[0.05em] text-white leading-none">
+                QUOTEX PRO
+              </span>
+            </div>
+
+            <span className="h-5 w-[1px] bg-[#323A52] hidden sm:inline-block" />
+
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-[#211836] border border-[#6E34BC]">
+              <img
+                src="/assets/icons/icon_live_vip.png"
+                alt="VIP Access Badge"
+                className="w-[17px] h-[17px] object-contain shrink-0"
+              />
+              <span className="text-[11.5px] font-extrabold tracking-[0.05em] text-[#D8B8FF] uppercase">
+                {isBn ? 'ভিআইপি এক্সেস' : 'VIP ACCESS'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 sm:gap-3.5">
+            <div className="flex items-center gap-3 bg-[#181C29] border border-[#2B3246] rounded-[6px] px-3.5 py-2">
+              {profile.avatarUrl ? (
+                <img
+                  src={profile.avatarUrl}
+                  alt="Profile Avatar"
+                  className="w-[36px] h-[36px] rounded-full object-cover border border-[#3E4661] shrink-0"
+                />
+              ) : (
+                <img
+                  src="/assets/icons/acc_avatar.png"
+                  alt="Avatar"
+                  className="w-[32px] h-[34px] object-contain shrink-0"
+                />
+              )}
+              <div className="leading-tight min-w-0">
+                <div className="text-[13px] font-bold text-white truncate">{accountEmail}</div>
+                <div className="mt-1">
+                  <span className="inline-block px-1.5 py-[2px] rounded-[3px] bg-[#262C3E] text-[10.5px] font-mono-num font-bold text-[#9BA3BC]">
+                    UID: {accountId}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onBackToTrade}
+              className="h-[38px] px-3.5 rounded-[6px] bg-[#2B3040] hover:bg-[#363E54] text-white text-[12.5px] font-bold inline-flex items-center gap-2 cursor-pointer transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>{isBn ? 'ট্রেড টার্মিনাল' : 'Trade Terminal'}</span>
+            </button>
+
+            <div
+              className="inline-flex items-center p-[2px] rounded-[6px] bg-[#181C29] border border-[#2B3246] shrink-0"
+              role="group"
+              aria-label="Language Switcher"
+            >
+              <button
+                type="button"
+                onClick={() => setLang('en')}
+                className={`h-[30px] px-2.5 rounded-[4px] text-[11px] font-extrabold tracking-[0.03em] cursor-pointer transition-colors ${
+                  lang === 'en' ? 'bg-[#0095FF] text-white' : 'text-[#8E96B0] hover:text-white'
+                }`}
+              >
+                English
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang('bn')}
+                className={`h-[30px] px-2.5 rounded-[4px] text-[11px] font-extrabold cursor-pointer transition-colors ${
+                  lang === 'bn' ? 'bg-[#0095FF] text-white' : 'text-[#8E96B0] hover:text-white'
+                }`}
+              >
+                বাংলা
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Verified Broker Admin Control Session Summary */}
+        <div className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-5 sm:p-6 flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#2C3348]">
+            <div>
+              <h2 className="text-[15px] font-extrabold text-white">
+                {isBn ? 'ব্রোকার ওয়েবসাইট অ্যাডমিন কন্ট্রোল' : 'Broker Website Admin Control'}
+              </h2>
+              <p className="text-[11.5px] text-[#8E96B0] mt-0.5">
+                {isBn
+                  ? 'এখান থেকে প্ল্যাটফর্মের সব অ্যাক্টিভ ইউজার ও ভিআইপি সিস্টেম নিয়ন্ত্রণ করা যাবে।'
+                  : 'Authorized administrator session for monitoring and controlling platform users.'}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-[#211836] border border-[#6E34BC] text-[#D8B8FF] text-[10.5px] font-bold">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#2CE07F]" />
+              <span>{isBn ? 'ভেরিফায়েড অ্যাডমিন' : 'VERIFIED ADMIN'}</span>
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[12.5px]">
+            <div className="px-3.5 py-2.5 rounded-[6px] bg-[#181C29] border border-[#2B3246]">
+              <div className="text-[10.5px] font-bold text-[#8E96B0] uppercase">
+                {isBn ? 'অ্যাডমিন জিমেইল' : 'Admin Email'}
+              </div>
+              <div className="font-semibold text-[#2CE07F] truncate mt-0.5">{session.email}</div>
+            </div>
+            <div className="px-3.5 py-2.5 rounded-[6px] bg-[#181C29] border border-[#2B3246]">
+              <div className="text-[10.5px] font-bold text-[#8E96B0] uppercase">
+                {isBn ? 'অ্যাক্টিভ লাইসেন্স' : 'Active License'}
+              </div>
+              <div className="font-mono-num font-bold text-[#C89BFF] truncate mt-0.5">
+                {session.licenseKey}
+              </div>
+            </div>
+            <div className="px-3.5 py-2.5 rounded-[6px] bg-[#181C29] border border-[#2B3246]">
+              <div className="text-[10.5px] font-bold text-[#8E96B0] uppercase">
+                {isBn ? 'সেশন অ্যাকাউন্ট' : 'Session UID'}
+              </div>
+              <div className="font-mono-num font-bold text-white mt-0.5">{accountId}</div>
+            </div>
+            <div className="px-3.5 py-2.5 rounded-[6px] bg-[#181C29] border border-[#2B3246]">
+              <div className="text-[10.5px] font-bold text-[#8E96B0] uppercase">
+                {isBn ? 'প্ল্যাটফর্ম কারেন্সি' : 'Platform Currency'}
+              </div>
+              <div className="font-bold text-white mt-0.5">
+                {accountCurrency} ({currencyCfg.symbol})
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Option Entry Card ONLY on VIP Access Main Page: ALL ACTIVE USER */}
+        <div
+          onClick={openUsersFullscreen}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              openUsersFullscreen();
+            }
+          }}
+          className="group bg-[#212636] hover:bg-[#252B3D] border border-[#2E354B] hover:border-[#6E34BC] rounded-[8px] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5 cursor-pointer transition-all shadow-[0_8px_28px_rgba(0,0,0,0.25)]"
+        >
+          <div className="flex items-start sm:items-center gap-4">
+            <div className="w-[52px] h-[52px] rounded-[10px] bg-[#211836] border border-[#6E34BC] flex items-center justify-center shrink-0">
+              <Users className="w-6 h-6 text-[#D8B8FF]" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[17px] font-extrabold text-white">
+                  {isBn ? 'অল অ্যাক্টিভ ইউজার' : 'All Active User'}
+                </h3>
+                <span className="px-2 py-[2px] rounded-[4px] bg-[#0FAF59]/18 border border-[#0FAF59]/40 text-[#2CE07F] text-[10.5px] font-extrabold">
+                  {onlineUsersCount} {isBn ? 'অনলাইন' : 'ONLINE'}
+                </span>
+                <span className="px-2 py-[2px] rounded-[4px] bg-[#282F44] text-[#AEB6CC] text-[10.5px] font-bold">
+                  {totalUsersCount} {isBn ? 'মোট ইউজার' : 'TOTAL'}
+                </span>
+              </div>
+              <p className="text-[12.5px] text-[#9BA3BC] mt-1">
+                {isBn
+                  ? 'ক্লিক করলে ফুল-স্ক্রিন ইউজার লিস্ট ওপেন হবে — ইমেইল সার্চ, শর্ট ইনফো ও বিস্তারিত কন্ট্রোল দেখতে পারবেন।'
+                  : 'Open full-screen All Active Users page with Email search, serial member list, expandable details, and 4+ admin controls.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                <div className="text-[10px] font-bold text-[#8E96B0] uppercase">VIP</div>
+                <div className="text-[14px] font-extrabold font-mono-num text-[#D8B8FF]">
+                  {vipEnabledCount}
+                </div>
+              </div>
+              <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                <div className="text-[10px] font-bold text-[#8E96B0] uppercase">Locked</div>
+                <div className="text-[14px] font-extrabold font-mono-num text-[#FFC470]">
+                  {lockedUsersCount}
+                </div>
+              </div>
+              <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                <div className="text-[10px] font-bold text-[#8E96B0] uppercase">Closed</div>
+                <div className="text-[14px] font-extrabold font-mono-num text-[#FF7A70]">
+                  {closedUsersCount}
+                </div>
+              </div>
+            </div>
+
+            <div className="h-[42px] px-5 rounded-[6px] bg-[#0095FF] group-hover:bg-[#1AA1FF] text-white text-[13px] font-extrabold inline-flex items-center gap-2 transition-colors">
+              <span>{isBn ? 'অল অ্যাক্টিভ ইউজার ওপেন' : 'All Active User'}</span>
+              <ArrowRight className="w-4 h-4" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ====================================================================
+          FULLSCREEN ALL ACTIVE USERS PAGE (SERIAL SHORT ROWS + EXPAND + X CLOSE)
+          ==================================================================== */}
+      <AnimatePresence>
+        {usersPageOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="keep-light-text fixed inset-0 z-[112] bg-[#151824] flex flex-col overflow-hidden"
+          >
+            {/* Sticky Fullscreen Top Bar with Email Search + Corner X Cancel Button */}
+            <header className="shrink-0 bg-[#1B2030] border-b border-[#2D344A] px-4 sm:px-6 py-3.5">
+              <div className="max-w-[1380px] mx-auto flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-[38px] h-[38px] rounded-[8px] bg-[#211836] border border-[#6E34BC] flex items-center justify-center shrink-0">
+                      <Users className="w-5 h-5 text-[#D8B8FF]" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-[16px] sm:text-[18px] font-extrabold text-white truncate">
+                          {isBn ? 'অল অ্যাক্টিভ ইউজার লিস্ট' : 'All Active Users'}
+                        </h2>
+                        <span className="px-2 py-[2px] rounded-[4px] bg-[#0095FF]/18 border border-[#0095FF]/40 text-[#4BB5FF] text-[11px] font-mono-num font-bold">
+                          {totalUsersCount} {isBn ? 'ইউজার' : 'Total'} • {onlineUsersCount}{' '}
+                          {isBn ? 'অনলাইন' : 'Online'}
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-[#8E96B0] truncate">
+                        {isBn
+                          ? 'মেম্বারে ক্লিক করলে সম্পূর্ণ তথ্য দেখাবে — উপরে ইমেইল সার্চ করে দ্রুত নির্দিষ্ট ইউজার সামনে আনুন।'
+                          : 'Click any member row to expand full details, or search by Email above to bring that user to the front.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Corner X Cancel Button to return back to VIP ACCESS */}
+                  <button
+                    type="button"
+                    onClick={() => setUsersPageOpen(false)}
+                    aria-label={isBn ? 'বন্ধ করে ভিআইপি এক্সেসে ফিরুন' : 'Close and return to VIP Access'}
+                    title={isBn ? 'VIP ACCESS পেজে ফিরে যান' : 'Back to VIP ACCESS'}
+                    className="w-[40px] h-[40px] rounded-[8px] bg-[#252B3E] hover:bg-[#EC5543]/20 border border-[#363F5B] hover:border-[#EC5543]/60 text-[#D6DBE8] hover:text-[#FF7A70] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  >
+                    <X className="w-5 h-5 stroke-[2.5]" />
+                  </button>
+                </div>
+
+                {/* Top Email Search Form + Filter Strip */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                  <form
+                    onSubmit={handleEmailSearchSubmit}
+                    className="flex items-center gap-2 w-full md:max-w-[500px]"
+                  >
+                    <div className="relative flex-1">
+                      <Mail className="w-4 h-4 text-[#7D859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => {
+                          setSearchQuery(e.target.value);
+                          if (!e.target.value.trim()) setHighlightedUserId(null);
+                        }}
+                        placeholder={
+                          isBn
+                            ? 'ইমেইল দিয়ে সার্চ করুন (যেমন: arif.trader99@gmail.com)...'
+                            : 'Search by Email address (e.g. arif.trader99@gmail.com)...'
+                        }
+                        className="w-full h-[38px] pl-9 pr-8 rounded-[6px] bg-[#131722] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] font-semibold text-white placeholder-[#5B6480] focus:outline-none"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery('');
+                            setHighlightedUserId(null);
+                          }}
+                          aria-label="Clear search"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7D859F] hover:text-white p-1 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="submit"
+                      className="h-[38px] px-4 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[12px] font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                      <span>{isBn ? 'সার্চ' : 'Search'}</span>
+                    </button>
+                  </form>
+
+                  {/* Quick Status Filters */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        ['all', isBn ? `সব (${totalUsersCount})` : `All (${totalUsersCount})`],
+                        ['online', isBn ? `অনলাইন (${onlineUsersCount})` : `Online (${onlineUsersCount})`],
+                        ['vip', isBn ? `ভিআইপি (${vipEnabledCount})` : `VIP (${vipEnabledCount})`],
+                        ['locked', isBn ? `লকড (${lockedUsersCount})` : `Locked (${lockedUsersCount})`],
+                        ['closed', isBn ? `ক্লোজড (${closedUsersCount})` : `Closed (${closedUsersCount})`],
+                      ] as const
+                    ).map(([fid, label]) => (
+                      <button
+                        key={fid}
+                        type="button"
+                        onClick={() => setStatusFilter(fid)}
+                        className={`h-[32px] px-2.5 rounded-[5px] text-[11px] font-bold cursor-pointer transition-colors ${
+                          statusFilter === fid
+                            ? 'bg-[#0095FF] text-white'
+                            : 'bg-[#151824] border border-[#2C3348] text-[#9BA3BC] hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </header>
+
+            {/* Serial-by-Serial Scrollable Members List (Short Info First -> Click for Full Details + 4+ Buttons) */}
+            <div className="flex-1 overflow-y-auto dark-scroll p-4 sm:p-6">
+              <div className="max-w-[1380px] mx-auto flex flex-col gap-2.5">
+                {filteredUsers.length === 0 ? (
+                  <div className="bg-[#1E2333] border border-[#2E354B] rounded-[8px] p-10 text-center flex flex-col items-center gap-2">
+                    <Mail className="w-7 h-7 text-[#6E7792]" />
+                    <div className="text-[13.5px] font-bold text-[#9BA3BC]">
+                      {isBn
+                        ? 'এই ইমেইলে কোনো ইউজার পাওয়া যায়নি।'
+                        : 'No member found matching that email.'}
+                    </div>
+                  </div>
+                ) : (
+                  filteredUsers.map((user, idx) => {
+                    const serialLabel = String(idx + 1).padStart(2, '0');
+                    const isExpanded = Boolean(
+                      expandedUserIds[user.id] ||
+                        (searchQuery.trim() &&
+                          filteredUsers.length === 1) ||
+                        highlightedUserId === user.id
+                    );
+                    const activeReminder =
+                      user.reminderMessage && utcNowMs < user.reminderMessage.expiresAtMs
+                        ? user.reminderMessage
+                        : null;
+                    const isLocked = Boolean(
+                      user.lockState?.locked &&
+                        (user.lockState.unlockAtMs === null || utcNowMs < user.lockState.unlockAtMs)
+                    );
+                    const lockRemMs =
+                      isLocked && user.lockState?.unlockAtMs != null
+                        ? Math.max(0, user.lockState.unlockAtMs - utcNowMs)
+                        : null;
+                    const uCurSymbol =
+                      getCurrencyConfig(user.currency as CurrencyCode).symbol || '$';
+
+                    return (
+                      <div
+                        key={user.id}
+                        className={`bg-[#1E2333] border rounded-[8px] overflow-hidden transition-colors ${
+                          highlightedUserId === user.id
+                            ? 'border-[#0095FF] ring-1 ring-[#0095FF]/40'
+                            : user.isClosed
+                            ? 'border-[#EC5543]/45'
+                            : isLocked
+                            ? 'border-[#FF8A00]/45'
+                            : user.isCurrentSession
+                            ? 'border-[#0095FF]/50'
+                            : 'border-[#2E354B]'
+                        }`}
+                      >
+                        {/* SHORT INFO ROW (Serial + Identity + Quick Status + 4+ Action Buttons) */}
+                        <div className="px-3.5 sm:px-4 py-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                          {/* Clickable Short Info Area to Expand/Collapse Full Details */}
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => toggleExpandUser(user.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                toggleExpandUser(user.id);
+                              }
+                            }}
+                            className="flex-1 min-w-0 flex items-center gap-3 cursor-pointer group"
+                          >
+                            {/* Serial Number */}
+                            <div className="w-[34px] h-[34px] rounded-[6px] bg-[#141824] border border-[#2C3348] flex items-center justify-center font-mono-num text-[12px] font-extrabold text-[#9BA3BC] shrink-0">
+                              #{serialLabel}
+                            </div>
+
+                            {/* Avatar + Online Dot */}
+                            <div className="relative shrink-0">
+                              <img
+                                src={user.avatarUrl || '/assets/icons/acc_avatar.png'}
+                                alt={user.nickname}
+                                className={`w-[38px] h-[38px] rounded-full object-cover border border-[#3B435D] bg-[#161925] ${
+                                  user.avatarUrl ? '' : 'p-1.5 object-contain'
+                                }`}
+                              />
+                              <span
+                                className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#1E2333] ${
+                                  user.isClosed
+                                    ? 'bg-[#EC5543]'
+                                    : user.isOnline
+                                    ? 'bg-[#0FAF59]'
+                                    : 'bg-[#687089]'
+                                }`}
+                              />
+                            </div>
+
+                            {/* Short Identity: Nickname + Email + Compact Status */}
+                            <div className="flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[14px] font-extrabold text-white group-hover:text-[#4BB5FF] transition-colors truncate">
+                                  {user.nickname}
+                                </span>
+                                {user.isCurrentSession && (
+                                  <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0095FF]/20 border border-[#0095FF]/40 text-[#4BB5FF] text-[9.5px] font-extrabold uppercase">
+                                    CURRENT
+                                  </span>
+                                )}
+                                {isLocked && (
+                                  <span className="px-1.5 py-[1px] rounded-[3px] bg-[#FF8A00]/18 border border-[#FF8A00]/45 text-[#FFC470] text-[9.5px] font-extrabold">
+                                    LOCKED
+                                  </span>
+                                )}
+                                {user.isClosed && (
+                                  <span className="px-1.5 py-[1px] rounded-[3px] bg-[#EC5543]/20 border border-[#EC5543]/50 text-[#FF7A70] text-[9.5px] font-extrabold">
+                                    CLOSED
+                                  </span>
+                                )}
+                                {activeReminder && (
+                                  <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0095FF]/15 border border-[#0095FF]/40 text-[#4BB5FF] text-[9.5px] font-mono-num font-bold">
+                                    MSG {formatCountdownMs(activeReminder.expiresAtMs - utcNowMs)}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[12px] font-semibold text-[#9BA3BC] truncate mt-0.5">
+                                {user.email}{' '}
+                                <span className="text-[#6F7894]">
+                                  • {user.isClosed ? 'Closed' : user.lastSeenLabel}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Short Balance Hint + Expand Indicator */}
+                            <div className="hidden sm:flex items-center gap-3 shrink-0 pr-1">
+                              <div className="text-right">
+                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                  Live
+                                </div>
+                                <div className="text-[12.5px] font-extrabold font-mono-num text-[#2CE07F]">
+                                  {uCurSymbol}
+                                  {user.liveBalance.toLocaleString('en-US', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </div>
+                              </div>
+                              <span className="w-7 h-7 rounded-[5px] bg-[#141824] border border-[#2C3348] group-hover:border-[#495374] flex items-center justify-center text-[#9BA3BC] group-hover:text-white">
+                                {isExpanded ? (
+                                  <ChevronUp className="w-4 h-4" />
+                                ) : (
+                                  <ChevronDown className="w-4 h-4" />
+                                )}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* 4+ ACTION BUTTONS ON THE RIGHT SIDE OF EACH SERIAL ROW */}
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0 xl:border-l xl:border-[#2C3348] xl:pl-3">
+                            {/* Button 1: Send Reminder / Message */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openControlModal({ type: 'message', userId: user.id });
+                              }}
+                              className="h-[32px] px-2.5 rounded-[5px] bg-[#182235] hover:bg-[#1E2D47] border border-[#2D456B] text-[#7BC4FF] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isBn ? 'মেসেজ' : 'Message'}</span>
+                            </button>
+
+                            {/* Button 2: Lock / Manage Lock */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openControlModal({ type: 'lock', userId: user.id });
+                              }}
+                              className={`h-[32px] px-2.5 rounded-[5px] border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                                isLocked
+                                  ? 'bg-[#332315] hover:bg-[#422D1A] border-[#FF8A00]/60 text-[#FFC470]'
+                                  : 'bg-[#141824] hover:bg-[#23293B] border-[#343C54] text-[#D6DBE8]'
+                              }`}
+                            >
+                              {isLocked ? (
+                                <Unlock className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <Lock className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>
+                                {isLocked
+                                  ? isBn
+                                    ? 'আনলক'
+                                    : 'Unlock'
+                                  : isBn
+                                  ? 'লক'
+                                  : 'Lock'}
+                              </span>
+                            </button>
+
+                            {/* Button 3: VIP Indicators & Members Toggle */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openControlModal({ type: 'vip', userId: user.id });
+                              }}
+                              className="h-[32px] px-2.5 rounded-[5px] bg-[#211836] hover:bg-[#2B1F48] border border-[#6E34BC]/70 text-[#D8B8FF] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Sliders className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isBn ? 'ভিআইপি' : 'VIP'}</span>
+                            </button>
+
+                            {/* Button 4: Close / Reactivate Account */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openControlModal({ type: 'close', userId: user.id });
+                              }}
+                              className={`h-[32px] px-2.5 rounded-[5px] border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                                user.isClosed
+                                  ? 'bg-[#122B20] hover:bg-[#173A2B] border-[#0FAF59]/60 text-[#2CE07F]'
+                                  : 'bg-[#2E181B] hover:bg-[#3C1E22] border-[#EC5543]/55 text-[#FF8C82]'
+                              }`}
+                            >
+                              {user.isClosed ? (
+                                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <Ban className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>
+                                {user.isClosed
+                                  ? isBn
+                                    ? 'রিঅ্যাক্টিভ'
+                                    : 'Reactivate'
+                                  : isBn
+                                  ? 'ক্লোজ'
+                                  : 'Close'}
+                              </span>
+                            </button>
+
+                            {/* Button 5 (+): Toggle Full Details */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleExpandUser(user.id);
+                              }}
+                              className={`h-[32px] px-2.5 rounded-[5px] border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                isExpanded
+                                  ? 'bg-[#0095FF]/18 border-[#0095FF]/55 text-[#4BB5FF]'
+                                  : 'bg-[#141824] hover:bg-[#23293B] border-[#2C3348] text-[#9BA3BC] hover:text-white'
+                              }`}
+                            >
+                              <span>{isExpanded ? (isBn ? 'কম দেখুন' : 'Hide Info') : (isBn ? 'বিস্তারিত' : 'Details')}</span>
+                              {isExpanded ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* EXPANDED FULL DETAILS SECTION (SHOWN ONLY ON CLICK) */}
+                        {isExpanded && (
+                          <div className="px-4 pb-4 pt-3 border-t border-[#2A3044] bg-[#161925] flex flex-col gap-3">
+                            {/* VIP / Lock Status Chips */}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-2 py-1 rounded-[4px] bg-[#1E2333] border border-[#2E354B] text-[#AEB6CC] text-[10.5px] font-mono-num font-bold">
+                                UID: {user.uid}
+                              </span>
+                              <span
+                                className={`px-2 py-1 rounded-[4px] text-[10.5px] font-extrabold border ${
+                                  user.vipIndicatorsEnabled
+                                    ? 'bg-[#0FAF59]/15 border-[#0FAF59]/40 text-[#2CE07F]'
+                                    : 'bg-[#1E2333] border-[#2E354B] text-[#7D859F]'
+                                }`}
+                              >
+                                VIP Indicators: {user.vipIndicatorsEnabled ? 'ON' : 'OFF'}
+                              </span>
+                              <span
+                                className={`px-2 py-1 rounded-[4px] text-[10.5px] font-extrabold border ${
+                                  user.vipMembersEnabled
+                                    ? 'bg-[#8F4DFF]/20 border-[#A36BFF]/45 text-[#D8B8FF]'
+                                    : 'bg-[#1E2333] border-[#2E354B] text-[#7D859F]'
+                                }`}
+                              >
+                                VIP Members: {user.vipMembersEnabled ? 'ON' : 'OFF'}
+                              </span>
+                              {isLocked && (
+                                <span className="px-2 py-1 rounded-[4px] bg-[#FF8A00]/18 border border-[#FF8A00]/45 text-[#FFC470] text-[10.5px] font-bold font-mono-num">
+                                  Lock Timer:{' '}
+                                  {lockRemMs !== null ? formatCountdownMs(lockRemMs) : 'Until Unlocked'}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Full Balance & Personal Info Grid */}
+                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-[12px]">
+                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                  Live Balance
+                                </div>
+                                <div className="text-[13.5px] font-extrabold font-mono-num text-[#2CE07F] mt-0.5">
+                                  {uCurSymbol}
+                                  {user.liveBalance.toLocaleString('en-US', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </div>
+                              </div>
+
+                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                  Demo Balance
+                                </div>
+                                <div className="text-[13.5px] font-extrabold font-mono-num text-[#F5A623] mt-0.5">
+                                  {uCurSymbol}
+                                  {user.demoBalance.toLocaleString('en-US', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </div>
+                              </div>
+
+                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                  Full Name
+                                </div>
+                                <div className="font-bold text-white truncate mt-0.5">
+                                  {`${user.firstName} ${user.lastName}`.trim() || 'Not set'}
+                                </div>
+                              </div>
+
+                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                  Country
+                                </div>
+                                <div className="font-bold text-white truncate mt-0.5">
+                                  {user.country || 'Not set'}
+                                </div>
+                              </div>
+
+                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                  Birth Date
+                                </div>
+                                <div className="font-mono-num font-bold text-[#CFD5E6] truncate mt-0.5">
+                                  {user.dob || 'Not set'}
+                                </div>
+                              </div>
+
+                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                  Address / License
+                                </div>
+                                <div className="font-semibold text-[#CFD5E6] truncate mt-0.5">
+                                  {user.address || user.licenseKey || 'Standard'}
+                                </div>
+                              </div>
+                            </div>
+
+                            {user.isClosed && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[6px] bg-[#DE4A3F]/12 border border-[#EC5543]/35 text-[11.5px] text-[#FF8C82]">
+                                <span>
+                                  <strong>Closed Reason:</strong> {user.closedReason}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onPreviewClosedUser(user)}
+                                  className="px-2.5 py-1 rounded-[4px] bg-[#EC5543] hover:bg-[#F56554] text-white text-[10.5px] font-extrabold cursor-pointer"
+                                >
+                                  Preview Login Block
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ====================================================================
+          4 PER-USER CONTROL MODALS (SMOOTH ANIMATED)
+          ==================================================================== */}
+      <AnimatePresence>
+        {controlModal && selectedModalUser && (
+          <div
+            className="fixed inset-0 z-[120] bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
+            onClick={() => setControlModal(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 8 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[460px] rounded-[8px] bg-[#1F2433] border border-[#323A52] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden text-white"
+            >
+              {/* Modal Header */}
+              <div className="px-5 py-4 bg-[#181C29] border-b border-[#2C3348] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[14px] font-extrabold text-white truncate">
+                    {controlModal.type === 'message'
+                      ? isBn
+                        ? 'রিমাইন্ডার / আপডেট মেসেজ পাঠান'
+                        : 'Send Reminder / Update Message'
+                      : controlModal.type === 'lock'
+                      ? isBn
+                        ? 'ইউজার অ্যাকাউন্ট লক কন্ট্রোল'
+                        : 'Account Lock Control'
+                      : controlModal.type === 'vip'
+                      ? isBn
+                        ? 'ভিআইপি ইন্ডিকেটর ও মেম্বারস কন্ট্রোল'
+                        : 'VIP Indicators & Members Access'
+                      : isBn
+                      ? 'অ্যাকাউন্ট ক্লোজ / রিঅ্যাক্টিভ'
+                      : 'Close / Reactivate Account'}
+                  </div>
+                  <div className="text-[11px] font-semibold text-[#8E96B0] truncate mt-0.5">
+                    {selectedModalUser.nickname} • {selectedModalUser.email} (UID:{' '}
+                    {selectedModalUser.uid})
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setControlModal(null)}
+                  className="text-[#8E96B0] hover:text-white p-1 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* MODAL 1: SEND REMINDER / UPDATE MESSAGE */}
+              {controlModal.type === 'message' && (
+                <form onSubmit={handleSendMessageSubmit} className="p-5 flex flex-col gap-3.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#9BA3BC] mb-1">
+                      Message Title
+                    </label>
+                    <input
+                      type="text"
+                      value={msgTitle}
+                      onChange={(e) => setMsgTitle(e.target.value)}
+                      placeholder="Important Update..."
+                      className="w-full h-[38px] px-3 rounded-[5px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[13px] font-semibold text-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#9BA3BC] mb-1">
+                      Message Text
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={msgBody}
+                      onChange={(e) => setMsgBody(e.target.value)}
+                      placeholder="Write the reminder or update message to display in the center of this user's screen..."
+                      className="w-full p-3 rounded-[5px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] font-medium text-white focus:outline-none resize-none"
+                      required
+                    />
+                  </div>
+
+                  {/* Icon / Custom Image Picker */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-bold text-[#9BA3BC]">
+                        Icon / Image
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => msgImageInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        <span>Upload Image</span>
+                      </button>
+                      <input
+                        ref={msgImageInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleMsgImageUpload}
+                        className="hidden"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {PRESET_MESSAGE_ICONS.map((ic) => (
+                        <button
+                          key={ic.id}
+                          type="button"
+                          onClick={() => setMsgIconSrc(ic.src)}
+                          title={ic.label}
+                          className={`w-[38px] h-[38px] rounded-[6px] bg-[#141824] border flex items-center justify-center cursor-pointer transition-all ${
+                            msgIconSrc === ic.src
+                              ? 'border-[#0095FF] ring-1 ring-[#0095FF]'
+                              : 'border-[#2E354B] hover:border-[#495374]'
+                          }`}
+                        >
+                          <img src={ic.src} alt={ic.label} className="w-5 h-5 object-contain" />
+                        </button>
+                      ))}
+                      {!PRESET_MESSAGE_ICONS.some((p) => p.src === msgIconSrc) && (
+                        <div className="w-[38px] h-[38px] rounded-[6px] bg-[#141824] border border-[#0095FF] flex items-center justify-center overflow-hidden">
+                          <img src={msgIconSrc} alt="Custom" className="w-full h-full object-cover" />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Exact Display Duration */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#9BA3BC] mb-1.5">
+                      Display Duration (Auto-hides after exact time)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5 mb-2">
+                      {(
+                        [
+                          ['10', 'sec', '10s'],
+                          ['30', 'sec', '30s'],
+                          ['1', 'min', '1m'],
+                          ['5', 'min', '5m'],
+                          ['1', 'hr', '1h'],
+                        ] as const
+                      ).map(([val, unit, label]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => {
+                            setMsgDurationValue(val);
+                            setMsgDurationUnit(unit);
+                          }}
+                          className={`px-2.5 py-1 rounded-[4px] text-[11px] font-bold cursor-pointer ${
+                            msgDurationValue === val && msgDurationUnit === unit
+                              ? 'bg-[#0095FF] text-white'
+                              : 'bg-[#141824] border border-[#2E354B] text-[#9BA3BC] hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={9999}
+                        value={msgDurationValue}
+                        onChange={(e) => setMsgDurationValue(e.target.value)}
+                        className="w-[100px] h-[36px] px-3 rounded-[5px] bg-[#141824] border border-[#323A52] text-[13px] font-mono-num font-bold text-white focus:outline-none"
+                      />
+                      <select
+                        value={msgDurationUnit}
+                        onChange={(e) =>
+                          setMsgDurationUnit(e.target.value as 'sec' | 'min' | 'hr')
+                        }
+                        className="flex-1 h-[36px] px-3 rounded-[5px] bg-[#141824] border border-[#323A52] text-[12.5px] font-bold text-white focus:outline-none cursor-pointer"
+                      >
+                        <option value="sec" className="bg-[#1B1F2C]">Seconds</option>
+                        <option value="min" className="bg-[#1B1F2C]">Minutes</option>
+                        <option value="hr" className="bg-[#1B1F2C]">Hours</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    {selectedModalUser.reminderMessage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateUser(selectedModalUser.id, (u) => ({
+                            ...u,
+                            reminderMessage: null,
+                          }));
+                          setControlModal(null);
+                        }}
+                        className="h-[38px] px-3.5 rounded-[6px] bg-[#2E181B] hover:bg-[#3C1E22] border border-[#EC5543]/50 text-[#FF8C82] text-[12px] font-bold cursor-pointer"
+                      >
+                        Clear Active
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="flex-1 h-[38px] px-4 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Send to User Screen</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* MODAL 2: LOCK ACCOUNT */}
+              {controlModal.type === 'lock' && (
+                <form onSubmit={handleLockSubmit} className="p-5 flex flex-col gap-3.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#9BA3BC] mb-1">
+                      Lock Banner Title
+                    </label>
+                    <input
+                      type="text"
+                      value={lockTitle}
+                      onChange={(e) => setLockTitle(e.target.value)}
+                      className="w-full h-[38px] px-3 rounded-[5px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[13px] font-semibold text-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#9BA3BC] mb-1">
+                      Lock Explanation Shown to User
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={lockReason}
+                      onChange={(e) => setLockReason(e.target.value)}
+                      className="w-full p-3 rounded-[5px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] font-medium text-white focus:outline-none resize-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#9BA3BC] mb-1.5">
+                      Lock Duration
+                    </label>
+                    <div className="flex flex-wrap gap-1.5 mb-2">
+                      {(
+                        [
+                          ['30', 'sec', '30s'],
+                          ['5', 'min', '5m'],
+                          ['30', 'min', '30m'],
+                          ['1', 'hr', '1h'],
+                          ['1', 'day', '24h'],
+                          ['0', 'forever', 'Until Unlocked'],
+                        ] as const
+                      ).map(([val, unit, label]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => {
+                            setLockDurationValue(val);
+                            setLockDurationUnit(unit);
+                          }}
+                          className={`px-2.5 py-1 rounded-[4px] text-[11px] font-bold cursor-pointer ${
+                            lockDurationUnit === unit &&
+                            (unit === 'forever' || lockDurationValue === val)
+                              ? 'bg-[#FF8A00] text-white'
+                              : 'bg-[#141824] border border-[#2E354B] text-[#9BA3BC] hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {lockDurationUnit !== 'forever' && (
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={9999}
+                          value={lockDurationValue}
+                          onChange={(e) => setLockDurationValue(e.target.value)}
+                          className="w-[100px] h-[36px] px-3 rounded-[5px] bg-[#141824] border border-[#323A52] text-[13px] font-mono-num font-bold text-white focus:outline-none"
+                        />
+                        <select
+                          value={lockDurationUnit}
+                          onChange={(e) =>
+                            setLockDurationUnit(
+                              e.target.value as 'sec' | 'min' | 'hr' | 'day' | 'forever'
+                            )
+                          }
+                          className="flex-1 h-[36px] px-3 rounded-[5px] bg-[#141824] border border-[#323A52] text-[12.5px] font-bold text-white focus:outline-none cursor-pointer"
+                        >
+                          <option value="sec" className="bg-[#1B1F2C]">Seconds</option>
+                          <option value="min" className="bg-[#1B1F2C]">Minutes</option>
+                          <option value="hr" className="bg-[#1B1F2C]">Hours</option>
+                          <option value="day" className="bg-[#1B1F2C]">Days</option>
+                          <option value="forever" className="bg-[#1B1F2C]">Until Admin Unlock</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="px-3 py-2 rounded-[5px] bg-[#141824] border border-[#2B3349] text-[11px] text-[#9BA3BC]">
+                    Contact Support Redirect included on lock screen:{' '}
+                    <span className="text-[#4BB5FF] font-semibold">{VIP_TELEGRAM_SUPPORT_URL}</span>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    {selectedModalUser.lockState?.locked && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateUser(selectedModalUser.id, (u) => ({
+                            ...u,
+                            lockState: null,
+                          }));
+                          setControlModal(null);
+                        }}
+                        className="h-[38px] px-4 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[12.5px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Unlock className="w-3.5 h-3.5" />
+                        <span>Unlock Now</span>
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="flex-1 h-[38px] px-4 rounded-[6px] bg-[#FF8A00] hover:bg-[#FF9D29] text-white text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Lock Account</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* MODAL 3: VIP INDICATORS & VIP MEMBERS ACCESS TOGGLE (PER-USER ONLY) */}
+              {controlModal.type === 'vip' && (
+                <form onSubmit={handleVipToggleSave} className="p-5 flex flex-col gap-4">
+                  <p className="text-[12px] text-[#9BA3BC] leading-relaxed">
+                    Toggle VIP Indicators and VIP Members access exclusively for{' '}
+                    <strong className="text-white">{selectedModalUser.nickname}</strong>. Other
+                    users will not be affected.
+                  </p>
+
+                  {/* Switch 1: VIP Indicators */}
+                  <button
+                    type="button"
+                    onClick={() => setVipIndDraft((v) => !v)}
+                    className="w-full p-3.5 rounded-[7px] bg-[#141824] border border-[#2E354B] hover:border-[#495374] flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 text-left">
+                      <img
+                        src="/assets/icons/icon_tool_indicators.png"
+                        alt="VIP Indicators"
+                        className="w-5 h-5 object-contain"
+                      />
+                      <div>
+                        <div className="text-[13px] font-bold text-white">VIP Indicators</div>
+                        <div className="text-[11px] text-[#8E96B0]">
+                          Allow candlestick signal indicator & panel access
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-3 py-1 rounded-[5px] text-[11px] font-extrabold ${
+                        vipIndDraft
+                          ? 'bg-[#0FAF59] text-white'
+                          : 'bg-[#2B3040] text-[#8E96B0]'
+                      }`}
+                    >
+                      {vipIndDraft ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+
+                  {/* Switch 2: VIP Members */}
+                  <button
+                    type="button"
+                    onClick={() => setVipMemDraft((v) => !v)}
+                    className="w-full p-3.5 rounded-[7px] bg-[#141824] border border-[#2E354B] hover:border-[#495374] flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 text-left">
+                      <img
+                        src="/assets/icons/icon_live_vip.png"
+                        alt="VIP Members"
+                        className="w-5 h-5 object-contain"
+                      />
+                      <div>
+                        <div className="text-[13px] font-bold text-white">VIP Members</div>
+                        <div className="text-[11px] text-[#8E96B0]">
+                          Allow VIP Membership & leaderboard controls access
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-3 py-1 rounded-[5px] text-[11px] font-extrabold ${
+                        vipMemDraft
+                          ? 'bg-[#8F4DFF] text-white'
+                          : 'bg-[#2B3040] text-[#8E96B0]'
+                      }`}
+                    >
+                      {vipMemDraft ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const bothOn = vipIndDraft && vipMemDraft;
+                        setVipIndDraft(!bothOn);
+                        setVipMemDraft(!bothOn);
+                      }}
+                      className="h-[38px] px-3.5 rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] text-[#D6DBE8] text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                      <span>{vipIndDraft && vipMemDraft ? 'Turn Both OFF' : 'Turn Both ON'}</span>
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 h-[38px] px-4 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>Save User VIP Status</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* MODAL 4: CLOSE / REACTIVATE ACCOUNT */}
+              {controlModal.type === 'close' && (
+                <div className="p-5 flex flex-col gap-4">
+                  <div
+                    className={`flex items-start gap-2.5 p-3.5 rounded-[7px] border ${
+                      selectedModalUser.isClosed
+                        ? 'bg-[#0FAF59]/12 border-[#0FAF59]/40 text-[#2CE07F]'
+                        : 'bg-[#DE4A3F]/15 border-[#EC5543]/45 text-[#FF8C82]'
+                    }`}
+                  >
+                    <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="text-[12px] font-semibold leading-snug">
+                      {selectedModalUser.isClosed
+                        ? 'This account is currently CLOSED. Reactivate it to restore login and trading access.'
+                        : 'Closing this account blocks the user from entering or logging into the platform until an admin reactivates it.'}
+                    </div>
+                  </div>
+
+                  {!selectedModalUser.isClosed && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#9BA3BC] mb-1">
+                        Closure Reason (Shown in Red on Login Screen)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={closeReasonDraft}
+                        onChange={(e) => setCloseReasonDraft(e.target.value)}
+                        className="w-full p-3 rounded-[5px] bg-[#141824] border border-[#323A52] focus:border-[#EC5543] text-[12.5px] font-medium text-white focus:outline-none resize-none"
+                      />
+                    </div>
+                  )}
+
+                  <div className="px-3 py-2 rounded-[5px] bg-[#141824] border border-[#2B3349] text-[11px] text-[#9BA3BC]">
+                    Login Page Support Contact:{' '}
+                    <span className="text-[#4BB5FF] font-semibold">
+                      {VIP_OFFICIAL_SUPPORT_EMAIL}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setControlModal(null)}
+                      className="h-[38px] px-4 rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] text-[#D6DBE8] text-[12.5px] font-bold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    {selectedModalUser.isClosed ? (
+                      <button
+                        type="button"
+                        onClick={() => handleCloseToggle(false)}
+                        className="flex-1 h-[38px] px-4 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <UserCheck className="w-4 h-4" />
+                        <span>Reactivate Account</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleCloseToggle(true)}
+                        className="flex-1 h-[38px] px-4 rounded-[6px] bg-[#EC5543] hover:bg-[#F76251] text-white text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Ban className="w-4 h-4" />
+                        <span>Close Account</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};

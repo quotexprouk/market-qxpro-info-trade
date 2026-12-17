@@ -18,6 +18,7 @@ import { AssetPair, CurrencyCode, TradeOrder } from '../types/trading';
 import { CURRENCIES, getCurrencyConfig, getExchangeRate } from '../data/currencies';
 import { SidebarSection } from './LeftSidebar';
 import { SelectPairPanel } from './SelectPairPanel';
+import { PairInformationModal } from './PairInformationModal';
 
 export type ActiveModal =
   | null
@@ -131,7 +132,9 @@ export const Modals: React.FC<ModalsProps> = ({
   const isJoinUsModal = modal.type === 'sidebar' && modal.section === 'joinus';
 
   const modalMaxWidthClass =
-    modal.type === 'pairPicker'
+    modal.type === 'pairInfo'
+      ? 'max-w-[780px] overflow-visible bg-transparent'
+      : modal.type === 'pairPicker'
       ? 'max-w-[540px]'
       : modal.type === 'exchangeCurrency'
       ? 'max-w-[492px] bg-[#242838] border border-[#343A4F] rounded-[8px] overflow-visible'
@@ -444,39 +447,13 @@ export const Modals: React.FC<ModalsProps> = ({
 
         {/* Pair Information Modal */}
         {modal.type === 'pairInfo' && (
-          <div className="p-5">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2.5">
-                <img
-                  src={activePair.largeIcon ?? activePair.icon}
-                  alt={activePair.symbol}
-                  className="w-6 h-6 object-contain"
-                />
-                <h2 className="text-[16px] font-bold">{activePair.symbol}</h2>
-              </div>
-              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="space-y-2.5 text-[13px]">
-              <div className="flex justify-between py-1.5 border-b border-[#32384E]">
-                <span className="text-[#8E96B0]">Current Rate</span>
-                <span className="font-mono-num font-bold">{currentPrice.toFixed(activePair.decimals)}</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-[#32384E]">
-                <span className="text-[#8E96B0]">Profitability</span>
-                <span className="font-bold text-[#F5A623] tabular-nums">{activePair.payout}%</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-[#32384E]">
-                <span className="text-[#8E96B0]">Market Type</span>
-                <span className="font-semibold">{activePair.isOtc ? 'OTC 24/7 Quote' : 'Interbank Spot'}</span>
-              </div>
-              <div className="flex justify-between py-1.5">
-                <span className="text-[#8E96B0]">Min / Max Trade</span>
-                <span className="font-mono-num font-semibold">$1 — $1,000</span>
-              </div>
-            </div>
-          </div>
+          <PairInformationModal
+            pair={activePair}
+            currentPrice={currentPrice}
+            utcNowMs={utcNowMs}
+            accountCurrency={accountCurrency}
+            onClose={closeAndReset}
+          />
         )}
 
         {/* Join Us Social Networks Modal (exact match to uploaded screenshot) */}

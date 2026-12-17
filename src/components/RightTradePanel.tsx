@@ -36,6 +36,7 @@ interface RightTradePanelProps {
   onChangeInvestment: (newVal: number) => void;
   onTogglePending: () => void;
   onPlaceTrade: (direction: 'buy' | 'sell') => void;
+  onHoverTradeDirection?: (direction: 'buy' | 'sell' | null) => void;
 }
 
 // Exact 13 presets from screenshot: 1m, 2m, 3m, 4m | 5m, 10m, 15m, 30m | 45m, 1h, 2h, 3h | 4h
@@ -239,6 +240,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   onChangeInvestment,
   onTogglePending,
   onPlaceTrade,
+  onHoverTradeDirection,
 }) => {
   const { settings, t } = useSettings();
   const tzOffsetMin = settings.timezoneOffsetMin;
@@ -298,6 +300,12 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
       window.removeEventListener('keydown', handleEsc);
     };
   }, [timePickerOpen]);
+
+  useEffect(() => {
+    return () => {
+      onHoverTradeDirection?.(null);
+    };
+  }, [onHoverTradeDirection]);
 
   const commitTimeDraft = () => {
     setTimeEditing(false);
@@ -719,6 +727,10 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
           <button
             type="button"
             disabled={dailyLimitBlocked}
+            onMouseEnter={() => {
+              if (!dailyLimitBlocked) onHoverTradeDirection?.('buy');
+            }}
+            onMouseLeave={() => onHoverTradeDirection?.(null)}
             onClick={() => handlePlaceOrderClick('buy')}
             className="h-[44px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985] transition-all px-[14px] flex items-center justify-between text-white font-bold text-[14px] cursor-pointer shadow-sm"
           >
@@ -731,6 +743,10 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
           <button
             type="button"
             disabled={dailyLimitBlocked}
+            onMouseEnter={() => {
+              if (!dailyLimitBlocked) onHoverTradeDirection?.('sell');
+            }}
+            onMouseLeave={() => onHoverTradeDirection?.(null)}
             onClick={() => handlePlaceOrderClick('sell')}
             className="h-[44px] rounded-[6px] bg-[#DB4635] hover:bg-[#EC5543] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985] transition-all px-[14px] flex items-center justify-between text-white font-bold text-[14px] cursor-pointer shadow-sm"
           >

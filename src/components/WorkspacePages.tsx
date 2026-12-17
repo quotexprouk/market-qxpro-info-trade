@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -162,6 +162,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 }) => {
   const { settings, updateSettings } = useSettings();
   const [draft, setDraft] = useState<AccountProfileState>(profile);
+  useEffect(() => {
+    setDraft(profile);
+  }, [profile]);
   const [savedToast, setSavedToast] = useState(false);
   const [docExpanded, setDocExpanded] = useState(true);
   const [changingPass, setChangingPass] = useState(false);

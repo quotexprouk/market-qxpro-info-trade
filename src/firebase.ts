@@ -235,3 +235,31 @@ export async function deletePublicLeaderboardOverride(): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export const GLOBAL_REFRESH_ACCOUNT_MARKER = '__GLOBAL_REFRESH__';
+
+export async function publishGlobalLeaderboardRefreshSignal(nonce: number): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('AUTH_REQUIRED');
+  }
+  const safeNonce = Math.max(1, Math.min(100_000_000, Math.round(nonce)));
+  const payload = {
+    ownerUid: user.uid,
+    accountUid: GLOBAL_REFRESH_ACCOUNT_MARKER,
+    displayName: `GLOBAL_REFRESH_${safeNonce}`,
+    country: 'Global',
+    profitBalance: 0,
+    lossBalance: 0,
+    netProfit: 0,
+    position: 0,
+    isPublic: true,
+    updatedAt: serverTimestamp(),
+  };
+  const path = `${LEADERBOARD_COLLECTION}/${user.uid}`;
+  try {
+    await setDoc(doc(db, LEADERBOARD_COLLECTION, user.uid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}

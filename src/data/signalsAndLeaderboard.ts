@@ -188,6 +188,8 @@ export interface MergeLeaderboardParams {
   demoTraders: LeaderboardTrader[];
   vipOverrides: PublicLeaderboardOverride[];
   currentAuthUid: string | null;
+  cycleIndex?: number;
+  cycleStartMs?: number;
   currentUser: {
     accountId: string;
     name: string;
@@ -202,10 +204,43 @@ export interface MergeLeaderboardParams {
   };
 }
 
+function computeOutOfTop20Rank(
+  netProfit: number,
+  top20CutoffProfit: number,
+  cycleIndex: number
+): number {
+  const cutoff = Math.max(1000, top20CutoffProfit);
+  const cycleJitter = (Math.abs(cycleIndex) * 73 + 19) % 180;
+
+  if (netProfit >= 1000) {
+    const t = Math.min(1, Math.max(0, (cutoff - netProfit) / Math.max(1, cutoff - 1000)));
+    return Math.max(21, Math.round(21 + t * (2080 + cycleJitter)));
+  }
+  if (netProfit >= 300) {
+    const t = (1000 - netProfit) / 700;
+    return Math.round(2101 + cycleJitter + t * 1080);
+  }
+  if (netProfit >= 0) {
+    const t = (300 - netProfit) / 300;
+    return Math.round(3181 + cycleJitter + t * 1080);
+  }
+  if (netProfit >= -500) {
+    const t = Math.abs(netProfit) / 500;
+    return Math.round(4261 + cycleJitter + t * 1420);
+  }
+  const extraLoss = Math.abs(netProfit) - 500;
+  return Math.min(
+    18500,
+    Math.round(5681 + cycleJitter + Math.sqrt(extraLoss) * 95 + extraLoss * 0.4)
+  );
+}
+
 export function mergeLeaderboardWithVipOverrides({
   demoTraders,
   vipOverrides,
   currentAuthUid,
+  cycleIndex = 0,
+  cycleStartMs,
   currentUser,
 }: MergeLeaderboardParams): {
   rankedList: LeaderboardTrader[];
@@ -218,14 +253,25 @@ export function mergeLeaderboardWithVipOverrides({
   const slots: Array<LeaderboardTrader | null> = Array.from({ length: 20 }, () => null);
   const autoCandidates: LeaderboardTrader[] = [...demoTraders];
 
+  // Exclude global refresh signal markers and expire any Admin / VIP leaderboard overrides saved before the active cutoff
+  const nonMarkerOverrides = vipOverrides.filter(
+    (ov) => ov.accountUid !== '__GLOBAL_REFRESH__'
+  );
+  const activeOverrides =
+    cycleStartMs !== undefined
+      ? nonMarkerOverrides.filter(
+          (ov) => typeof ov.updatedAtMs === 'number' && ov.updatedAtMs >= cycleStartMs
+        )
+      : nonMarkerOverrides;
+
   const isOverrideMine = (ov: PublicLeaderboardOverride) =>
     Boolean(currentAuthUid && ov.ownerUid === currentAuthUid) ||
     ov.id === '__local_vip__';
 
-  const myOverride = vipOverrides.find(isOverrideMine);
+  const myOverride = activeOverrides.find(isOverrideMine);
 
   // Sort overrides so newest update gets priority if two claim the same fixed slot
-  const sortedOverrides = [...vipOverrides].sort(
+  const sortedOverrides = [...activeOverrides].sort(
     (a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0)
   );
 
@@ -266,8 +312,8 @@ export function mergeLeaderboardWithVipOverrides({
     }
   }
 
-  // Add current user's live trading stats only if they don't already have a VIP override and have > 0 profit
-  if (!myOverride && currentUser.netProfit > 0) {
+  // Add current user's live trading stats whenever they have settled trades in this 06:00 AM cycle (and no VIP override)
+  if (!myOverride && currentUser.tradesCount > 0) {
     autoCandidates.push({
       rank: 0,
       name: currentUser.name,
@@ -300,11 +346,20 @@ export function mergeLeaderboardWithVipOverrides({
   });
 
   const foundMe = rankedList.find((r) => r.isCurrentUser);
+  const userDisplayProfit = myOverride ? myOverride.netProfit : currentUser.netProfit;
+  const top20CutoffProfit = rankedList[rankedList.length - 1]?.profit ?? 6200;
+
+  let userRank: number | null = null;
+  if (foundMe) {
+    userRank = foundMe.rank;
+  } else if (myOverride || currentUser.tradesCount > 0) {
+    userRank = computeOutOfTop20Rank(userDisplayProfit, top20CutoffProfit, cycleIndex);
+  }
 
   return {
     rankedList,
-    userRank: foundMe ? foundMe.rank : null,
-    userDisplayProfit: myOverride ? myOverride.netProfit : currentUser.netProfit,
+    userRank,
+    userDisplayProfit,
     userDisplayCountry: myOverride ? myOverride.country : currentUser.country || 'Bangladesh',
     userDisplayName: myOverride ? myOverride.displayName : currentUser.name,
     userDisplayAvatar:

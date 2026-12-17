@@ -301,3 +301,34 @@
 [data-theme="twilight"] .dark-scroll::-webkit-scrollbar-thumb {
   background: #465378;
 }
+
+@keyframes qxTradeOpenedEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes qxTradeOpenedFadeOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+}
+
+.trade-opened-toast-enter {
+  animation: qxTradeOpenedEnter 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.trade-opened-toast-exit {
+  animation: qxTradeOpenedFadeOut 350ms ease-out forwards;
+}
+

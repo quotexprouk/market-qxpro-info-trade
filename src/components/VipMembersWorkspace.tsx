@@ -6,6 +6,7 @@ import {
   KeyRound,
   AlertCircle,
   RotateCcw,
+  RefreshCw,
   Globe,
   TrendingUp,
   TrendingDown,
@@ -273,7 +274,8 @@ interface VipMembersPageProps {
   onSaveLeaderboardSettings: (
     draft: VipLeaderboardDraft
   ) => Promise<{ status: 'synced' | 'local' | 'error'; message?: string }>;
-  onResetLeaderboardSettings: () => Promise<void>;
+  onResetPersonalLeaderboard: () => Promise<void>;
+  onRefreshAllLeaderboard: () => Promise<{ status: 'synced' | 'local'; message?: string }>;
   onSwitchToLive: () => void;
   onOpenMyAccount: () => void;
   onBackToTrade: () => void;
@@ -293,7 +295,8 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
   onConnectGoogle,
   onSaveLiveBalance,
   onSaveLeaderboardSettings,
-  onResetLeaderboardSettings,
+  onResetPersonalLeaderboard,
+  onRefreshAllLeaderboard,
   onSwitchToLive,
   onOpenMyAccount,
   onBackToTrade,
@@ -325,7 +328,13 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
   const lastSyncedSignatureRef = useRef<string | null>(null);
   useEffect(() => {
     if (!savedLeaderboardOverride) {
-      lastSyncedSignatureRef.current = null;
+      if (lastSyncedSignatureRef.current !== null) {
+        lastSyncedSignatureRef.current = null;
+        setLbProfitInput('0.00');
+        setLbLossInput('0.00');
+        setLbPosition(0);
+        setLbCountry(profile.country || 'Bangladesh');
+      }
       return;
     }
     const sig = [
@@ -341,7 +350,7 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
     setLbLossInput(savedLeaderboardOverride.lossBalance.toFixed(2));
     setLbPosition(savedLeaderboardOverride.position);
     setLbCountry(savedLeaderboardOverride.country || 'Bangladesh');
-  }, [savedLeaderboardOverride]);
+  }, [savedLeaderboardOverride, profile.country]);
 
   useEffect(() => {
     setBalanceInput(liveBalance.toFixed(2));
@@ -485,20 +494,56 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
     }
   };
 
-  const handleResetLeaderboard = async () => {
+  const handlePersonalLeaderboardReset = async () => {
     setLbSaving(true);
+    setLbNotice(null);
     try {
-      await onResetLeaderboardSettings();
+      await onResetPersonalLeaderboard();
       lastSyncedSignatureRef.current = null;
       setLbProfitInput('0.00');
       setLbLossInput('0.00');
       setLbPosition(0);
       setLbCountry(profile.country || 'Bangladesh');
       setLbNotice({
-        text: isBn ? 'কাস্টম লিডারবোর্ড সেটিংস রিসেট হয়েছে।' : 'Custom leaderboard settings cleared.',
+        text: isBn
+          ? 'পার্সোনাল অ্যাকাউন্টের লিডারবোর্ড প্রফিট/লস রিসেট হয়ে $0.00 হয়েছে।'
+          : 'Personal account leaderboard profit/loss has been reset to $0.00.',
         tone: 'success',
       });
-      window.setTimeout(() => setLbNotice(null), 3000);
+      window.setTimeout(() => setLbNotice(null), 4000);
+    } finally {
+      setLbSaving(false);
+    }
+  };
+
+  const handleAllLeaderboardRefresh = async () => {
+    setLbSaving(true);
+    setLbNotice(null);
+    try {
+      const result = await onRefreshAllLeaderboard();
+      lastSyncedSignatureRef.current = null;
+      setLbProfitInput('0.00');
+      setLbLossInput('0.00');
+      setLbPosition(0);
+      setLbCountry(profile.country || 'Bangladesh');
+      if (result.status === 'synced') {
+        setLbNotice({
+          text: isBn
+            ? 'ব্রোকার ওয়েবসাইটের সকল মেম্বারস ও অ্যাক্টিভ ইউজারের লিডারবোর্ড লাইভ রিফ্রেশ হয়েছে।'
+            : 'All website members & active users leaderboard refreshed live across the platform.',
+          tone: 'success',
+        });
+      } else {
+        setLbNotice({
+          text:
+            result.message ||
+            (isBn
+              ? 'সব ইউজারের লিডারবোর্ড রিফ্রেশ হয়েছে। সব ডিভাইসে লাইভ সিঙ্ক করতে উপরে গুগল কানেক্ট করুন।'
+              : 'All leaderboard rankings refreshed on this device. Connect Google above to broadcast to all online users.'),
+          tone: 'warn',
+        });
+      }
+      window.setTimeout(() => setLbNotice(null), 4500);
     } finally {
       setLbSaving(false);
     }
@@ -787,6 +832,9 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
                     : 'Connect Google to Sync All Users'}
                 </button>
               )}
+              <span className="px-2 py-[2px] rounded-[4px] text-[10px] font-semibold bg-[#181C29] border border-[#2C3348] text-[#8E96B0]">
+                {isBn ? 'প্রতিদিন সকাল ৬টায় রিসেট হয়' : 'Resets Daily at 06:00 AM'}
+              </span>
             </div>
 
             <div className="text-[11.5px] font-bold font-mono-num">
@@ -947,17 +995,6 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {savedLeaderboardOverride && (
-                <button
-                  type="button"
-                  disabled={lbSaving}
-                  onClick={handleResetLeaderboard}
-                  className="h-[34px] px-3 rounded-[5px] bg-[#2B3040] hover:bg-[#353C54] text-[#AEB6CC] hover:text-white text-[11.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>{isBn ? 'রিসেট' : 'Reset'}</span>
-                </button>
-              )}
               <button
                 type="submit"
                 disabled={lbSaving}
@@ -990,6 +1027,65 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
               {lbNotice.text}
             </div>
           )}
+
+          {/* Bottom Dual Leaderboard Action Panel: 1) Personal Reset  2) All Website Users Refresh */}
+          <div className="pt-3.5 border-t border-[#2C3348] grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* 1. Personal Account Leaderboard Reset */}
+            <div className="rounded-[7px] bg-[#181C29] border border-[#2C3348] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[12.5px] font-extrabold text-white">
+                    {isBn ? '১. লিডারবোর্ড রিসেট' : '1. Leaderboard Reset'}
+                  </span>
+                  <span className="px-2 py-[2px] rounded-[4px] bg-[#EC5543]/15 border border-[#EC5543]/35 text-[#FF887A] text-[10px] font-bold">
+                    {isBn ? 'পার্সোনাল অ্যাকাউন্ট' : 'Personal Account'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#8E96B0] leading-relaxed mt-1">
+                  {isBn
+                    ? 'শুধুমাত্র আপনার পার্সোনাল লাইভ অ্যাকাউন্টের লিডারবোর্ডে যত প্রফিট বা লস শো করুক না কেন তা রিসেট হয়ে $0.00 দেখাবে।'
+                    : 'Resets only your personal Live account profit or loss on the leaderboard to $0.00 regardless of current P&L.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={lbSaving}
+                onClick={handlePersonalLeaderboardReset}
+                className="h-[38px] px-4 rounded-[6px] bg-[#2C3347] hover:bg-[#EC5543] border border-[#EC5543]/45 hover:border-[#EC5543] text-white text-[12px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50 shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5 stroke-[2.4]" />
+                <span>{isBn ? 'লিডারবোর্ড রিসেট' : 'Leaderboard Reset'}</span>
+              </button>
+            </div>
+
+            {/* 2. All Website Members & Active Users Refresh */}
+            <div className="rounded-[7px] bg-[#181C29] border border-[#2C3348] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[12.5px] font-extrabold text-white">
+                    {isBn ? '২. অল লিডারবোর্ড রিফ্রেশ' : '2. All Leaderboard Refresh'}
+                  </span>
+                  <span className="px-2 py-[2px] rounded-[4px] bg-[#0095FF]/15 border border-[#0095FF]/35 text-[#58B9FF] text-[10px] font-bold">
+                    {isBn ? 'সকল ইউজার • অটো ৬:০০ AM' : 'All Users • Daily 06:00 AM'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#8E96B0] leading-relaxed mt-1">
+                  {isBn
+                    ? 'ব্রোকার ওয়েবসাইটের সকল মেম্বারস ও অ্যাক্টিভ ইউজারের প্রফিট/লস ও পজিশন এখনই রিফ্রেশ হবে (প্রতিদিন সকাল ৬টায় অটো রিফ্রেশ)।'
+                    : 'Manually refreshes all website members & active users profit/loss and rankings now (also auto-refreshes every 24h at 06:00 AM).'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={lbSaving}
+                onClick={handleAllLeaderboardRefresh}
+                className="h-[38px] px-4 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] active:scale-[0.99] text-white text-[12px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50 shrink-0 shadow-[0_4px_14px_rgba(0,149,255,0.28)]"
+              >
+                <RefreshCw className="w-3.5 h-3.5 stroke-[2.4]" />
+                <span>{isBn ? 'অল রিফ্রেশ' : 'All Refresh'}</span>
+              </button>
+            </div>
+          </div>
         </form>
       </div>
     </div>

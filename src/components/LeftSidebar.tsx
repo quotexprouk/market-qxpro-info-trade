@@ -14,7 +14,8 @@ export type SidebarSection =
   | 'help'
   | 'settings'
   | 'vipIndicators'
-  | 'vipMembers';
+  | 'vipMembers'
+  | 'vipAccess';
 
 interface LeftSidebarProps {
   collapsed: boolean;

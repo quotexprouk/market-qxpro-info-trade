@@ -1,6 +1,7 @@
 export type AccountMode = 'live' | 'demo';
 
-export type { CurrencyCode } from '../data/currencies';
+import type { CurrencyCode } from '../data/currencies';
+export type { CurrencyCode };
 
 export type ChartStyle = 'candles' | 'hollow' | 'bars' | 'area' | 'heiken';
 
@@ -222,5 +223,49 @@ export interface CandleSignal {
   strength: 'doji' | 'medium' | 'strong';
   triggerAtMs: number;
   isHistorical?: boolean;
+}
+
+export interface UserReminderMessage {
+  id: string;
+  title: string;
+  message: string;
+  iconSrc: string;
+  sentAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface UserLockState {
+  locked: boolean;
+  title: string;
+  reason: string;
+  lockedAtMs: number;
+  unlockAtMs: number | null; // null = locked until admin unlocks
+}
+
+export interface ManagedUserRecord {
+  id: string;
+  isCurrentSession?: boolean;
+  uid: string;
+  nickname: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  dob: string;
+  country: string;
+  address: string;
+  avatarUrl?: string | null;
+  liveBalance: number;
+  demoBalance: number;
+  currency: CurrencyCode;
+  isOnline: boolean;
+  lastSeenLabel: string;
+  licenseKey: string | null;
+  vipIndicatorsEnabled: boolean;
+  vipMembersEnabled: boolean;
+  reminderMessage: UserReminderMessage | null;
+  lockState: UserLockState | null;
+  isClosed: boolean;
+  closedReason: string;
+  closedAtMs: number | null;
 }
 
