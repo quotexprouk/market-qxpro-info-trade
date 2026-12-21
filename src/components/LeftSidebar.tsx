@@ -46,9 +46,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   }
 
   return (
-    <aside className="hidden md:flex w-[70px] xl:w-[72px] bg-[#1C1F2D] flex-col items-center justify-between pb-2 pt-0.5 shrink-0 z-30 select-none overflow-y-auto no-scrollbar">
-      {/* Top primary navigation — exact 60x60 buttons with compact text */}
-      <nav className="flex flex-col items-center gap-[5px] [@media(min-height:860px)]:gap-[7px] w-full px-1">
+    <aside className="hidden md:flex w-[72px] px-[6px] bg-[#1C1F2D] flex-col items-center justify-between pb-2 pt-0.5 shrink-0 z-30 select-none overflow-y-auto no-scrollbar">
+      {/* Top primary navigation — exact 60px centered column matching nav.FOuNe */}
+      <nav className="w-[60px] flex flex-col items-center gap-[6px] [@media(min-height:860px)]:gap-[8px]">
         {/* TRADE */}
         <button
           onClick={() => onSelectSection('trade')}
@@ -206,7 +206,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       {/* Bottom controls — exact 60 x 176 container with 10px top padding */}
       <div className="w-[60px] pt-[10px] flex flex-col items-center gap-[8px] shrink-0">
         {/* 2x2 utility icons */}
-        <div className="w-full grid grid-cols-2 gap-x-[10px] gap-y-[7px] px-[4px] items-center justify-items-center">
+        <div className="w-[60px] grid grid-cols-2 gap-x-[8px] gap-y-[7px] items-center justify-items-center">
           <button
             type="button"
             onClick={onToggleFullscreen}
@@ -256,24 +256,64 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </button>
 
           <button
+            type="button"
             onClick={onToggleMute}
+            aria-label={soundMuted ? 'Unmute sounds' : 'Mute sounds'}
             title={soundMuted ? 'Unmute sounds' : 'Mute sounds'}
-            className={`w-[22px] h-[22px] flex items-center justify-center transition-opacity cursor-pointer ${
-              soundMuted ? 'opacity-55 hover:opacity-100' : 'opacity-100 brightness-125'
+            className={`w-[22px] h-[22px] flex items-center justify-center transition-opacity cursor-pointer text-white theme-invert-icon ${
+              soundMuted ? 'opacity-100' : 'opacity-[0.38] hover:opacity-100'
             }`}
           >
-            <img
-              src="/assets/icons/icon_mute.png"
-              alt="Audio"
-              className="w-[15px] h-[14px] object-contain theme-invert-icon"
-            />
+            {soundMuted ? (
+              <svg
+                viewBox="0 0 22 20"
+                className="w-[17px] h-[15px] block"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M1.2 6.8C1.2 6.36 1.56 6 2 6H5.1L9.65 1.85C10.1 1.44 10.8 1.76 10.8 2.36V17.64C10.8 18.24 10.1 18.56 9.65 18.15L5.1 14H2C1.56 14 1.2 13.64 1.2 13.2V6.8Z"
+                  fill="currentColor"
+                />
+                <path
+                  d="M14.3 7.6L18.7 12.4M18.7 7.6L14.3 12.4"
+                  stroke="currentColor"
+                  strokeWidth="2.05"
+                  strokeLinecap="round"
+                />
+              </svg>
+            ) : (
+              <svg
+                viewBox="0 0 23 20"
+                className="w-[18px] h-[15px] block"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M1.2 6.8C1.2 6.36 1.56 6 2 6H5.1L9.65 1.85C10.1 1.44 10.8 1.76 10.8 2.36V17.64C10.8 18.24 10.1 18.56 9.65 18.15L5.1 14H2C1.56 14 1.2 13.64 1.2 13.2V6.8Z"
+                  fill="currentColor"
+                />
+                <path
+                  d="M13.65 6.45C15.1 7.42 15.9 8.65 15.9 10C15.9 11.35 15.1 12.58 13.65 13.55"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M16.55 3.65C18.95 5.28 20.3 7.48 20.3 10C20.3 12.52 18.95 14.72 16.55 16.35"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                />
+              </svg>
+            )}
           </button>
         </div>
 
         {/* JOIN US */}
         <button
           onClick={() => onSelectSection('joinus')}
-          className="w-[60px] h-[46px] py-[7px] rounded-[6px] bg-[#1F273B] hover:bg-[#27324C] transition-colors flex flex-col items-center justify-center gap-[4px] cursor-pointer"
+          className="w-[60px] h-[46px] py-[7px] rounded-[6px] bg-[#19273E] hover:bg-[#223452] transition-colors flex flex-col items-center justify-center gap-[4px] cursor-pointer"
         >
           <img
             src="/assets/icons/icon_joinus.png"

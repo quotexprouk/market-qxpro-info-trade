@@ -33,6 +33,14 @@ export type ActiveModal =
   | { type: 'logout' }
   | { type: 'exchangeCurrency' }
   | { type: 'dailyLimit' }
+  | { type: 'runOutOfFunds' }
+  | {
+      type: 'accountTypeChanged';
+      fromMode: 'live' | 'demo';
+      toMode: 'live' | 'demo';
+      liveBalance: number;
+      demoBalance: number;
+    }
   | { type: 'sidebar'; section: Exclude<SidebarSection, 'trade'> };
 
 interface ModalsProps {
@@ -44,12 +52,14 @@ interface ModalsProps {
   currentPrice: number;
   utcNowMs: number;
   liveBalance: number;
+  lastDepositInfo?: { amount: number; dateMs: number };
   accountCurrency: CurrencyCode;
   dailyLossLimit: number | null;
   dailyNetLoss: number;
   alerts: Array<{ id: string; symbol: string; price: number }>;
   trades: TradeOrder[];
   onClose: () => void;
+  onOpenDeposit?: () => void;
   onSelectPair: (pair: AssetPair) => void;
   onToggleFavorite: (pairId: string) => void;
   onDeposit: (amount: number) => void;
@@ -69,12 +79,14 @@ export const Modals: React.FC<ModalsProps> = ({
   currentPrice,
   utcNowMs,
   liveBalance,
+  lastDepositInfo,
   accountCurrency,
   dailyLossLimit,
   dailyNetLoss,
   alerts,
   trades,
   onClose,
+  onOpenDeposit,
   onSelectPair,
   onToggleFavorite,
   onDeposit,
@@ -135,7 +147,11 @@ export const Modals: React.FC<ModalsProps> = ({
     modal.type === 'pairInfo'
       ? 'max-w-[780px] overflow-visible bg-transparent'
       : modal.type === 'pairPicker'
-      ? 'max-w-[540px]'
+      ? 'max-w-full w-full h-[100dvh]'
+      : modal.type === 'runOutOfFunds'
+      ? 'max-w-[730px] bg-[#2B3040] rounded-[6px] overflow-hidden trade-opened-toast-enter'
+      : modal.type === 'accountTypeChanged'
+      ? 'max-w-[420px] w-full bg-[#2B3040] rounded-[6px] overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.55)] modal-pop-120fps'
       : modal.type === 'exchangeCurrency'
       ? 'max-w-[492px] bg-[#242838] border border-[#343A4F] rounded-[8px] overflow-visible'
       : isJoinUsModal
@@ -144,11 +160,19 @@ export const Modals: React.FC<ModalsProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className={`backdrop-fade-120fps fixed inset-0 z-50 flex items-center justify-center ${
+        modal.type === 'pairPicker'
+          ? 'p-0 overflow-hidden bg-[#1B1D24]'
+          : modal.type === 'accountTypeChanged'
+          ? 'p-2 sm:p-4 overflow-y-auto dark-scroll bg-[#1C1F2D]/65 backdrop-blur-[4px]'
+          : 'p-2 sm:p-4 overflow-y-auto dark-scroll bg-black/60 backdrop-blur-[2px]'
+      }`}
       onClick={closeAndReset}
     >
       <div
-        className={`w-full ${modalMaxWidthClass} shadow-2xl text-white`}
+        className={`w-full ${modal.type === 'pairPicker' ? 'h-full' : 'my-auto'} ${modalMaxWidthClass} ${
+          modal.type === 'runOutOfFunds' || modal.type === 'pairPicker' ? '' : 'modal-pop-120fps'
+        } shadow-2xl text-white`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Mobile Pair Picker Modal */}
@@ -977,6 +1001,191 @@ export const Modals: React.FC<ModalsProps> = ({
             </div>
           </div>
         )}
+
+        {/* Live Account Out-of-Funds Modal (exact match to Screenshot 235549) */}
+        {modal.type === 'runOutOfFunds' && (() => {
+          const depAmt = lastDepositInfo?.amount ?? 100;
+          const depDate = new Date(lastDepositInfo?.dateMs ?? utcNowMs);
+          const dd = String(depDate.getDate()).padStart(2, '0');
+          const mm = String(depDate.getMonth() + 1).padStart(2, '0');
+          const yyyy = depDate.getFullYear();
+          const depDateStr = `${dd}.${mm}.${yyyy}`;
+          return (
+            <div className="relative px-7 sm:px-9 py-7 select-none">
+              <button
+                type="button"
+                onClick={closeAndReset}
+                aria-label="Close"
+                className="absolute top-6 right-6 text-[#8E96B0] hover:text-white transition-colors cursor-pointer p-1"
+              >
+                <X className="w-[18px] h-[18px] stroke-[2]" />
+              </button>
+
+              <div className="flex items-start gap-4 pr-8">
+                <svg
+                  viewBox="0 0 40 34"
+                  className="w-[38px] h-[32px] shrink-0 text-white fill-current mt-0.5"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M6 7.5C6 4.46 8.46 2 11.5 2H31c1.1 0 2 .9 2 2v2.5H11.5C9.57 6.5 8 8.07 8 10V26c0 .55-.45 1-1 1H6V7.5z"
+                    opacity="0.88"
+                  />
+                  <rect x="4" y="6" width="31" height="24" rx="4" />
+                  <path d="M25 14h12v8H25a3 3 0 01-3-3v-2a3 3 0 013-3z" fill="#2B3040" />
+                  <rect x="25.5" y="15" width="11" height="6" rx="2.5" fill="currentColor" />
+                  <circle cx="29" cy="18" r="1.4" fill="#2B3040" />
+                </svg>
+
+                <div>
+                  <h2 className="text-[18px] sm:text-[19px] font-bold text-white leading-tight">
+                    Have you run out of funds?
+                  </h2>
+                  <p className="mt-1 text-[12.5px] sm:text-[13px] text-[#B8C0D4]">
+                    Your balance is{' '}
+                    <span className="tabular-nums">
+                      {fromCfg.symbol}
+                      {liveBalance.toFixed(2)}
+                    </span>
+                    . Top up and Continue trading with Quotex!
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-5 mb-5 rounded-[6px] border-[2px] border-[#0FAF59] bg-[#2B3040] px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <div className="text-[24px] sm:text-[26px] font-bold text-[#0FAF59] tabular-nums leading-none">
+                    {fromCfg.symbol}
+                    {depAmt.toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </div>
+                  <div className="mt-2 text-[12.5px] font-medium text-white">
+                    Your last deposit was at {depDateStr}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAmountInput('100');
+                    setDoneMessage(null);
+                    onOpenDeposit?.();
+                  }}
+                  className="px-6 h-[42px] rounded-[5px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.985] transition-all text-white text-[13.5px] font-bold whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  Top up with {fromCfg.symbol}100
+                </button>
+              </div>
+
+              <p className="text-[12px] sm:text-[12.5px] text-[#B8C0D4] leading-[1.45]">
+                Risk Warning: Trading in the financial markets carries risks and may not be suitable for all investors due to the high risk of losing the investment. You should only invest the amount you can afford to lose.
+              </p>
+            </div>
+          );
+        })()}
+
+        {modal.type === 'accountTypeChanged' && (() => {
+          const fmtBal = (n: number) => {
+            const isZero = Math.abs(n) < 0.005;
+            return `${fromCfg.symbol}${
+              isZero
+                ? '0'
+                : n.toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })
+            }`;
+          };
+          const fromIsLive = modal.fromMode === 'live';
+          const toIsLive = modal.toMode === 'live';
+          const liveIcon =
+            modal.liveBalance >= 10000
+              ? '/assets/icons/icon_live_vip.png'
+              : modal.liveBalance >= 5000
+              ? '/assets/icons/icon_live_pro.png'
+              : '/assets/icons/icon_live_plane.png';
+          const demoIcon = '/assets/icons/icon_demo_cap.png';
+
+          return (
+            <div className="relative p-[22px] sm:p-[30px] font-['Roboto',Arial,Helvetica,sans-serif]">
+              <button
+                type="button"
+                onClick={closeAndReset}
+                aria-label="Close modal"
+                className="absolute top-[16px] right-[16px] p-1 text-[#7E87A0] hover:text-white transition-colors cursor-pointer"
+              >
+                <X className="w-[16px] h-[16px] stroke-[1.9]" />
+              </button>
+
+              {/* Header: 360 x 44.81, pb-20px, mb-20px, left-aligned bold white with subtle divider */}
+              <div className="pb-[20px] mb-[20px] border-b border-[#40475C]">
+                <h2 className="text-[20px] font-bold text-white leading-[24px] text-left pr-6">
+                  Account type changed
+                </h2>
+              </div>
+
+              {/* Centered Subtitle */}
+              <p className="text-[13.5px] font-normal text-[#9DA5BC] text-center leading-snug">
+                You are now trading on a {toIsLive ? 'Live Account' : 'Demo Account'}
+              </p>
+
+              {/* Body Block: 360 x 130.59 — faded left account (no border) -> blue arrow -> 180.8 x 90.59 bordered right account */}
+              <div className="flex items-center justify-between gap-2 my-[20px]">
+                {/* Previous Account (borderless, faded) */}
+                <div className="flex-1 min-w-0 flex flex-col items-center justify-center opacity-50 py-2">
+                  <img
+                    src={fromIsLive ? liveIcon : demoIcon}
+                    alt={fromIsLive ? 'Live Account' : 'Demo Account'}
+                    className="w-[20px] h-[20px] object-contain mb-[6px]"
+                  />
+                  <span
+                    className={`text-[10px] font-bold tracking-[0.03em] uppercase leading-tight whitespace-nowrap ${
+                      fromIsLive ? 'text-[#0FAF59]' : 'text-[#F5A623]'
+                    }`}
+                  >
+                    {fromIsLive ? 'LIVE ACCOUNT' : 'DEMO ACCOUNT'}
+                  </span>
+                  <span className="mt-[4px] text-[13.5px] font-semibold text-[#C6CCE0] tabular-nums leading-tight">
+                    {fmtBal(fromIsLive ? modal.liveBalance : modal.demoBalance)}
+                  </span>
+                </div>
+
+                {/* Blue Arrow */}
+                <ArrowRight className="w-[16px] h-[16px] text-[#026FD3] shrink-0 stroke-[2.2]" />
+
+                {/* Active New Account (180.8 x 90.59, subtle gray-slate 1px border) */}
+                <div className="w-[168px] sm:w-[180.8px] h-[90.59px] shrink-0 rounded-[6px] border border-[#444C62] bg-[#2B3040] flex flex-col items-center justify-center px-3">
+                  <img
+                    src={toIsLive ? liveIcon : demoIcon}
+                    alt={toIsLive ? 'Live Account' : 'Demo Account'}
+                    className="w-[22px] h-[22px] object-contain mb-[6px]"
+                  />
+                  <span
+                    className={`text-[10.5px] font-bold tracking-[0.03em] uppercase leading-tight whitespace-nowrap ${
+                      toIsLive ? 'text-[#0FAF59]' : 'text-[#F5A623]'
+                    }`}
+                  >
+                    {toIsLive ? 'LIVE ACCOUNT' : 'DEMO ACCOUNT'}
+                  </span>
+                  <span className="mt-[4px] text-[18px] font-bold text-white tabular-nums leading-tight">
+                    {fmtBal(toIsLive ? modal.liveBalance : modal.demoBalance)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Full-width Close Button */}
+              <button
+                type="button"
+                onClick={closeAndReset}
+                className="w-full h-[38px] rounded-[5px] bg-[#3A4155] hover:bg-[#464F68] active:scale-[0.985] transition-all text-white text-[13px] font-bold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

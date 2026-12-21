@@ -86,27 +86,34 @@ const TRADER_POOL: PoolTraderSeed[] = [
   { name: 'Zayed_Dubai', country: 'UAE', avatarIcon: '/assets/icons/more/lb_user_default.png' },
 ];
 
-const REFERENCE_PROFITS = [
+export const LEADERBOARD_SIZE = 20;
+
+const PEAK_PROFITS: number[] = [
   36800.0,
-  34200.0,
-  31950.0,
-  30410.0,
-  23104.64,
-  21515.01,
-  19050.0,
-  17960.0,
-  17838.99,
-  14445.55,
-  13780.0,
+  34600.0,
+  32400.0,
+  30500.0,
+  26400.0,
+  23800.0,
+  21500.0,
+  19600.0,
+  18200.0,
+  16500.0,
+  15100.0,
+  13900.0,
   12750.0,
-  11556.71,
-  10380.0,
-  8267.49,
-  8139.16,
+  11600.0,
+  10450.0,
+  9400.0,
+  8650.0,
   8010.0,
-  7645.2,
-  7120.85,
-  6540.0,
+  7420.0,
+  6890.0,
+  6240.0,
+  5680.0,
+  5120.0,
+  4590.0,
+  4080.0,
 ];
 
 function mulberry32(seed: number) {
@@ -137,35 +144,110 @@ export function getDailyLeaderboardCycle(utcNowMs: number, timezoneOffsetMin = 3
   return { cycleIndex, cycleStartMs, cycleEndMs, remainingMs };
 }
 
-export function getDemoLeaderboardForCycle(cycleIndex: number): LeaderboardTrader[] {
+export interface DemoLeaderboardTimeOptions {
+  utcNowMs?: number;
+  cycleStartMs?: number;
+  cycleEndMs?: number;
+  anchorMs?: number;
+}
+
+/**
+ * Generates 25 (20+) deterministic daily top traders whose profits start small right after
+ * 06:00 AM (or after a manual refresh), grow gradually over the next 24 hours with organic
+ * up/down trading swings, and dynamically swap rankings over time.
+ */
+export function getDemoLeaderboardForCycle(
+  cycleIndex: number,
+  options?: DemoLeaderboardTimeOptions
+): LeaderboardTrader[] {
   const rng = mulberry32(cycleIndex * 7919 + 131);
 
-  // Fisher-Yates shuffle a copy of TRADER_POOL deterministically for this 6:00 AM daily cycle
+  // Fisher-Yates shuffle a copy of TRADER_POOL deterministically for this cycle
   const shuffled = [...TRADER_POOL];
   for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
 
-  const picked = shuffled.slice(0, 20);
-  const generatedProfits = REFERENCE_PROFITS.map((base, idx) => {
-    const factor = 0.85 + rng() * 0.3;
-    const raw = base * factor;
-    if (idx < 4 && rng() > 0.2) {
-      return Number((30200 + (4 - idx) * 1400 + rng() * 1200).toFixed(2));
+  const picked = shuffled.slice(0, LEADERBOARD_SIZE);
+  const hasTimeContext =
+    typeof options?.utcNowMs === 'number' &&
+    (typeof options?.anchorMs === 'number' || typeof options?.cycleStartMs === 'number');
+
+  // 24-hour progression ratio in [0, 1] measured from 06:00 AM (or manual refresh anchor)
+  let progress = 1;
+  let tickBucket = 0;
+  if (hasTimeContext) {
+    const anchor = options!.anchorMs ?? options!.cycleStartMs ?? 0;
+    const end = options!.cycleEndMs ?? anchor + 86_400_000;
+    const now = options!.utcNowMs!;
+    const spanMs = Math.max(60_000, end - anchor);
+    const elapsedMs = Math.max(0, Math.min(spanMs, now - anchor));
+    // Step progression strictly on 2-hour intervals so profits & ranks shift calmly
+    const TWO_HOURS_MS = 7_200_000;
+    const steppedElapsedMs = Math.floor(elapsedMs / TWO_HOURS_MS) * TWO_HOURS_MS;
+    progress = steppedElapsedMs / spanMs;
+    tickBucket = Math.floor(steppedElapsedMs / TWO_HOURS_MS);
+  }
+
+  const rawPeaks = PEAK_PROFITS.map((base, idx) => {
+    const factor = 0.86 + rng() * 0.28;
+    if (idx < 4 && rng() > 0.25) {
+      return Number((30200 + (4 - idx) * 1450 + rng() * 1400).toFixed(2));
     }
-    return Number(raw.toFixed(2));
+    return Number((base * factor).toFixed(2));
   }).sort((a, b) => b - a);
 
-  return picked.map((seed, idx) => {
-    const profit = generatedProfits[idx] ?? 6200;
-    const plusCap = profit >= 30000;
-    const tradesCount = 28 + Math.floor(rng() * 56);
+  const traders: LeaderboardTrader[] = picked.map((seed, idx) => {
+    const peakProfit = rawPeaks[idx] ?? 3800;
+    // Right after 06:00 AM / refresh, traders start from small balances ($12 - $195)
+    const startProfit = 12 + rng() * 183;
+    const growthExp = 0.72 + rng() * 0.28;
+    const phaseA = rng() * Math.PI * 2;
+    const phaseB = rng() * Math.PI * 2;
+    const freqA = 0.55 + rng() * 0.45; // smooth shift across 2-hour intervals
+    const freqB = 1.15 + rng() * 0.65;
+    const momentumDrift = 0.88 + rng() * 0.24;
+    const targetTrades = 28 + Math.floor(rng() * 64);
+    const winRatio = 0.56 + rng() * 0.2;
+    const minTrade = 10 + Math.floor(rng() * 4) * 5;
+    const maxTrade = Math.min(3000, 450 + Math.floor(rng() * 12) * 200);
+
+    let profit: number;
+    let tradesCount: number;
+
+    if (!hasTimeContext) {
+      profit = Number(peakProfit.toFixed(2));
+      tradesCount = targetTrades;
+    } else {
+      // Smooth 24h organic climb from startProfit -> peakProfit (stepped every 2 hours)
+      const curvedProgress = Math.pow(progress, growthExp);
+      const baseLevel = startProfit + (peakProfit - startProfit) * curvedProgress * momentumDrift;
+
+      // Occasional modest pullback/surge every 2 hours so ranks swap naturally
+      const waveA = Math.sin(tickBucket * freqA + phaseA);
+      const waveB = Math.cos(tickBucket * freqB + phaseB);
+      const stepRng = mulberry32(cycleIndex * 31337 + idx * 997 + tickBucket * 17);
+      const microShock = (stepRng() - 0.46) * 2;
+
+      const relSwingAmp = progress < 0.05 ? 0.22 : 0.07 + (idx / LEADERBOARD_SIZE) * 0.07;
+      const absSwingFloor = 8 + Math.min(90, baseLevel * 0.14);
+      const delta =
+        tickBucket === 0
+          ? 0
+          : (waveA * 0.55 + waveB * 0.3 + microShock * 0.35) *
+            Math.max(absSwingFloor, baseLevel * relSwingAmp);
+
+      profit = Number(Math.max(5.5, baseLevel + delta).toFixed(2));
+      tradesCount = Math.max(1, Math.round(1 + (targetTrades - 1) * Math.pow(progress, 0.82)));
+    }
+
     const profitableTrades = Math.min(
       tradesCount,
-      Math.max(12, Math.round(tradesCount * (0.56 + rng() * 0.2)))
+      Math.max(1, Math.round(tradesCount * winRatio))
     );
     const avgProfit = Number((profit / Math.max(1, profitableTrades)).toFixed(2));
+    const plusCap = profit >= 30000;
 
     return {
       rank: idx + 1,
@@ -178,10 +260,14 @@ export function getDemoLeaderboardForCycle(cycleIndex: number): LeaderboardTrade
       tradesCount,
       profitableTrades,
       avgProfit,
-      minTrade: 10 + Math.floor(rng() * 4) * 5,
-      maxTrade: Math.min(3000, 450 + Math.floor(rng() * 12) * 200),
+      minTrade,
+      maxTrade: Math.max(minTrade, maxTrade),
     };
   });
+
+  // Sort by current dynamic profit descending so traders naturally swap positions
+  traders.sort((a, b) => b.profit - a.profit);
+  return traders.map((tr, idx) => ({ ...tr, rank: idx + 1 }));
 }
 
 export interface MergeLeaderboardParams {
@@ -204,42 +290,39 @@ export interface MergeLeaderboardParams {
   };
 }
 
-function computeOutOfTop20Rank(
-  netProfit: number,
-  top20CutoffProfit: number,
-  cycleIndex: number
-): number {
-  const cutoff = Math.max(1000, top20CutoffProfit);
-  const cycleJitter = (Math.abs(cycleIndex) * 73 + 19) % 180;
+const MIN_RANK_100_PROFIT = 300;
 
-  if (netProfit >= 1000) {
-    const t = Math.min(1, Math.max(0, (cutoff - netProfit) / Math.max(1, cutoff - 1000)));
-    return Math.max(21, Math.round(21 + t * (2080 + cycleJitter)));
+export function formatLeaderboardPosition(rank: number | null | undefined): string {
+  if (rank === null || rank === undefined || !Number.isFinite(rank) || rank > 100) {
+    return '100+';
   }
-  if (netProfit >= 300) {
-    const t = (1000 - netProfit) / 700;
-    return Math.round(2101 + cycleJitter + t * 1080);
+  return String(Math.max(1, Math.round(rank)));
+}
+
+function computeOutOfListRank(
+  netProfit: number,
+  listCutoffProfit: number,
+  listSize: number
+): number {
+  if (netProfit <= 0) {
+    return 101; // Displays as "100+"
   }
-  if (netProfit >= 0) {
-    const t = (300 - netProfit) / 300;
-    return Math.round(3181 + cycleJitter + t * 1080);
+  const minThreshold = Math.min(MIN_RANK_100_PROFIT, Math.max(10, listCutoffProfit * 0.15));
+  if (netProfit < minThreshold) {
+    return 101; // Displays as "100+"
   }
-  if (netProfit >= -500) {
-    const t = Math.abs(netProfit) / 500;
-    return Math.round(4261 + cycleJitter + t * 1420);
+  const cutoff = Math.max(minThreshold + 10, listCutoffProfit);
+  if (netProfit >= cutoff) {
+    return listSize + 1;
   }
-  const extraLoss = Math.abs(netProfit) - 500;
-  return Math.min(
-    18500,
-    Math.round(5681 + cycleJitter + Math.sqrt(extraLoss) * 95 + extraLoss * 0.4)
-  );
+  const t = (cutoff - netProfit) / (cutoff - minThreshold);
+  return Math.min(100, Math.max(listSize + 1, Math.round(listSize + 1 + t * (100 - listSize - 1))));
 }
 
 export function mergeLeaderboardWithVipOverrides({
   demoTraders,
   vipOverrides,
   currentAuthUid,
-  cycleIndex = 0,
   cycleStartMs,
   currentUser,
 }: MergeLeaderboardParams): {
@@ -250,10 +333,11 @@ export function mergeLeaderboardWithVipOverrides({
   userDisplayName: string;
   userDisplayAvatar: string;
 } {
-  const slots: Array<LeaderboardTrader | null> = Array.from({ length: 20 }, () => null);
+  const targetSize = Math.max(LEADERBOARD_SIZE, demoTraders.length);
+  const slots: Array<LeaderboardTrader | null> = Array.from({ length: targetSize }, () => null);
   const autoCandidates: LeaderboardTrader[] = [...demoTraders];
 
-  // Exclude global refresh signal markers and expire any Admin / VIP leaderboard overrides saved before the active cutoff
+  // Exclude global refresh signal markers and expire any overrides saved before the active cutoff
   const nonMarkerOverrides = vipOverrides.filter(
     (ov) => ov.accountUid !== '__GLOBAL_REFRESH__'
   );
@@ -278,15 +362,22 @@ export function mergeLeaderboardWithVipOverrides({
   for (const ov of sortedOverrides) {
     const isMe = isOverrideMine(ov);
     const hasLiveTrades = isMe && currentUser.tradesCount > 0;
+    const isPinnedPosition = ov.position >= 1 && ov.position <= 20;
+
+    // For auto-synced live-trade entries (position === 0) belonging to me, reflect exact local live stats
+    const effectiveProfit = isMe && !isPinnedPosition && hasLiveTrades
+      ? currentUser.netProfit
+      : ov.netProfit;
+
     const tradesCount = hasLiveTrades ? currentUser.tradesCount : 42;
     const profitableTrades = hasLiveTrades
       ? currentUser.profitableTrades
-      : ov.netProfit < 0
+      : effectiveProfit < 0
       ? 12
       : 29;
     const avgProfit = hasLiveTrades
       ? currentUser.avgProfit
-      : Number((ov.netProfit / Math.max(1, profitableTrades)).toFixed(2));
+      : Number((effectiveProfit / Math.max(1, profitableTrades)).toFixed(2));
 
     const trader: LeaderboardTrader = {
       rank: 0,
@@ -294,7 +385,7 @@ export function mergeLeaderboardWithVipOverrides({
       country: ov.country,
       flagIcon: getLeaderboardFlagIcon(ov.country),
       avatarIcon: ov.avatarUrl || '/assets/icons/more/lb_user_default.png',
-      profit: ov.netProfit,
+      profit: effectiveProfit,
       profitDisplay: undefined,
       tradesCount,
       profitableTrades,
@@ -302,17 +393,17 @@ export function mergeLeaderboardWithVipOverrides({
       minTrade: isMe && currentUser.minTrade > 0 ? currentUser.minTrade : 25,
       maxTrade: isMe && currentUser.maxTrade > 0 ? currentUser.maxTrade : 1500,
       isCurrentUser: isMe,
-      isVipPinned: true,
+      isVipPinned: isPinnedPosition,
     };
 
-    if (ov.position >= 1 && ov.position <= 20 && slots[ov.position - 1] === null) {
+    if (isPinnedPosition && slots[ov.position - 1] === null) {
       slots[ov.position - 1] = trader;
-    } else {
+    } else if (effectiveProfit > 0 || isPinnedPosition) {
       autoCandidates.push(trader);
     }
   }
 
-  // Add current user's live trading stats whenever they have settled trades in this 06:00 AM cycle (and no VIP override)
+  // Add current user's live trading stats whenever they have settled Live Balance trades in this cycle (and no override)
   if (!myOverride && currentUser.tradesCount > 0) {
     autoCandidates.push({
       rank: 0,
@@ -330,7 +421,7 @@ export function mergeLeaderboardWithVipOverrides({
     });
   }
 
-  // Sort remaining candidates by profit descending (with VIP auto overrides prioritized on ties)
+  // Sort remaining candidates by profit descending (with pinned VIP overrides prioritized on ties)
   autoCandidates.sort((a, b) => {
     if (b.profit !== a.profit) return b.profit - a.profit;
     return (b.isVipPinned ? 1 : 0) - (a.isVipPinned ? 1 : 0);
@@ -346,14 +437,23 @@ export function mergeLeaderboardWithVipOverrides({
   });
 
   const foundMe = rankedList.find((r) => r.isCurrentUser);
-  const userDisplayProfit = myOverride ? myOverride.netProfit : currentUser.netProfit;
-  const top20CutoffProfit = rankedList[rankedList.length - 1]?.profit ?? 6200;
+  const myIsManualPin = Boolean(myOverride && myOverride.position >= 1 && myOverride.position <= 20);
+  const userDisplayProfit = myIsManualPin
+    ? myOverride!.netProfit
+    : currentUser.tradesCount > 0
+    ? currentUser.netProfit
+    : myOverride
+    ? myOverride.netProfit
+    : 0;
+  const naturalCutoff = demoTraders[demoTraders.length - 1]?.profit ?? 4000;
+  const unpinnedLast = [...rankedList].reverse().find((r) => !r.isVipPinned)?.profit;
+  const listCutoffProfit = unpinnedLast ?? naturalCutoff;
 
   let userRank: number | null = null;
   if (foundMe) {
     userRank = foundMe.rank;
-  } else if (myOverride || currentUser.tradesCount > 0) {
-    userRank = computeOutOfTop20Rank(userDisplayProfit, top20CutoffProfit, cycleIndex);
+  } else {
+    userRank = computeOutOfListRank(userDisplayProfit, listCutoffProfit, targetSize);
   }
 
   return {

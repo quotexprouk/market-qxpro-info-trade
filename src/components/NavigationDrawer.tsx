@@ -43,11 +43,11 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#141723]/65 backdrop-blur-[2px] flex select-none"
+      className="backdrop-fade-120fps fixed inset-0 z-50 bg-[#141723]/65 backdrop-blur-[2px] flex select-none"
       onClick={onClose}
     >
       <aside
-        className="w-[209px] h-full bg-[#1C1F2D] flex flex-col justify-between shadow-2xl overflow-y-auto no-scrollbar"
+        className="slide-panel-120fps w-[209px] h-full bg-[#1C1F2D] flex flex-col justify-between shadow-2xl overflow-y-auto no-scrollbar"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Close X + Centered Icon Navigation */}

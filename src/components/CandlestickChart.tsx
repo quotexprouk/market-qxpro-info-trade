@@ -63,6 +63,7 @@ interface CandlestickChartProps {
   placementRequest: { type: DrawingToolType; seq: number } | null;
   activeTrades: TradeOrder[];
   mobileTradesCount: number;
+  mobileOrdersOpen?: boolean;
   onChangeTimeframe: (tf: TimeframeKey) => void;
   onChangeChartStyle: (style: ChartStyle) => void;
   onSelectDrawingTool: (tool: DrawingTool) => void;
@@ -85,6 +86,7 @@ interface CandlestickChartProps {
   vipIndicatorConfig?: VipIndicatorConfig;
   candleSignals?: CandleSignal[];
   hoveredTradeDirection?: 'buy' | 'sell' | null;
+  tradeErrorToast?: { id: string; message: string } | null;
 }
 
 const MONTH_SHORT = [
@@ -197,6 +199,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   placementRequest,
   activeTrades,
   mobileTradesCount,
+  mobileOrdersOpen = false,
   onChangeTimeframe,
   onChangeChartStyle,
   onSelectDrawingTool,
@@ -219,6 +222,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   vipIndicatorConfig,
   candleSignals = [],
   hoveredTradeDirection = null,
+  tradeErrorToast = null,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -246,6 +250,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
   // Popovers & UI toggles
   const [openMenu, setOpenMenu] = useState<'tf' | 'style' | 'mobile' | null>(null);
+  const [mobileSubMenu, setMobileSubMenu] = useState<'tf' | 'style'>('tf');
   const [toolbarSubMenu, setToolbarSubMenu] = useState<'color' | 'width' | null>(null);
   const [mobileStackCollapsed, setMobileStackCollapsed] = useState(false);
   const [isPannedAway, setIsPannedAway] = useState(false);
@@ -254,37 +259,94 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const wasHiddenRightRef = useRef(false);
   const [chipsCollapsed, setChipsCollapsed] = useState(false);
 
-  const [openedToast, setOpenedToast] = useState<{
+  const [openedToasts, setOpenedToasts] = useState<
+    Array<{
+      id: string;
+      priceText: string;
+      symbol: string;
+      phase: 'entering' | 'exiting';
+    }>
+  >([]);
+  const [errorToast, setErrorToast] = useState<{
     id: string;
-    priceText: string;
-    symbol: string;
+    message: string;
     phase: 'entering' | 'exiting';
   } | null>(null);
   const seenOpenIdsRef = useRef<Set<string> | null>(null);
-  const toastFadeTimerRef = useRef<number | null>(null);
-  const toastRemoveTimerRef = useRef<number | null>(null);
+  const openedToastTimersRef = useRef<Map<string, { fadeId: number; removeId: number }>>(
+    new Map()
+  );
+  const errorToastFadeTimerRef = useRef<number | null>(null);
+  const errorToastRemoveTimerRef = useRef<number | null>(null);
 
   const clearToastTimers = useCallback(() => {
-    if (toastFadeTimerRef.current !== null) {
-      window.clearTimeout(toastFadeTimerRef.current);
-      toastFadeTimerRef.current = null;
+    for (const entry of openedToastTimersRef.current.values()) {
+      window.clearTimeout(entry.fadeId);
+      window.clearTimeout(entry.removeId);
     }
-    if (toastRemoveTimerRef.current !== null) {
-      window.clearTimeout(toastRemoveTimerRef.current);
-      toastRemoveTimerRef.current = null;
+    openedToastTimersRef.current.clear();
+  }, []);
+
+  const clearErrorToastTimers = useCallback(() => {
+    if (errorToastFadeTimerRef.current !== null) {
+      window.clearTimeout(errorToastFadeTimerRef.current);
+      errorToastFadeTimerRef.current = null;
+    }
+    if (errorToastRemoveTimerRef.current !== null) {
+      window.clearTimeout(errorToastRemoveTimerRef.current);
+      errorToastRemoveTimerRef.current = null;
     }
   }, []);
 
-  const dismissOpenedToast = useCallback(() => {
-    clearToastTimers();
-    setOpenedToast((prev) => (prev ? { ...prev, phase: 'exiting' } : null));
-    toastRemoveTimerRef.current = window.setTimeout(() => {
-      setOpenedToast(null);
-      toastRemoveTimerRef.current = null;
+  const dismissOpenedToast = useCallback((toastId: string) => {
+    const existing = openedToastTimersRef.current.get(toastId);
+    if (existing) {
+      window.clearTimeout(existing.fadeId);
+      window.clearTimeout(existing.removeId);
+      openedToastTimersRef.current.delete(toastId);
+    }
+    setOpenedToasts((prev) =>
+      prev.map((item) => (item.id === toastId ? { ...item, phase: 'exiting' } : item))
+    );
+    const removeId = window.setTimeout(() => {
+      setOpenedToasts((prev) => prev.filter((item) => item.id !== toastId));
+      openedToastTimersRef.current.delete(toastId);
     }, 280);
-  }, [clearToastTimers]);
+    openedToastTimersRef.current.set(toastId, { fadeId: 0, removeId });
+  }, []);
+
+  const dismissErrorToast = useCallback(() => {
+    clearErrorToastTimers();
+    setErrorToast((prev) => (prev ? { ...prev, phase: 'exiting' } : null));
+    errorToastRemoveTimerRef.current = window.setTimeout(() => {
+      setErrorToast(null);
+      errorToastRemoveTimerRef.current = null;
+    }, 280);
+  }, [clearErrorToastTimers]);
 
   const prevOpenAccountModeRef = useRef<AccountMode>(accountMode);
+
+  useEffect(() => {
+    if (!tradeErrorToast) return;
+    clearErrorToastTimers();
+
+    const targetId = tradeErrorToast.id;
+    setErrorToast({
+      id: targetId,
+      message: tradeErrorToast.message,
+      phase: 'entering',
+    });
+
+    errorToastFadeTimerRef.current = window.setTimeout(() => {
+      setErrorToast((cur) => (cur && cur.id === targetId ? { ...cur, phase: 'exiting' } : cur));
+      errorToastFadeTimerRef.current = null;
+    }, 2300);
+
+    errorToastRemoveTimerRef.current = window.setTimeout(() => {
+      setErrorToast((cur) => (cur && cur.id === targetId ? null : cur));
+      errorToastRemoveTimerRef.current = null;
+    }, 2650);
+  }, [tradeErrorToast, clearErrorToastTimers]);
 
   useEffect(() => {
     const openTrades = activeTrades.filter(
@@ -293,7 +355,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     if (prevOpenAccountModeRef.current !== accountMode) {
       prevOpenAccountModeRef.current = accountMode;
       clearToastTimers();
-      setOpenedToast(null);
+      setOpenedToasts([]);
+      clearErrorToastTimers();
+      setErrorToast(null);
       seenOpenIdsRef.current = new Set(openTrades.map((t) => t.id));
       return;
     }
@@ -310,28 +374,52 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       seenOpenIdsRef.current.add(tr.id);
     }
 
-    const latest = newlyOpened[0];
-    const trPair = allPairs.find((x) => x.id === latest.pairId) ?? pair;
-    const priceText = latest.entryPrice.toFixed(trPair.decimals);
-
-    clearToastTimers();
-    setOpenedToast({
-      id: latest.id,
-      priceText,
-      symbol: latest.symbol,
-      phase: 'entering',
+    const orderedNew = [...newlyOpened].reverse();
+    const newToasts = orderedNew.map((tr) => {
+      const trPair = allPairs.find((x) => x.id === tr.pairId) ?? pair;
+      return {
+        id: tr.id,
+        priceText: tr.entryPrice.toFixed(trPair.decimals),
+        symbol: tr.symbol,
+        phase: 'entering' as const,
+      };
     });
 
-    toastFadeTimerRef.current = window.setTimeout(() => {
-      setOpenedToast((cur) => (cur && cur.id === latest.id ? { ...cur, phase: 'exiting' } : cur));
-      toastFadeTimerRef.current = null;
-    }, 2300);
+    clearErrorToastTimers();
+    setErrorToast(null);
 
-    toastRemoveTimerRef.current = window.setTimeout(() => {
-      setOpenedToast((cur) => (cur && cur.id === latest.id ? null : cur));
-      toastRemoveTimerRef.current = null;
-    }, 2650);
-  }, [activeTrades, accountMode, allPairs, pair, clearToastTimers]);
+    setOpenedToasts((prev) => {
+      const combined = [...prev, ...newToasts];
+      if (combined.length > 8) {
+        const trimmed = combined.slice(0, combined.length - 8);
+        for (const old of trimmed) {
+          const t = openedToastTimersRef.current.get(old.id);
+          if (t) {
+            window.clearTimeout(t.fadeId);
+            window.clearTimeout(t.removeId);
+            openedToastTimersRef.current.delete(old.id);
+          }
+        }
+        return combined.slice(-8);
+      }
+      return combined;
+    });
+
+    for (const toast of newToasts) {
+      const fadeId = window.setTimeout(() => {
+        setOpenedToasts((prev) =>
+          prev.map((item) => (item.id === toast.id ? { ...item, phase: 'exiting' } : item))
+        );
+      }, 2400);
+
+      const removeId = window.setTimeout(() => {
+        setOpenedToasts((prev) => prev.filter((item) => item.id !== toast.id));
+        openedToastTimersRef.current.delete(toast.id);
+      }, 2750);
+
+      openedToastTimersRef.current.set(toast.id, { fadeId, removeId });
+    }
+  }, [activeTrades, accountMode, allPairs, pair, clearToastTimers, clearErrorToastTimers]);
 
   useEffect(() => {
     return () => {
@@ -339,8 +427,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         window.clearTimeout(jumpResetTimerRef.current);
       }
       clearToastTimers();
+      clearErrorToastTimers();
     };
-  }, [clearToastTimers]);
+  }, [clearToastTimers, clearErrorToastTimers]);
   const [allOverlaysVisible, setAllOverlaysVisible] = useState(true);
   const [tfReloading, setTfReloading] = useState(false);
   const prevTimeframeRef = useRef<TimeframeKey>(timeframe);
@@ -364,10 +453,21 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   }, [selectedDrawingId, selectedIndicatorId]);
 
   const getScreenshotPitch = (w: number) =>
-    Math.max(20, Math.min(34, Math.round((w || 1200) / 40)));
+    w < 768
+      ? Math.max(28, Math.min(40, Math.round((w || 390) / 11)))
+      : Math.max(20, Math.min(34, Math.round((w || 1200) / 40)));
 
   const getMaxChartPitch = (w: number) =>
-    Math.max(26, Math.min(54, Math.round((w || 1200) / 28)));
+    w < 768
+      ? Math.max(46, Math.min(62, Math.round((w || 390) / 7.2)))
+      : Math.max(26, Math.min(54, Math.round((w || 1200) / 28)));
+
+  const getMinChartPitch = (w: number, candleCount: number) => {
+    const maxP = getMaxChartPitch(w);
+    return w < 768
+      ? Math.max(9.5, Math.min(maxP, (w * 0.85) / Math.max(10, candleCount)))
+      : Math.max(7, Math.min(maxP, (w * 0.85) / Math.max(10, candleCount)));
+  };
 
   // Smooth camera state
   const intervalMs = TIMEFRAME_MS[timeframe];
@@ -434,11 +534,32 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
   // Track newly closed trades for on-chart RESULT (P/L) bubble & bottom-left toast card
   const [toastResults, setToastResults] = useState<
-    Array<{ trade: TradeOrder; expiresAtMs: number }>
+    Array<{
+      trade: TradeOrder;
+      fadeAtMs: number;
+      expiresAtMs: number;
+      phase: 'entering' | 'exiting';
+    }>
   >([]);
   const prevTradeStatusRef = useRef<Map<string, TradeOrder['status']>>(new Map());
   const statusInitRef = useRef(false);
-  const settledOverlaysRef = useRef<Array<{ trade: TradeOrder; settledPerfMs: number }>>([]);
+  const settledOverlaysRef = useRef<
+    Array<{
+      overlayId: string;
+      pairId: string;
+      accountMode: AccountMode;
+      expiryTime: number;
+      entryPrice: number;
+      closePrice: number;
+      totalAmount: number;
+      totalProfit: number;
+      totalReturn: number;
+      isDrawAll: boolean;
+      count: number;
+      expiryMode: 'time' | 'timer';
+      settledPerfMs: number;
+    }>
+  >([]);
   const dismissedResultIdsRef = useRef<Set<string>>(new Set());
   const resultCloseHitboxesRef = useRef<
     Array<{ tradeId: string; x: number; y: number; w: number; h: number }>
@@ -485,15 +606,79 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     if (newlySettled.length > 0) {
       const nowPerf = performance.now();
       const nowWall = Date.now();
-      settledOverlaysRef.current = [
-        ...settledOverlaysRef.current.filter((x) => nowPerf - x.settledPerfMs < 9500),
-        ...newlySettled.map((trade) => ({ trade, settledPerfMs: nowPerf })),
-      ].slice(-6);
+      const nextOverlays = settledOverlaysRef.current.filter(
+        (x) => nowPerf - x.settledPerfMs < 8200
+      );
 
-      setToastResults((prev) => [
-        ...prev.filter((x) => x.expiresAtMs > nowWall),
-        ...newlySettled.map((trade) => ({ trade, expiresAtMs: nowWall + 9500 })),
-      ].slice(-4));
+      for (const tr of newlySettled) {
+        const mode: 'time' | 'timer' = tr.expiryMode === 'time' ? 'time' : 'timer';
+        const trAccMode: AccountMode = tr.accountMode ?? 'live';
+        const isWon = tr.status === 'won';
+        const isDraw = tr.profit === 0 && tr.closePrice === tr.entryPrice;
+        const trProfit = tr.profit ?? 0;
+        const trReturn = isWon ? tr.amount + trProfit : isDraw ? tr.amount : 0;
+
+        if (mode === 'time') {
+          const groupKey = `time:${tr.pairId}:${trAccMode}:${tr.expiryTime}`;
+          const existing = nextOverlays.find((ov) => ov.overlayId === groupKey);
+          if (existing) {
+            existing.totalAmount = Number((existing.totalAmount + tr.amount).toFixed(2));
+            existing.totalProfit = Number((existing.totalProfit + trProfit).toFixed(2));
+            existing.totalReturn = Number((existing.totalReturn + trReturn).toFixed(2));
+            existing.isDrawAll = existing.isDrawAll && isDraw;
+            existing.count += 1;
+            existing.closePrice = tr.closePrice ?? existing.closePrice;
+            existing.settledPerfMs = nowPerf;
+            dismissedResultIdsRef.current.delete(groupKey);
+          } else {
+            nextOverlays.push({
+              overlayId: groupKey,
+              pairId: tr.pairId,
+              accountMode: trAccMode,
+              expiryTime: tr.expiryTime,
+              entryPrice: tr.entryPrice,
+              closePrice: tr.closePrice ?? tr.entryPrice,
+              totalAmount: Number(tr.amount.toFixed(2)),
+              totalProfit: Number(trProfit.toFixed(2)),
+              totalReturn: Number(trReturn.toFixed(2)),
+              isDrawAll: isDraw,
+              count: 1,
+              expiryMode: 'time',
+              settledPerfMs: nowPerf,
+            });
+          }
+        } else {
+          nextOverlays.push({
+            overlayId: tr.id,
+            pairId: tr.pairId,
+            accountMode: trAccMode,
+            expiryTime: tr.expiryTime,
+            entryPrice: tr.entryPrice,
+            closePrice: tr.closePrice ?? tr.entryPrice,
+            totalAmount: Number(tr.amount.toFixed(2)),
+            totalProfit: Number(trProfit.toFixed(2)),
+            totalReturn: Number(trReturn.toFixed(2)),
+            isDrawAll: isDraw,
+            count: 1,
+            expiryMode: 'timer',
+            settledPerfMs: nowPerf,
+          });
+        }
+      }
+
+      settledOverlaysRef.current = nextOverlays.slice(-24);
+
+      setToastResults((prev) =>
+        [
+          ...prev.filter((x) => x.expiresAtMs > nowWall),
+          ...newlySettled.map((trade) => ({
+            trade,
+            fadeAtMs: nowWall + 4600,
+            expiresAtMs: nowWall + 4950,
+            phase: 'entering' as const,
+          })),
+        ].slice(-4)
+      );
     }
   }, [activeTrades, accountMode]);
 
@@ -502,10 +687,23 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const timer = setInterval(() => {
       const nowWall = Date.now();
       setToastResults((prev) => {
-        const filtered = prev.filter((x) => x.expiresAtMs > nowWall);
-        return filtered.length === prev.length ? prev : filtered;
+        let mutated = false;
+        const next: typeof prev = [];
+        for (const item of prev) {
+          if (item.expiresAtMs <= nowWall) {
+            mutated = true;
+            continue;
+          }
+          if (item.phase !== 'exiting' && item.fadeAtMs <= nowWall) {
+            mutated = true;
+            next.push({ ...item, phase: 'exiting' });
+          } else {
+            next.push(item);
+          }
+        }
+        return mutated ? next : prev;
       });
-    }, 500);
+    }, 120);
     return () => clearInterval(timer);
   }, [toastResults.length]);
 
@@ -514,6 +712,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     hoverX: -1,
     hoverY: -1,
     inside: false,
+    isTouch: false,
     lastX: 0,
     lastY: 0,
     pinchDist: 0,
@@ -718,9 +917,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const all = [...hist, live];
       if (all.length === 0) return;
 
-      // 1. Clamp horizontal zoom pitch so max zoom stops cleanly at 28-candle screenshot density
+      // 1. Clamp horizontal zoom pitch matching video density on mobile & desktop
       const maxPitch = getMaxChartPitch(safeW);
-      const minPitch = Math.max(7, Math.min(maxPitch, (safeW * 0.85) / Math.max(10, all.length)));
+      const minPitch = getMinChartPitch(safeW, all.length);
       cam.targetPitch = Math.max(minPitch, Math.min(maxPitch, cam.targetPitch));
 
       const pxPerMs = cam.targetPitch / iv;
@@ -774,8 +973,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       }
 
       // 3. Keep candles inside [topPadPx, mainH - bottomPadPx] (never behind top tabs or bottom time bar)
-      const topPadPx = 30;
-      const bottomPadPx = oscH > 20 ? 22 : 48;
+      const topPadPx = safeW < 768 ? 26 : 30;
+      const bottomPadPx = oscH > 20 ? 22 : safeW < 768 ? 44 : 48;
       const usableFrac = Math.max(0.45, (mainH - topPadPx - bottomPadPx) / mainH);
       const topFrac = topPadPx / mainH;
       const bottomFrac = bottomPadPx / mainH;
@@ -852,7 +1051,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     ) => {
       const safeW = Math.max(240, width || 1000);
       const safePitch = Math.max(1, pitch);
-      const futureCandles = Math.max(8, Math.round((safeW * 0.395) / safePitch));
+      const futureRatio = safeW < 768 ? 0.45 : 0.395;
+      const futureCandles = Math.max(5, Math.round((safeW * futureRatio) / safePitch));
       const expectedRight = liveTime + ivMs * futureCandles;
       return Math.abs(targetRightTimeMs - expectedRight) <= ivMs * 1.25;
     },
@@ -865,8 +1065,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const width = containerRef.current?.clientWidth || 1200;
     const height = containerRef.current?.clientHeight || 700;
     const defaultPitch = getScreenshotPitch(width);
-    const futureCandles = Math.max(8, Math.round((width * 0.395) / defaultPitch));
-    const visHistCount = Math.max(10, Math.round((width * 0.605) / defaultPitch));
+    const futureRatio = width < 768 ? 0.45 : 0.395;
+    const futureCandles = Math.max(5, Math.round((width * futureRatio) / defaultPitch));
+    const visHistCount = Math.max(8, Math.round((width * (1 - futureRatio)) / defaultPitch));
     const recent = [...hist, live].slice(-visHistCount);
     let minP = Infinity;
     let maxP = -Infinity;
@@ -925,7 +1126,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const { intervalMs: iv, candles: hist, liveCandle: live, pair: p } = latestRef.current;
       const all = [...hist, live];
       const maxPitch = getMaxChartPitch(width);
-      const minPitch = Math.max(7, Math.min(maxPitch, (width * 0.85) / Math.max(10, all.length)));
+      const minPitch = getMinChartPitch(width, all.length);
       const nextPitch = Math.max(minPitch, Math.min(maxPitch, oldPitch * factor));
 
       const anchorTime = cam.targetRightTimeMs - (width - anchorX) * (iv / oldPitch);
@@ -997,6 +1198,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         rafId = requestAnimationFrame(render);
         return;
       }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
 
       const {
         accountMode: accMode,
@@ -1124,15 +1327,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       if (prevSize.w > 0 && Math.abs(width - prevSize.w) > 8 && !dragSt) {
         const ratio = width / prevSize.w;
         const maxPitch = getMaxChartPitch(width);
-        const minPitch = Math.max(
-          7,
-          Math.min(maxPitch, (width * 0.85) / Math.max(10, hist.length + 1))
-        );
+        const minPitch = getMinChartPitch(width, hist.length + 1);
         const scaledTargetPitch = Math.max(minPitch, Math.min(maxPitch, cam.targetPitch * ratio));
         cam.targetPitch = scaledTargetPitch;
         cam.pitch = Math.max(minPitch, Math.min(maxPitch, cam.pitch * ratio));
         if (cam.autoFollow) {
-          const futureCandles = Math.max(8, (width * 0.395) / scaledTargetPitch);
+          const futureRatio = width < 768 ? 0.45 : 0.395;
+          const futureCandles = Math.max(5, (width * futureRatio) / scaledTargetPitch);
           cam.targetRightTimeMs = rawLive.time + ivMs * futureCandles;
           cam.rightTimeMs = cam.targetRightTimeMs;
         }
@@ -1172,12 +1373,15 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
       const mainHeight = getMainHeight(height);
       const oscHeight = height - mainHeight;
+      // Reserve bottom strip exclusively for time round numbers so gridlines/candles/wicks never bleed underneath
+      const timeAxisBandH = oscHeight > 20 ? 0 : 26;
+      const plotHeight = Math.max(100, mainHeight - timeAxisBandH);
 
       const pxPerMs = cam.pitch / ivMs;
       const timeToX = (t: number) => width - (cam.rightTimeMs - t) * pxPerMs;
       const topPrice = cam.centerPrice + cam.priceRange / 2;
       const bottomPrice = cam.centerPrice - cam.priceRange / 2;
-      const priceToY = (pr: number) => ((topPrice - pr) / cam.priceRange) * mainHeight;
+      const priceToY = (pr: number) => ((topPrice - pr) / cam.priceRange) * plotHeight;
 
       if (jumpResetTimerRef.current === null) {
         const liveScreenX = timeToX(rawLive.time);
@@ -1244,7 +1448,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         priceGridStep = 0.02;
       }
 
-      const minTimeGapPx = Math.max(52, Math.min(68, width * 0.056));
+      const isNarrowMobile = width < 768;
+      const minTimeGapPx = isNarrowMobile
+        ? Math.max(92, Math.min(126, width * 0.25))
+        : Math.max(52, Math.min(68, width * 0.056));
       const minStepCandles = Math.ceil(minTimeGapPx / cam.pitch);
       const niceCandleMultiples = [1, 2, 4, 5, 10, 15, 30, 60];
       let timeGridMultiple = 2;
@@ -1260,7 +1467,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const firstGridTime = Math.floor(leftTimeMs / timeGridMs) * timeGridMs;
       const firstGridPrice = Math.floor(bottomPrice / priceGridStep) * priceGridStep;
 
-      // 2. Grid lines
+      // 2. Grid lines — stop strictly above bottom time-axis round numbers (plotHeight)
       const gridAlpha =
         cfg.gridOpacity <= 0 ? 0 : Math.min(0.45, (cfg.gridOpacity / 100) * 0.6);
       if (gridAlpha > 0) {
@@ -1272,11 +1479,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         for (let t = firstGridTime; t <= cam.rightTimeMs + timeGridMs; t += timeGridMs) {
           const gx = Math.round(timeToX(t)) + 0.5;
           ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, height);
+          ctx.lineTo(gx, plotHeight);
         }
         for (let pr = firstGridPrice; pr <= topPrice + priceGridStep; pr += priceGridStep) {
           const gy = Math.round(priceToY(pr)) + 0.5;
-          if (gy > mainHeight) continue;
+          if (gy > plotHeight) continue;
           ctx.moveTo(0, gy);
           ctx.lineTo(width, gy);
         }
@@ -1325,10 +1532,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         lowerBoundTime(allCandles, cam.rightTimeMs + ivMs * 3) + 1
       );
 
-      // Clip main chart region when oscillator sub-pane is active
+      // Clip plot region strictly above bottom time-axis round numbers (and above oscillator pane when active)
       ctx.save();
       ctx.beginPath();
-      ctx.rect(0, 0, width, mainHeight);
+      ctx.rect(0, 0, width, plotHeight);
       ctx.clip();
 
       // 3. Trend Overlay Indicators
@@ -1392,25 +1599,25 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
       ctx.save();
       ctx.strokeStyle = isLightTheme
-        ? 'rgba(28, 31, 45, 0.29)'
-        : 'rgba(220, 226, 240, 0.42)';
+        ? 'rgba(28, 31, 45, 0.20)'
+        : 'rgba(220, 226, 240, 0.29)';
       ctx.lineWidth = 1.1;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
       ctx.moveTo(Math.round(liveX) + 0.5, 0);
-      ctx.lineTo(Math.round(liveX) + 0.5, mainHeight);
+      ctx.lineTo(Math.round(liveX) + 0.5, plotHeight);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
 
       ctx.save();
       ctx.strokeStyle = isLightTheme
-        ? 'rgba(28, 31, 45, 0.14)'
-        : 'rgba(255, 255, 255, 0.19)';
+        ? 'rgba(28, 31, 45, 0.10)'
+        : 'rgba(255, 255, 255, 0.13)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(Math.round(expiryX) + 0.5, 0);
-      ctx.lineTo(Math.round(expiryX) + 0.5, mainHeight);
+      ctx.lineTo(Math.round(expiryX) + 0.5, plotHeight);
       ctx.stroke();
       ctx.restore();
 
@@ -1690,16 +1897,19 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         );
       }
 
-      // 6. Beginning / End of trade top labels (below 60px floating pair tabs on desktop)
+      // 6. Beginning / End of trade top labels (reduced opacity by 30% for smoother look)
       const isDesktopChart = typeof window !== 'undefined' ? window.innerWidth >= 768 : width >= 700;
+      const showFullTradeLabels = isDesktopChart || width >= 340;
       const tradeLabelY = isDesktopChart ? 72 : 20;
       ctx.save();
-      ctx.globalAlpha = 0.8;
-      ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
-      ctx.fillStyle = isLightTheme ? '#5A647E' : '#6D7691';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(trText('beginningOfTrade'), liveX - 8, tradeLabelY);
+      ctx.globalAlpha = 0.56;
+      if (showFullTradeLabels) {
+        ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
+        ctx.fillStyle = isLightTheme ? '#5A647E' : '#6D7691';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(trText('beginningOfTrade'), liveX - 8, tradeLabelY);
+      }
       ctx.beginPath();
       ctx.moveTo(liveX - 5, tradeLabelY - 3);
       ctx.lineTo(liveX - 1, tradeLabelY);
@@ -1716,16 +1926,18 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.fillStyle = isLightTheme ? '#677391' : '#7E87A3';
       ctx.fill();
 
-      ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
-      ctx.fillStyle = isLightTheme ? '#5A647E' : '#7A839E';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(trText('endOfTrade'), expiryX + 9, tradeLabelY);
+      if (showFullTradeLabels) {
+        ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
+        ctx.fillStyle = isLightTheme ? '#5A647E' : '#7A839E';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(trText('endOfTrade'), expiryX + 9, tradeLabelY);
 
-      const remainingTradeSec = Math.max(0, Math.ceil((expiryMs - liveNowMs) / 1000));
-      ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
-      ctx.fillStyle = isLightTheme ? '#3E4760' : '#9BA4BF';
-      ctx.fillText(formatMmSs(remainingTradeSec), expiryX + 9, tradeLabelY + 13);
+        const remainingTradeSec = Math.max(0, Math.ceil((expiryMs - liveNowMs) / 1000));
+        ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
+        ctx.fillStyle = isLightTheme ? '#3E4760' : '#9BA4BF';
+        ctx.fillText(formatMmSs(remainingTradeSec), expiryX + 9, tradeLabelY + 13);
+      }
       ctx.restore();
 
       // 8. Active Open Trades — Short Order Icon (candle middle -> next candle opening) or 40%-Compact Capsule Pill
@@ -1742,7 +1954,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
         const isBuy = tr.direction === 'buy';
         const trColor = isBuy ? '#0FAF59' : '#EC5543';
-        const trFadeColor = isBuy ? 'rgba(15, 175, 89, 0.42)' : 'rgba(236, 85, 67, 0.42)';
+        const trFadeColor = isBuy ? 'rgba(15, 175, 89, 0.21)' : 'rgba(236, 85, 67, 0.21)';
         const isShortMode = Boolean(cfg.shortOrderLabel);
 
         ctx.save();
@@ -1939,90 +2151,140 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.restore();
       }
 
-      // 8b. Recently Settled Trade Vertical Line & "RESULT (P/L)" Speech Bubble (Screenshot 093716)
+      // 8b. Recently Settled Trade Vertical Line & "RESULT (P/L)" Speech Bubble
+      // Time mode: grouped into ONE combined bubble per expiry candle. Timer mode: separate bubble per trade.
       const hitboxes: Array<{ tradeId: string; x: number; y: number; w: number; h: number }> = [];
+      const placedBubbleBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
       if (!cfg.hideTradeResults && settledOverlaysRef.current.length > 0) {
         settledOverlaysRef.current = settledOverlaysRef.current.filter(
-          (item) => nowPerf - item.settledPerfMs < 9500
+          (item) => nowPerf - item.settledPerfMs < 8200
         );
         for (const item of settledOverlaysRef.current) {
-          const tr = item.trade;
           if (
-            tr.pairId !== p.id ||
-            (tr.accountMode ?? 'live') !== accMode ||
-            dismissedResultIdsRef.current.has(tr.id)
+            item.pairId !== p.id ||
+            item.accountMode !== accMode ||
+            dismissedResultIdsRef.current.has(item.overlayId)
           )
             continue;
 
-          const closeX = timeToX(tr.expiryTime);
+          const closeX = timeToX(item.expiryTime);
           if (closeX < -40 || closeX > width + 40) continue;
 
-          const rawCloseY = priceToY(tr.closePrice ?? tr.entryPrice);
-          const closeY = Math.max(24, Math.min(mainHeight - 24, rawCloseY));
-          const isWon = tr.status === 'won';
-          const resColor = isWon ? '#0FAF59' : '#EC5543';
-          const isDraw = tr.profit === 0 && tr.closePrice === tr.entryPrice;
-          const returnAmt = isWon ? tr.amount + (tr.profit ?? 0) : isDraw ? tr.amount : 0;
+          const rawCloseY = priceToY(item.closePrice);
+          const closeY = Math.max(24, Math.min(plotHeight - 24, rawCloseY));
+          const isWon =
+            item.count > 1
+              ? item.totalReturn > item.totalAmount || (item.totalReturn === item.totalAmount && item.totalProfit > 0)
+              : item.totalProfit > 0;
+          const isDraw = item.isDrawAll || (item.count > 1 && item.totalReturn === item.totalAmount && item.totalProfit === 0);
+          const resColor = isWon ? '#0FAF59' : isDraw ? '#0FAF59' : '#EC5543';
+          const resFill = isWon || isDraw ? 'rgba(15, 175, 89, 0.90)' : 'rgba(236, 85, 67, 0.90)';
+          const returnAmt = item.totalReturn;
           const valStr = isWon
             ? `+${returnAmt.toFixed(2)} ${curSymbol}`
             : `${returnAmt.toFixed(2)} ${curSymbol}`;
 
+          const overlayAge = nowPerf - item.settledPerfMs;
+          const fadeAlpha = overlayAge > 7800 ? Math.max(0, 1 - (overlayAge - 7800) / 400) : 1;
+
           ctx.save();
-          // Vertical colored result line across chart height
+          ctx.globalAlpha = fadeAlpha;
+          // Vertical colored result line strictly above bottom time-axis round numbers
           ctx.strokeStyle = resColor;
-          ctx.lineWidth = 1.15;
+          ctx.lineWidth = 1.25;
           ctx.beginPath();
           ctx.moveTo(Math.round(closeX) + 0.5, 0);
-          ctx.lineTo(Math.round(closeX) + 0.5, mainHeight);
+          ctx.lineTo(Math.round(closeX) + 0.5, plotHeight);
           ctx.stroke();
 
-          // Speech-bubble box dimensions
-          ctx.font = '700 14.5px "JetBrains Mono", "Plus Jakarta Sans", sans-serif';
+          // Speech-bubble dimensions matching uploaded screenshot
+          ctx.font = '700 14.5px "Roboto", Arial, Helvetica, sans-serif';
           const valW = ctx.measureText(valStr).width;
-          const boxW = Math.max(128, valW + 34);
+          ctx.font = '500 10.5px "Roboto", Arial, Helvetica, sans-serif';
+          const hdrW = ctx.measureText('RESULT (P/L)').width;
+          const boxW = Math.max(122, Math.max(valW + 36, hdrW + 46));
           const boxH = 50;
           const placeLeft = closeX - boxW - 14 >= 8;
           const boxX = placeLeft ? closeX - boxW - 12 : closeX + 12;
-          const boxY = Math.max(10, Math.min(mainHeight - boxH - 12, closeY - 14));
+          let boxY = Math.max(8, Math.min(plotHeight - boxH - 10, closeY - Math.round(boxH * 0.56)));
 
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.36)';
+          // For multiple separate Timer bubbles closing near the same time/price, stagger cleanly so all stay visible
+          if (item.expiryMode === 'timer' && placedBubbleBoxes.length > 0) {
+            for (let attempt = 0; attempt < 12; attempt++) {
+              const overlaps = placedBubbleBoxes.some(
+                (b) =>
+                  boxX < b.x + b.w + 4 &&
+                  boxX + boxW + 4 > b.x &&
+                  boxY < b.y + b.h + 4 &&
+                  boxY + boxH + 4 > b.y
+              );
+              if (!overlaps) break;
+              const offsetDir = attempt % 2 === 0 ? -1 : 1;
+              const step = Math.ceil((attempt + 1) / 2) * (boxH + 6);
+              const candidateY = closeY - Math.round(boxH * 0.56) + offsetDir * step;
+              if (candidateY >= 8 && candidateY <= plotHeight - boxH - 10) {
+                boxY = candidateY;
+              } else {
+                const flippedY = closeY - Math.round(boxH * 0.56) - offsetDir * step;
+                if (flippedY >= 8 && flippedY <= plotHeight - boxH - 10) {
+                  boxY = flippedY;
+                } else {
+                  boxY = Math.max(8, Math.min(plotHeight - boxH - 10, candidateY));
+                }
+              }
+            }
+          }
+          placedBubbleBoxes.push({ x: boxX, y: boxY, w: boxW, h: boxH });
+
+          // Unified speech-bubble path (rounded rect + pointer triangle) so translucent fill has zero double-alpha seam
+          const r = 6;
+          const tipY = Math.max(boxY + 12, Math.min(boxY + boxH - 12, closeY));
+          const triHalfH = 7;
+          const triLen = 7;
+
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.34)';
           ctx.shadowBlur = 10;
           ctx.shadowOffsetY = 3;
-          drawRoundedBox(ctx, boxX, boxY, boxW, boxH, 5);
-          ctx.fillStyle = resColor;
-          ctx.fill();
-
-          // Pointer triangle toward close dot
-          const tipY = Math.max(boxY + 10, Math.min(boxY + boxH - 10, closeY));
           ctx.beginPath();
+          ctx.moveTo(boxX + r, boxY);
+          ctx.lineTo(boxX + boxW - r, boxY);
+          ctx.quadraticCurveTo(boxX + boxW, boxY, boxX + boxW, boxY + r);
           if (placeLeft) {
-            ctx.moveTo(boxX + boxW - 1, tipY - 5);
-            ctx.lineTo(boxX + boxW + 6, tipY);
-            ctx.lineTo(boxX + boxW - 1, tipY + 5);
-          } else {
-            ctx.moveTo(boxX + 1, tipY - 5);
-            ctx.lineTo(boxX - 6, tipY);
-            ctx.lineTo(boxX + 1, tipY + 5);
+            ctx.lineTo(boxX + boxW, tipY - triHalfH);
+            ctx.lineTo(boxX + boxW + triLen, tipY);
+            ctx.lineTo(boxX + boxW, tipY + triHalfH);
           }
+          ctx.lineTo(boxX + boxW, boxY + boxH - r);
+          ctx.quadraticCurveTo(boxX + boxW, boxY + boxH, boxX + boxW - r, boxY + boxH);
+          ctx.lineTo(boxX + r, boxY + boxH);
+          ctx.quadraticCurveTo(boxX, boxY + boxH, boxX, boxY + boxH - r);
+          if (!placeLeft) {
+            ctx.lineTo(boxX, tipY + triHalfH);
+            ctx.lineTo(boxX - triLen, tipY);
+            ctx.lineTo(boxX, tipY - triHalfH);
+          }
+          ctx.lineTo(boxX, boxY + r);
+          ctx.quadraticCurveTo(boxX, boxY, boxX + r, boxY);
           ctx.closePath();
+          ctx.fillStyle = resFill;
           ctx.fill();
 
           ctx.shadowColor = 'transparent';
           ctx.shadowBlur = 0;
           ctx.shadowOffsetY = 0;
 
-          // "RESULT (P/L)" header
-          ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.86)';
+          // "RESULT (P/L)" header matching uploaded screenshot
+          ctx.font = '500 10.5px "Roboto", Arial, Helvetica, sans-serif';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'top';
-          ctx.fillText('RESULT (P/L)', boxX + 10, boxY + 8);
+          ctx.fillText('RESULT (P/L)', boxX + 11, boxY + 9);
 
-          // Top-right '×' dismiss icon
-          const xCx = boxX + boxW - 13;
-          const xCy = boxY + 13;
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-          ctx.lineWidth = 1.6;
+          // Top-right '×' dismiss icon matching uploaded screenshot
+          const xCx = boxX + boxW - 11.5;
+          const xCy = boxY + 11.5;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.76)';
+          ctx.lineWidth = 2;
           ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(xCx - 3.2, xCy - 3.2);
@@ -2032,27 +2294,27 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           ctx.stroke();
 
           hitboxes.push({
-            tradeId: tr.id,
-            x: boxX + boxW - 24,
+            tradeId: item.overlayId,
+            x: boxX + boxW - 22,
             y: boxY,
-            w: 24,
-            h: 24,
+            w: 22,
+            h: 22,
           });
 
-          // Bold result payout
-          ctx.font = '700 14.5px "JetBrains Mono", "Plus Jakarta Sans", sans-serif';
+          // Bold numeric payout in exact Roboto sans-serif font matching uploaded screenshot
+          ctx.font = '700 14.5px "Roboto", Arial, Helvetica, sans-serif';
           ctx.fillStyle = '#FFFFFF';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'bottom';
-          ctx.fillText(valStr, boxX + 10, boxY + boxH - 8);
+          ctx.fillText(valStr, boxX + 11, boxY + boxH - 9);
 
-          // Close dot on vertical line
+          // Close dot on vertical line: colored core + crisp solid white outer ring
           ctx.beginPath();
-          ctx.arc(closeX, closeY, 3.6, 0, Math.PI * 2);
-          ctx.fillStyle = '#FFFFFF';
+          ctx.arc(closeX, closeY, 4.1, 0, Math.PI * 2);
+          ctx.fillStyle = resColor;
           ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = resColor;
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = '#FFFFFF';
           ctx.stroke();
 
           ctx.restore();
@@ -2060,8 +2322,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       }
       resultCloseHitboxesRef.current = hitboxes;
 
-      // 9. Hover Crosshair lines
-      if (ptr.inside && ptr.hoverX >= 0 && ptr.hoverY >= 0) {
+      // 9. Hover Crosshair lines (desktop mouse only — never shown on mobile/touch)
+      const showDesktopCrosshair = isDesktopChart && !ptr.isTouch && ptr.inside && ptr.hoverX >= 0 && ptr.hoverY >= 0 && ptr.hoverY <= plotHeight;
+      if (showDesktopCrosshair) {
         ctx.save();
         ctx.strokeStyle = isLightTheme
           ? 'rgba(28, 31, 45, 0.25)'
@@ -2071,7 +2334,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.moveTo(0, Math.round(ptr.hoverY) + 0.5);
         ctx.lineTo(width, Math.round(ptr.hoverY) + 0.5);
         ctx.moveTo(Math.round(ptr.hoverX) + 0.5, 0);
-        ctx.lineTo(Math.round(ptr.hoverX) + 0.5, mainHeight);
+        ctx.lineTo(Math.round(ptr.hoverX) + 0.5, plotHeight);
         ctx.stroke();
         ctx.restore();
       }
@@ -2106,14 +2369,20 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       rightGrad.addColorStop(0.35, `rgba(${gradRgb}, 0.42)`);
       rightGrad.addColorStop(1, `rgba(${gradRgb}, 0.68)`);
       ctx.fillStyle = rightGrad;
-      ctx.fillRect(width - 78, 0, 78, mainHeight);
+      ctx.fillRect(width - 78, 0, 78, plotHeight);
 
-      const bottomGrad = ctx.createLinearGradient(0, height - 30, 0, height);
-      bottomGrad.addColorStop(0, `rgba(${gradRgb}, 0)`);
-      bottomGrad.addColorStop(0.4, `rgba(${gradRgb}, 0.48)`);
-      bottomGrad.addColorStop(1, `rgba(${gradRgb}, 0.75)`);
-      ctx.fillStyle = bottomGrad;
-      ctx.fillRect(0, height - 30, width, 30);
+      // Keep the bottom time-axis strip solid chart background (never transparent, no gridlines/candles bleed)
+      if (timeAxisBandH > 0) {
+        ctx.fillStyle = chartBgHex;
+        ctx.fillRect(0, plotHeight, width, height - plotHeight);
+      } else {
+        const bottomGrad = ctx.createLinearGradient(0, height - 30, 0, height);
+        bottomGrad.addColorStop(0, `rgba(${gradRgb}, 0)`);
+        bottomGrad.addColorStop(0.4, `rgba(${gradRgb}, 0.48)`);
+        bottomGrad.addColorStop(1, `rgba(${gradRgb}, 0.75)`);
+        ctx.fillStyle = bottomGrad;
+        ctx.fillRect(0, height - 30, width, 30);
+      }
 
       ctx.save();
       ctx.globalAlpha = 0.86;
@@ -2127,7 +2396,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.fillStyle = isLightTheme ? '#4A546E' : '#C4CCDC';
       for (let pr = firstGridPrice; pr <= topPrice + priceGridStep; pr += priceGridStep) {
         const gy = priceToY(pr);
-        if (gy < 14 || gy > mainHeight - 16) continue;
+        if (gy < 14 || gy > plotHeight - 8) continue;
         ctx.fillText(pr.toFixed(p.decimals), width - 10, gy);
       }
       ctx.restore();
@@ -2141,9 +2410,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.shadowColor = 'rgba(14, 17, 26, 0.9)';
         ctx.shadowBlur = 4;
       }
+      const rightLabelPad = isNarrowMobile ? 68 : 66;
       for (let t = firstGridTime; t <= cam.rightTimeMs + timeGridMs; t += timeGridMs) {
         const gx = timeToX(t);
-        if (gx < 26 || gx > width - 66) continue;
+        if (gx < 28 || gx > width - rightLabelPad) continue;
         const lbl = formatAxisTimeLabel(t, nowMs, cfg.timezoneOffsetMin);
         ctx.fillStyle = lbl.isDayBoundary
           ? isLightTheme
@@ -2152,12 +2422,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           : isLightTheme
           ? '#4A546E'
           : '#C4CCDC';
-        ctx.fillText(lbl.text, gx, height - 12);
+        ctx.fillText(lbl.text, gx, height - 13);
       }
       ctx.restore();
 
       // 11. Floating Badges (Highest High & Lowest Low visible candle badges — compact & 30% reduced opacity)
-      if (visibleMaxHigh > -Infinity && visibleMaxHighY > (isDesktopChart ? 72 : 24) && visibleMaxHighY < mainHeight - 24) {
+      if (visibleMaxHigh > -Infinity && visibleMaxHighY > (isDesktopChart ? 72 : 24) && visibleMaxHighY < plotHeight - 24) {
         const highStr = visibleMaxHigh.toFixed(p.decimals);
         ctx.save();
         ctx.globalAlpha = 0.7;
@@ -2173,7 +2443,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.restore();
       }
 
-      if (visibleMinLow < Infinity && visibleMinLowY > 24 && visibleMinLowY < mainHeight - 24) {
+      if (visibleMinLow < Infinity && visibleMinLowY > 24 && visibleMinLowY < plotHeight - 24) {
         const lowStr = visibleMinLow.toFixed(p.decimals);
         ctx.save();
         ctx.globalAlpha = 0.7;
@@ -2197,8 +2467,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       );
       const candleTimerText = formatMmSs(candleRemSec);
       const timerX = liveX + candleWidth / 2 + Math.max(14, Math.round(candleWidth * 0.42));
-      const timerY = Math.max(14, Math.min(mainHeight - 14, exactCloseY));
-      if (timerX > 10 && timerX < width - 70 && exactCloseY > 6 && exactCloseY < mainHeight - 6) {
+      const timerY = Math.max(14, Math.min(plotHeight - 14, exactCloseY));
+      if (timerX > 10 && timerX < width - 70 && exactCloseY > 6 && exactCloseY < plotHeight - 6) {
         ctx.save();
         ctx.font = '600 9.5px "Plus Jakarta Sans", -apple-system, sans-serif';
         const tw = Math.ceil(ctx.measureText('00:00').width) + 10;
@@ -2213,7 +2483,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.restore();
       }
 
-      if (exactCloseY > 10 && exactCloseY < mainHeight - 10) {
+      if (exactCloseY > 10 && exactCloseY < plotHeight - 10) {
         const priceLabel = curPrice.toFixed(p.decimals);
         ctx.save();
         ctx.font = '700 11px "Roboto", Arial, Helvetica, sans-serif';
@@ -2229,7 +2499,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.restore();
       }
 
-      if (ptr.inside && ptr.hoverX >= 0 && ptr.hoverY >= 0 && ptr.hoverY <= mainHeight) {
+      if (showDesktopCrosshair) {
         const hoverData = screenToData(ptr.hoverX, ptr.hoverY, width, height);
         const hPriceStr = hoverData.price.toFixed(p.decimals);
         const hTimeStr = formatTzHms(hoverData.timeMs, cfg.timezoneOffsetMin);
@@ -2489,16 +2759,30 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+    const isTouchOrMobile = e.pointerType === 'touch' || (typeof window !== 'undefined' && window.innerWidth < 768);
 
-    pointerRef.current.hoverX = x;
-    pointerRef.current.hoverY = y;
-    pointerRef.current.inside = true;
+    pointerRef.current.isTouch = isTouchOrMobile;
+    if (isTouchOrMobile) {
+      pointerRef.current.hoverX = -1;
+      pointerRef.current.hoverY = -1;
+      pointerRef.current.inside = false;
+    } else {
+      pointerRef.current.hoverX = x;
+      pointerRef.current.hoverY = y;
+      pointerRef.current.inside = true;
+    }
 
     const dragSt = dragStateRef.current;
     const cam = cameraRef.current;
     const mainH = getMainHeight(rect.height);
 
     if (!dragSt) {
+      if (isTouchOrMobile) {
+        canvas.style.cursor = 'default';
+        pointerRef.current.lastX = x;
+        pointerRef.current.lastY = y;
+        return;
+      }
       const iv = TIMEFRAME_MS[timeframe];
       const pxPerMs = cam.pitch / iv;
       const timeToX = (t: number) => rect.width - (cam.rightTimeMs - t) * pxPerMs;
@@ -2648,7 +2932,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       canvas.releasePointerCapture(e.pointerId);
     }
     if (canvas) {
-      canvas.style.cursor = 'crosshair';
+      canvas.style.cursor =
+        e.pointerType === 'touch' || (typeof window !== 'undefined' && window.innerWidth < 768)
+          ? 'default'
+          : 'crosshair';
     }
     const dragSt = dragStateRef.current;
     dragStateRef.current = null;
@@ -2884,7 +3171,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       {/* Main Chart Viewport */}
       <div
         ref={containerRef}
-        className="flex-1 relative min-w-0 h-full overflow-hidden touch-none overscroll-none"
+        className="flex-1 relative min-w-0 h-full bg-[#1C1F2D] overflow-hidden touch-none overscroll-none"
       >
         <canvas
           ref={canvasRef}
@@ -2896,7 +3183,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             pointerRef.current.inside = false;
           }}
           onDoubleClick={resetCameraToLive}
-          className={`w-full h-full block touch-none cursor-crosshair transition-opacity duration-200 ${
+          className={`w-full h-full block touch-none cursor-default md:cursor-crosshair transition-opacity duration-200 ${
             tfReloading ? 'opacity-25' : 'opacity-100'
           }`}
         />
@@ -2909,108 +3196,240 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           </div>
         )}
 
-        {/* MOBILE TOP-LEFT FLOATING STACK (< 768px) */}
-        <div className="flex md:hidden absolute top-2 left-2.5 items-start gap-2.5 z-20 pointer-events-none">
-          <div className="flex flex-col items-center gap-1.5 pointer-events-auto">
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setOpenMenu((m) => (m === 'mobile' ? null : 'mobile'))}
-                aria-label="Chart tools"
-                className="w-[36px] h-[34px] rounded-[7px] bg-[#2D3346]/95 hover:bg-[#383F56] flex items-center justify-center cursor-pointer shadow"
-              >
-                <img
-                  src="/assets/icons/icon_more.png"
-                  alt="Tools"
-                  className="w-[16px] h-[6px] object-contain theme-invert-icon"
-                />
-              </button>
+        {/* MOBILE TOP-LEFT FLOATING STACK (< 768px) — exact match to IMG_0300 / IMG_0301 / IMG_0302 / IMG_0304 */}
+        <div className="flex md:hidden absolute top-2 left-1.5 min-[340px]:left-2.5 right-1.5 min-[340px]:right-2.5 items-start gap-1.5 min-[340px]:gap-2.5 z-30 pointer-events-none">
+          <div className="relative flex flex-col items-center gap-2 pointer-events-auto shrink-0">
+            {/* 3-Dot Menu Toggle Button */}
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu((m) => {
+                  if (m === 'mobile') return null;
+                  setMobileSubMenu('tf');
+                  return 'mobile';
+                });
+              }}
+              aria-label={openMenu === 'mobile' ? 'Close chart tools' : 'Chart tools'}
+              className={`relative w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                openMenu === 'mobile'
+                  ? 'bg-[#0095FF] hover:bg-[#19A0FF]'
+                  : 'bg-[#2D3346]/95 hover:bg-[#383F56]'
+              }`}
+            >
               {openMenu === 'mobile' && (
-                <div className="absolute left-0 top-[40px] w-[224px] bg-[#24293B] border border-[#383F56] rounded-[8px] shadow-2xl p-2 flex flex-col gap-2 z-40">
-                  <div className="text-[10px] font-bold text-[#8E96B0] uppercase px-1">Timeframe</div>
-                  <div className="grid grid-cols-4 gap-1">
-                    {ALL_TIMEFRAMES.map((tf) => (
-                      <button
-                        key={tf}
-                        type="button"
-                        onClick={() => {
-                          onChangeTimeframe(tf);
-                          setOpenMenu(null);
-                        }}
-                        className={`py-1 rounded-[4px] text-[11px] font-bold cursor-pointer ${
-                          timeframe === tf ? 'bg-[#0095FF] text-white' : 'bg-[#1C1F2D] text-[#D6DBE8]'
-                        }`}
-                      >
-                        {tf}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="text-[10px] font-bold text-[#8E96B0] uppercase px-1">Chart Type</div>
-                  <div className="grid grid-cols-2 gap-1">
-                    {(
-                      [
-                        ['area', 'Area'],
-                        ['candles', 'Candles'],
-                        ['bars', 'Bars'],
-                        ['heiken', 'Heiken Ashi'],
-                      ] as Array<[ChartStyle, string]>
-                    ).map(([st, label]) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => {
-                          onChangeChartStyle(st);
-                          setOpenMenu(null);
-                        }}
-                        className={`py-1 px-2 rounded-[4px] text-[11px] font-semibold cursor-pointer ${
-                          chartStyle === st ? 'bg-[#0095FF] text-white' : 'bg-[#1C1F2D] text-[#D6DBE8]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenMenu(null);
-                        onToggleDrawingsPanel();
-                      }}
-                      className="flex-1 py-1.5 rounded-[4px] bg-[#1C1F2D] text-[#D6DBE8] text-[11px] font-semibold"
-                    >
-                      Drawings
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenMenu(null);
-                        onToggleIndicatorsPanel();
-                      }}
-                      className="flex-1 py-1.5 rounded-[4px] bg-[#1C1F2D] text-[#D6DBE8] text-[11px] font-semibold"
-                    >
-                      Indicators
-                    </button>
-                  </div>
-                </div>
+                <span className="absolute -top-1.5 -right-1.5 w-[18px] h-[18px] rounded-full bg-[#3A4154] border-[1.5px] border-[#1C1F2D] text-white flex items-center justify-center shadow">
+                  <X className="w-[10px] h-[10px] stroke-[2.8]" />
+                </span>
               )}
-            </div>
+              <img
+                src="/assets/icons/icon_more.png"
+                alt="Tools"
+                className={`w-[15px] min-[340px]:w-[17px] h-[6px] object-contain ${
+                  openMenu === 'mobile' ? 'brightness-200' : 'theme-invert-icon'
+                }`}
+              />
+            </button>
 
-            {!mobileStackCollapsed && (
+            {/* Expanded 3-Dot Vertical Tools Column + Floating Timeframe / Chart Type Menu (IMG_0302 & IMG_0304) */}
+            {openMenu === 'mobile' && (
+              <>
+                <div className="flex flex-col items-center gap-2">
+                  {/* 1. Drawings (Pencil) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onToggleDrawingsPanel();
+                    }}
+                    aria-label="Drawings"
+                    className={`w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                      drawingsPanelOpen
+                        ? 'bg-white text-[#1C1F2D]'
+                        : 'bg-[#2D3346]/95 hover:bg-[#383F56] text-white'
+                    }`}
+                  >
+                    <img
+                      src="/assets/icons/icon_tool_draw.png"
+                      alt="Drawings"
+                      className={`w-[14px] h-[14px] object-contain ${
+                        drawingsPanelOpen ? 'brightness-[0.18]' : 'theme-invert-icon'
+                      }`}
+                    />
+                  </button>
+
+                  {/* 2. Timeframe (e.g. 1m) */}
+                  <button
+                    type="button"
+                    onClick={() => setMobileSubMenu('tf')}
+                    aria-label="Timeframe"
+                    className={`w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center text-[12px] min-[340px]:text-[13px] font-bold leading-none cursor-pointer shadow transition-colors ${
+                      mobileSubMenu === 'tf'
+                        ? 'bg-white text-[#1C1F2D]'
+                        : 'bg-[#2D3346]/95 hover:bg-[#383F56] text-white'
+                    }`}
+                  >
+                    {timeframe}
+                  </button>
+
+                  {/* 3. Chart Type (Candles) */}
+                  <button
+                    type="button"
+                    onClick={() => setMobileSubMenu('style')}
+                    aria-label="Chart type"
+                    className={`w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                      mobileSubMenu === 'style'
+                        ? 'bg-white text-[#1C1F2D]'
+                        : 'bg-[#2D3346]/95 hover:bg-[#383F56] text-white'
+                    }`}
+                  >
+                    <img
+                      src="/assets/icons/icon_tool_candle.png"
+                      alt="Chart type"
+                      className={`w-[14px] h-[15px] object-contain ${
+                        mobileSubMenu === 'style' ? 'brightness-[0.18]' : 'theme-invert-icon'
+                      }`}
+                    />
+                  </button>
+
+                  {/* 4. Indicators (Compass/Ruler) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onToggleIndicatorsPanel();
+                    }}
+                    aria-label="Indicators"
+                    className={`w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                      indicatorsPanelOpen
+                        ? 'bg-white text-[#1C1F2D]'
+                        : 'bg-[#2D3346]/95 hover:bg-[#383F56] text-white'
+                    }`}
+                  >
+                    <img
+                      src="/assets/icons/icon_tool_indicators.png"
+                      alt="Indicators"
+                      className={`w-[15px] h-[14px] object-contain ${
+                        indicatorsPanelOpen ? 'brightness-[0.18]' : 'theme-invert-icon'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Floating Right Submenu Card (3-col Timeframe grid OR 4-item Chart Type list) */}
+                <div className="modal-pop-120fps absolute left-[44px] min-[340px]:left-[50px] top-0 w-[212px] min-[340px]:w-[234px] max-w-[calc(100vw-70px)] bg-[#2B3040]/95 backdrop-blur-sm border border-[#383F54] rounded-[8px] shadow-[0_18px_44px_rgba(0,0,0,0.6)] p-2 z-40">
+                  {mobileSubMenu === 'tf' ? (
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {ALL_TIMEFRAMES.map((tf) => {
+                        const active = timeframe === tf;
+                        return (
+                          <button
+                            key={tf}
+                            type="button"
+                            onClick={() => {
+                              onChangeTimeframe(tf);
+                              setOpenMenu(null);
+                            }}
+                            className={`h-[40px] rounded-[6px] text-[14px] font-semibold flex items-center justify-center cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#3C4256] text-[#98A0B8]'
+                                : 'text-white hover:bg-[#363D52]'
+                            }`}
+                          >
+                            {tf}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1">
+                      {(
+                        [
+                          { id: 'area', label: 'Area' },
+                          { id: 'candles', label: 'Candles' },
+                          { id: 'bars', label: 'Bars' },
+                          { id: 'heiken', label: 'Heiken Ashi' },
+                        ] as Array<{ id: ChartStyle; label: string }>
+                      ).map(({ id, label }) => {
+                        const active = chartStyle === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => {
+                              onChangeChartStyle(id);
+                              setOpenMenu(null);
+                            }}
+                            className={`h-[48px] px-3.5 rounded-[7px] flex items-center gap-3.5 text-[15px] font-medium cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#3C4256] text-[#9EA6BE]'
+                                : 'text-white hover:bg-[#363D52]'
+                            }`}
+                          >
+                            {id === 'area' && (
+                              <svg viewBox="0 0 20 20" className="w-[18px] h-[18px] shrink-0" fill="currentColor" aria-hidden="true">
+                                <path d="M2 15.5V10.5l4-3 4 3 4.5-5L18 8v7.5H2Z" opacity="0.95" />
+                                <path d="M2 10.5l4-3 4 3 4.5-5L18 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                              </svg>
+                            )}
+                            {id === 'candles' && (
+                              <svg viewBox="0 0 20 20" className="w-[18px] h-[18px] shrink-0" fill="currentColor" aria-hidden="true">
+                                <rect x="5" y="3" width="1.5" height="14" rx="0.7" />
+                                <rect x="3.5" y="6" width="4.5" height="7" rx="0.8" />
+                                <rect x="13" y="2.5" width="1.5" height="14.5" rx="0.7" />
+                                <rect x="11.5" y="5" width="4.5" height="6" rx="0.8" />
+                              </svg>
+                            )}
+                            {id === 'bars' && (
+                              <svg viewBox="0 0 20 20" className="w-[18px] h-[18px] shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                                <path d="M6 3.5v13M3.5 11.5H6M6 7h2.5M14 4v12.5M11.5 9.5H14M14 6.5h2.5" />
+                              </svg>
+                            )}
+                            {id === 'heiken' && (
+                              <svg viewBox="0 0 20 20" className="w-[18px] h-[18px] shrink-0" fill="currentColor" aria-hidden="true">
+                                <rect x="5" y="3.5" width="1.5" height="12.5" rx="0.7" />
+                                <rect x="3.5" y="5.5" width="4.5" height="8" rx="0.8" />
+                                <rect x="13" y="3" width="1.5" height="13.5" rx="0.7" />
+                                <rect x="11.5" y="7" width="4.5" height="7" rx="0.8" />
+                              </svg>
+                            )}
+                            <span className="truncate">{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* Default Briefcase + Trader of the Year stack (hidden while 3-dot tools menu is open) */}
+            {openMenu !== 'mobile' && !mobileStackCollapsed && (
               <>
                 <button
                   type="button"
                   onClick={onOpenMobileOrders}
-                  aria-label="Trades and orders"
-                  className="relative w-[36px] h-[34px] rounded-[7px] bg-[#2D3346]/95 hover:bg-[#383F56] flex items-center justify-center cursor-pointer shadow"
+                  aria-label={mobileOrdersOpen ? 'Close trades and orders' : 'Trades and orders'}
+                  className={`relative w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                    mobileOrdersOpen
+                      ? 'bg-[#0095FF] hover:bg-[#19A0FF]'
+                      : 'bg-[#2D3346]/95 hover:bg-[#383F56]'
+                  }`}
                 >
-                  <span className="absolute -top-1 -right-1 w-[16px] h-[16px] rounded-full bg-[#0095FF] text-white text-[9.5px] font-bold flex items-center justify-center leading-none">
-                    {mobileTradesCount}
-                  </span>
+                  {mobileOrdersOpen ? (
+                    <span className="absolute -top-1.5 -right-1.5 w-[18px] h-[18px] rounded-full bg-[#3A4154] border-[1.5px] border-[#1C1F2D] text-white flex items-center justify-center shadow">
+                      <X className="w-[10px] h-[10px] stroke-[2.8]" />
+                    </span>
+                  ) : mobileTradesCount > 0 ? (
+                    <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] min-[340px]:min-w-[16px] min-[340px]:h-[16px] px-0.5 rounded-full bg-[#0095FF] text-white text-[8.5px] min-[340px]:text-[9.5px] font-bold flex items-center justify-center leading-none">
+                      {mobileTradesCount}
+                    </span>
+                  ) : null}
                   <img
                     src="/assets/icons/icon_briefcase.png"
                     alt="Orders"
-                    className="w-[15px] h-[14px] object-contain theme-invert-icon"
+                    className={`w-[14px] h-[13px] min-[340px]:w-[16px] min-[340px]:h-[15px] object-contain ${
+                      mobileOrdersOpen ? 'brightness-200' : 'theme-invert-icon'
+                    }`}
                   />
                 </button>
 
@@ -3018,7 +3437,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                   <button
                     type="button"
                     onClick={onOpenTrader2026}
-                    className="w-[38px] h-[44px] rounded-t-[7px] overflow-hidden border border-[#3B4258] cursor-pointer block"
+                    className="w-[34px] h-[40px] min-[340px]:w-[38px] min-[340px]:h-[44px] rounded-t-[7px] overflow-hidden border border-[#3B4258] cursor-pointer block"
                   >
                     <img
                       src="/assets/icons/trader_2026.png"
@@ -3030,7 +3449,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                     type="button"
                     onClick={() => setMobileStackCollapsed(true)}
                     aria-label="Collapse quick tools"
-                    className="w-[38px] h-[16px] rounded-b-[6px] bg-[#282E40]/95 flex items-center justify-center text-[#9EA6BE] cursor-pointer"
+                    className="w-[34px] min-[340px]:w-[38px] h-[15px] min-[340px]:h-[16px] rounded-b-[6px] bg-[#282E40]/95 flex items-center justify-center text-[#9EA6BE] cursor-pointer"
                   >
                     <ChevronUp className="w-3 h-3" />
                   </button>
@@ -3038,27 +3457,27 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               </>
             )}
 
-            {mobileStackCollapsed && (
+            {openMenu !== 'mobile' && mobileStackCollapsed && (
               <button
                 type="button"
                 onClick={() => setMobileStackCollapsed(false)}
                 aria-label="Expand quick tools"
-                className="w-[36px] h-[18px] rounded-[6px] bg-[#282E40]/95 flex items-center justify-center text-[#9EA6BE] cursor-pointer"
+                className="w-[30px] min-[340px]:w-[36px] h-[18px] rounded-[6px] bg-[#282E40]/95 flex items-center justify-center text-[#9EA6BE] cursor-pointer"
               >
                 <ChevronUp className="w-3 h-3 rotate-180" />
               </button>
             )}
           </div>
 
-          <div className="flex flex-col items-start gap-1.5 pt-0.5">
-            <div className="flex items-start gap-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#AEB6CC] tabular-nums">
-                <span className="w-[6px] h-[6px] rounded-full bg-[#0FAF59] inline-block" />
-                <div className="flex flex-col leading-[1.2]">
-                  <span className="font-mono-num">
+          <div className="flex flex-col items-start gap-1.5 pt-0.5 min-w-0 flex-1">
+            <div className="flex items-start gap-1.5 min-[340px]:gap-2 max-w-full">
+              <div className="flex items-center gap-1 min-[340px]:gap-1.5 text-[10px] min-[340px]:text-[11px] font-medium text-[#AEB6CC] tabular-nums min-w-0">
+                <span className="w-[5px] h-[5px] min-[340px]:w-[6px] min-[340px]:h-[6px] rounded-full bg-[#0FAF59] inline-block shrink-0" />
+                <div className="flex flex-col leading-[1.2] min-w-0">
+                  <span className="font-mono-num truncate">
                     {formatTzHms(utcNowMs, settings.timezoneOffsetMin)}
                   </span>
-                  <span className="text-[#7D859E] text-[10px] font-semibold">
+                  <span className="text-[#7D859E] text-[9px] min-[340px]:text-[10px] font-semibold truncate">
                     {getTzLabel(settings.timezoneOffsetMin)}
                   </span>
                 </div>
@@ -3068,9 +3487,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 type="button"
                 onClick={onOpenPairInfo}
                 aria-label="Pair information"
-                className="pointer-events-auto w-[24px] h-[24px] rounded-full bg-[#15243C]/90 flex items-center justify-center cursor-pointer"
+                className="pointer-events-auto w-[22px] h-[22px] min-[340px]:w-[24px] min-[340px]:h-[24px] rounded-full bg-[#15243C]/90 flex items-center justify-center cursor-pointer shrink-0 opacity-50 hover:opacity-80 transition-opacity"
               >
-                <span className="w-[15px] h-[15px] rounded-full bg-[#026FD3] flex items-center justify-center">
+                <span className="w-[14px] h-[14px] min-[340px]:w-[15px] min-[340px]:h-[15px] rounded-full bg-[#026FD3] flex items-center justify-center">
                   <svg viewBox="0 0 12 12" className="w-[9px] h-[9px] fill-white" aria-hidden="true">
                     <circle cx="6" cy="3" r="1.15" />
                     <rect x="5.1" y="5" width="1.8" height="4.8" rx="0.8" />
@@ -3079,25 +3498,52 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               </button>
             </div>
 
-            {openedToast && (
+            {openedToasts.length > 0 && (
+              <div className="flex flex-col items-start gap-1">
+                {openedToasts.slice(-4).map((toast) => (
+                  <div
+                    key={`mob-${toast.id}`}
+                    className={`pointer-events-auto inline-flex items-center gap-1.5 pl-2 pr-1.5 py-[4.5px] rounded-[4px] bg-[#0FAF59] shadow-[0_4px_14px_rgba(15,175,89,0.38)] max-w-[calc(100vw-80px)] ${
+                      toast.phase === 'exiting'
+                        ? 'trade-opened-toast-exit'
+                        : 'trade-opened-toast-enter'
+                    }`}
+                  >
+                    <span className="text-[8.5px] font-medium text-white leading-none truncate tabular-nums">
+                      Trade opened with price: {toast.priceText} {toast.symbol}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => dismissOpenedToast(toast.id)}
+                      aria-label="Dismiss notification"
+                      className="w-[12px] h-[12px] rounded-full bg-[#1C2331]/85 hover:bg-[#1C2331] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    >
+                      <X className="w-[7px] h-[7px] text-white stroke-[2.5]" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {errorToast && (
               <div
-                key={`mob-${openedToast.id}`}
-                className={`pointer-events-auto inline-flex items-center gap-1.5 pl-2 pr-1.5 py-[4.5px] rounded-[4px] bg-[#0FAF59] shadow-[0_4px_14px_rgba(15,175,89,0.38)] max-w-[calc(100vw-80px)] ${
-                  openedToast.phase === 'exiting'
+                key={`mob-${errorToast.id}`}
+                className={`pointer-events-auto inline-flex items-center gap-2 pl-2.5 pr-2 h-[28px] rounded-[4px] bg-[#DB4635] shadow-[0_4px_14px_rgba(219,70,53,0.4)] max-w-[calc(100vw-80px)] ${
+                  errorToast.phase === 'exiting'
                     ? 'trade-opened-toast-exit'
                     : 'trade-opened-toast-enter'
                 }`}
               >
-                <span className="text-[8.5px] font-medium text-white leading-none truncate tabular-nums">
-                  Trade opened with price: {openedToast.priceText} {openedToast.symbol}
+                <span className="text-[10.5px] font-medium text-white leading-none truncate tabular-nums">
+                  {errorToast.message}
                 </span>
                 <button
                   type="button"
-                  onClick={dismissOpenedToast}
+                  onClick={dismissErrorToast}
                   aria-label="Dismiss notification"
-                  className="w-[12px] h-[12px] rounded-full bg-[#1C2331]/85 hover:bg-[#1C2331] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  className="w-[13px] h-[13px] rounded-full bg-[#353A4D] hover:bg-[#41475E] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >
-                  <X className="w-[7px] h-[7px] text-white stroke-[2.5]" />
+                  <X className="w-[7.5px] h-[7.5px] text-white stroke-[2.5]" />
                 </button>
               </div>
             )}
@@ -3119,7 +3565,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           <button
             type="button"
             onClick={onOpenPairInfo}
-            className="pointer-events-auto h-[30px] pl-[8px] pr-[13px] rounded-full bg-[#16233C]/90 hover:bg-[#1C2D4D] flex items-center gap-[7px] transition-colors cursor-pointer"
+            className="pointer-events-auto h-[30px] pl-[7px] pr-[13px] rounded-full bg-[#123F6F]/55 hover:bg-[#123F6F]/80 flex items-center gap-[7px] transition-colors cursor-pointer"
           >
             <span className="w-[16px] h-[16px] rounded-full bg-[#026FD3] flex items-center justify-center shrink-0">
               <svg viewBox="0 0 12 12" className="w-[9.5px] h-[9.5px] fill-white" aria-hidden="true">
@@ -3127,7 +3573,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 <rect x="5.1" y="5" width="1.8" height="4.8" rx="0.8" />
               </svg>
             </span>
-            <span className="font-['Roboto',Arial,Helvetica,sans-serif] text-[10px] leading-[12px] font-medium tracking-[0.02em] text-[#026FD3] uppercase whitespace-nowrap">
+            <span className="font-['Roboto',Arial,Helvetica,sans-serif] text-[10.5px] leading-[12px] font-medium tracking-[0.02em] text-[#2B95FF] uppercase whitespace-nowrap">
               {t('pairInformation')}
             </span>
           </button>
@@ -3275,26 +3721,54 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             </div>
           )}
 
-          {/* Instant Trade Opened Notification Banner (20% more compact size) */}
-          {openedToast && (
+          {/* Instant Stacked Trade Opened Notification Banners */}
+          {openedToasts.length > 0 && (
+            <div className="flex flex-col items-start gap-[6px]">
+              {openedToasts.map((toast) => (
+                <div
+                  key={toast.id}
+                  className={`pointer-events-auto inline-flex items-center gap-2.5 pl-[12px] pr-[9px] py-[7px] rounded-[4px] bg-[#0FAF59] shadow-[0_4px_14px_rgba(15,175,89,0.42)] ${
+                    toast.phase === 'exiting'
+                      ? 'trade-opened-toast-exit'
+                      : 'trade-opened-toast-enter'
+                  }`}
+                >
+                  <span className="text-[11.5px] font-semibold text-white tracking-[0.01em] leading-none whitespace-nowrap tabular-nums">
+                    Trade opened with price: {toast.priceText} {toast.symbol}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => dismissOpenedToast(toast.id)}
+                    aria-label="Dismiss notification"
+                    className="w-[16px] h-[16px] rounded-full bg-[#1C2331]/85 hover:bg-[#1C2331] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  >
+                    <X className="w-[9px] h-[9px] text-white stroke-[2.6]" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Max Trade Amount / Validation Error Notification Banner */}
+          {errorToast && (
             <div
-              key={openedToast.id}
-              className={`pointer-events-auto inline-flex items-center gap-2 pl-[11px] pr-[8px] py-[6px] rounded-[4px] bg-[#0FAF59] shadow-[0_4px_14px_rgba(15,175,89,0.4)] ${
-                openedToast.phase === 'exiting'
+              key={errorToast.id}
+              className={`pointer-events-auto inline-flex items-center gap-2.5 pl-[14px] pr-[11px] h-[36px] rounded-[4px] bg-[#DB4635] shadow-[0_4px_14px_rgba(219,70,53,0.42)] ${
+                errorToast.phase === 'exiting'
                   ? 'trade-opened-toast-exit'
                   : 'trade-opened-toast-enter'
               }`}
             >
-              <span className="text-[9.5px] font-medium text-white tracking-[0.01em] leading-none whitespace-nowrap tabular-nums">
-                Trade opened with price: {openedToast.priceText} {openedToast.symbol}
+              <span className="text-[12px] font-medium text-white tracking-[0.01em] leading-none whitespace-nowrap tabular-nums">
+                {errorToast.message}
               </span>
               <button
                 type="button"
-                onClick={dismissOpenedToast}
+                onClick={dismissErrorToast}
                 aria-label="Dismiss notification"
-                className="w-[14px] h-[14px] rounded-full bg-[#1C2331]/85 hover:bg-[#1C2331] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                className="w-[16px] h-[16px] rounded-full bg-[#353A4D] hover:bg-[#41475E] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
               >
-                <X className="w-[8px] h-[8px] text-white stroke-[2.5]" />
+                <X className="w-[9px] h-[9px] text-white stroke-[2.5]" />
               </button>
             </div>
           )}
@@ -3663,10 +4137,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           </button>
         </div>
 
-        {/* Bottom-Left Settled Trade Result Toast Cards (Screenshot 093716) */}
+        {/* Bottom-Left Settled Trade Result Toast Cards (exact screenshot colors, Roboto typography, +25% size) */}
         {!settings.hideTradeResults && toastResults.length > 0 && (
-          <div className="absolute left-3 md:left-[46px] bottom-[34px] z-20 flex flex-col gap-2 pointer-events-auto">
-            {toastResults.map(({ trade: tr }) => {
+          <div className="absolute left-2 min-[340px]:left-3 md:left-[46px] bottom-[34px] z-20 flex flex-col gap-2 pointer-events-auto max-w-[calc(100%-16px)]">
+            {toastResults.map(({ trade: tr, phase }) => {
               const pairObj =
                 allPairs.find((x) => x.id === tr.pairId) ??
                 (tr.pairId === pair.id ? pair : undefined);
@@ -3682,38 +4156,49 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               return (
                 <div
                   key={tr.id}
-                  className="relative min-w-[208px] max-w-[258px] bg-[#262C3D]/95 border border-[#353D54] rounded-[6px] shadow-2xl px-3.5 py-2.5 backdrop-blur-sm"
+                  className={`relative min-w-[196px] max-w-[230px] font-[Roboto,Arial,Helvetica,sans-serif] bg-[#353A4D] rounded-[5px] shadow-[0_6px_18px_rgba(0,0,0,0.32)] px-[13px] py-[11px] ${
+                    phase === 'exiting' ? 'trade-opened-toast-exit' : 'settled-result-toast-enter'
+                  }`}
                 >
                   <button
                     type="button"
-                    onClick={() =>
-                      setToastResults((prev) => prev.filter((item) => item.trade.id !== tr.id))
-                    }
+                    onClick={() => {
+                      setToastResults((prev) =>
+                        prev.map((item) =>
+                          item.trade.id === tr.id ? { ...item, phase: 'exiting' as const } : item
+                        )
+                      );
+                      window.setTimeout(() => {
+                        setToastResults((prev) => prev.filter((item) => item.trade.id !== tr.id));
+                      }, 280);
+                    }}
                     aria-label="Close trade result"
-                    className="absolute top-2 right-2 text-[#8C95B0] hover:text-white transition-colors cursor-pointer"
+                    className="absolute top-[6px] right-[7px] p-0.5 text-[#6F7380] hover:text-white transition-colors cursor-pointer"
                   >
-                    <X className="w-3.5 h-3.5 stroke-[2.2]" />
+                    <X className="w-[12.5px] h-[12.5px] stroke-[1.75]" />
                   </button>
 
-                  <div className="flex items-center gap-1.5 pr-4">
+                  <div className="flex items-center gap-[6px] pr-[18px]">
                     {pairObj && (
                       <img
                         src={pairObj.icon}
                         alt={tr.symbol}
-                        className="w-[18px] h-[18px] object-contain shrink-0"
+                        className="w-[19px] h-[16px] object-contain shrink-0"
                       />
                     )}
-                    <span className="text-[12.5px] font-bold text-white truncate max-w-[112px]">
+                    <span className="text-[12px] font-black leading-none tracking-[0.01em] text-white truncate max-w-[94px]">
                       {pairObj?.symbol ?? tr.symbol}
                     </span>
-                    <span className="text-[12px] text-[#8E96B0] font-medium shrink-0">·</span>
-                    <span className="text-[12px] font-medium text-[#919AB5] tabular-nums shrink-0">
+                    <span className="text-[11px] leading-none text-[#727583] font-bold shrink-0">
+                      ·
+                    </span>
+                    <span className="text-[11.5px] leading-none font-medium text-[#9A9DA6] tabular-nums shrink-0">
                       {formatMmSs(durSec)}
                     </span>
                   </div>
 
                   <div
-                    className={`mt-1.5 text-[15.5px] font-bold tabular-nums leading-tight ${
+                    className={`mt-[12px] text-[14px] font-bold tabular-nums leading-none tracking-[0.005em] ${
                       isWon ? 'text-[#0FAF59]' : 'text-[#EC5543]'
                     }`}
                   >
@@ -3747,7 +4232,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             onClick={handleJumpToLive}
             title="Return to live candle"
             aria-label="Return to live candle"
-            className={`flex absolute right-[16px] sm:right-[22px] top-[56%] -translate-y-1/2 z-20 w-[38px] h-[38px] sm:w-[40px] sm:h-[40px] rounded-full items-center justify-center shadow-[0_4px_16px_rgba(0,0,0,0.42)] transition-colors duration-150 cursor-pointer ${
+            className={`flex absolute right-[12px] bottom-[36px] md:right-[22px] md:top-[56%] md:bottom-auto md:-translate-y-1/2 z-20 w-[38px] h-[38px] sm:w-[40px] sm:h-[40px] rounded-full items-center justify-center shadow-[0_4px_16px_rgba(0,0,0,0.42)] transition-colors duration-150 cursor-pointer ${
               jumpBtnActive
                 ? 'bg-[#0095FF] text-white'
                 : 'bg-white text-[#0095FF] hover:bg-[#F3F8FF] active:bg-[#0095FF] active:text-white'

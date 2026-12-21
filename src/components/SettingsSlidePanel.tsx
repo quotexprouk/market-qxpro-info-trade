@@ -105,7 +105,7 @@ export const SettingsSlidePanel: React.FC<SettingsSlidePanelProps> = ({ onClose 
     hex.toUpperCase() === '#FFFFFF' || hex.toUpperCase() === '#7BFFF7';
 
   return (
-    <div className="fixed md:static inset-y-[46px] left-0 md:inset-auto w-[274px] sm:w-[282px] h-[calc(100vh-46px)] md:h-full bg-[#1C1F2D] border-r border-[#2C3144] flex flex-col shrink-0 z-30 shadow-2xl select-none">
+    <div className="slide-panel-120fps fixed md:static inset-0 md:inset-auto w-full md:w-[282px] h-full bg-[#1C1F2D] md:border-r md:border-[#2C3144] flex flex-col shrink-0 z-40 md:z-30 shadow-2xl select-none">
       {/* Header */}
       <div className="px-5 pt-4 pb-3 flex items-center justify-between shrink-0">
         <h2 className="text-[17px] font-bold text-white">{t('settingsTitle')}</h2>

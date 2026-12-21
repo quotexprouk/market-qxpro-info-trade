@@ -24,6 +24,9 @@ import { PairTabsBar } from './components/PairTabsBar';
 import { CandlestickChart } from './components/CandlestickChart';
 import { RightTradePanel } from './components/RightTradePanel';
 import { MobileBottomDock } from './components/MobileBottomDock';
+import { MobileBottomNav, MobileNavKey } from './components/MobileBottomNav';
+import { MobileTradesDrawer } from './components/MobileTradesDrawer';
+import { PendingOrderModal, PendingOrderSubmitParams } from './components/PendingOrderModal';
 import { ActiveModal, Modals } from './components/Modals';
 import { NavigationDrawer } from './components/NavigationDrawer';
 import { SupportSlidePanel, MoreSlidePanel } from './components/SlidePanels';
@@ -32,10 +35,18 @@ import { DrawingsSlidePanel, IndicatorsSlidePanel } from './components/ChartTool
 import { LoadingOverlay } from './components/LoadingOverlay';
 import {
   VipLicenseGateModal,
+  VipIndicatorsGateModal,
   VipMembersPage,
   VipIndicatorsPage,
   VipLeaderboardDraft,
 } from './components/VipMembersWorkspace';
+import {
+  clearVipIndicatorsSession,
+  loadVipIndicatorsSession,
+  saveVipIndicatorsSession,
+  VIP_INDICATORS_SESSION_KEY,
+  VipIndicatorsSession,
+} from './data/vipLicenses';
 import {
   clearTrustedVipDevice,
   ClosedAccountLoginGate,
@@ -50,6 +61,15 @@ import {
   VipAccessPage,
   VipAccessSession,
 } from './components/VipAccessWorkspace';
+import {
+  AuthPage,
+  clearDemoAuthSession,
+  DemoAuthSession,
+  isDemoAuthSessionExpired,
+  loadDemoAuthSession,
+  saveDemoAuthSession,
+  touchDemoAuthSession,
+} from './components/AuthPage';
 import { SettingsProvider, useSettings } from './context/SettingsContext';
 import {
   AccountPage,
@@ -93,6 +113,14 @@ const DEFAULT_VIP_INDICATOR_CONFIG: VipIndicatorConfig = {
 };
 
 let sharedVipAudioCtx: AudioContext | null = null;
+let tradePlaceAudioBuffer: AudioBuffer | null = null;
+let tradePlaceAudioBufferLoading: Promise<AudioBuffer | null> | null = null;
+let tradeLossAudioBuffer: AudioBuffer | null = null;
+let tradeLossAudioBufferLoading: Promise<AudioBuffer | null> | null = null;
+let tradeProfitAudioBuffer: AudioBuffer | null = null;
+let tradeProfitAudioBufferLoading: Promise<AudioBuffer | null> | null = null;
+let tradeFailAudioBuffer: AudioBuffer | null = null;
+let tradeFailAudioBufferLoading: Promise<AudioBuffer | null> | null = null;
 
 function getOrUnlockVipAudioContext(): AudioContext | null {
   try {
@@ -110,6 +138,176 @@ function getOrUnlockVipAudioContext(): AudioContext | null {
   } catch {
     return null;
   }
+}
+
+function ensureTradePlaceAudioBuffer(ctx: AudioContext): Promise<AudioBuffer | null> {
+  if (tradePlaceAudioBuffer) return Promise.resolve(tradePlaceAudioBuffer);
+  if (!tradePlaceAudioBufferLoading) {
+    tradePlaceAudioBufferLoading = fetch('/assets/audio/trade_place.mp3')
+      .then((res) =>
+        res.ok ? res.arrayBuffer() : Promise.reject(new Error('Failed to load trade sound'))
+      )
+      .then((arr) => ctx.decodeAudioData(arr))
+      .then((decoded) => {
+        tradePlaceAudioBuffer = decoded;
+        return decoded;
+      })
+      .catch(() => {
+        tradePlaceAudioBufferLoading = null;
+        return null;
+      });
+  }
+  return tradePlaceAudioBufferLoading;
+}
+
+function ensureTradeLossAudioBuffer(ctx: AudioContext): Promise<AudioBuffer | null> {
+  if (tradeLossAudioBuffer) return Promise.resolve(tradeLossAudioBuffer);
+  if (!tradeLossAudioBufferLoading) {
+    tradeLossAudioBufferLoading = fetch('/assets/audio/trade_loss.mp3')
+      .then((res) =>
+        res.ok ? res.arrayBuffer() : Promise.reject(new Error('Failed to load trade loss sound'))
+      )
+      .then((arr) => ctx.decodeAudioData(arr))
+      .then((decoded) => {
+        tradeLossAudioBuffer = decoded;
+        return decoded;
+      })
+      .catch(() => {
+        tradeLossAudioBufferLoading = null;
+        return null;
+      });
+  }
+  return tradeLossAudioBufferLoading;
+}
+
+function ensureTradeProfitAudioBuffer(ctx: AudioContext): Promise<AudioBuffer | null> {
+  if (tradeProfitAudioBuffer) return Promise.resolve(tradeProfitAudioBuffer);
+  if (!tradeProfitAudioBufferLoading) {
+    tradeProfitAudioBufferLoading = fetch('/assets/audio/trade_profit.mp3')
+      .then((res) =>
+        res.ok ? res.arrayBuffer() : Promise.reject(new Error('Failed to load trade profit sound'))
+      )
+      .then((arr) => ctx.decodeAudioData(arr))
+      .then((decoded) => {
+        tradeProfitAudioBuffer = decoded;
+        return decoded;
+      })
+      .catch(() => {
+        tradeProfitAudioBufferLoading = null;
+        return null;
+      });
+  }
+  return tradeProfitAudioBufferLoading;
+}
+
+function ensureTradeFailAudioBuffer(ctx: AudioContext): Promise<AudioBuffer | null> {
+  if (tradeFailAudioBuffer) return Promise.resolve(tradeFailAudioBuffer);
+  if (!tradeFailAudioBufferLoading) {
+    tradeFailAudioBufferLoading = fetch('/assets/audio/trade_fail.mp3')
+      .then((res) =>
+        res.ok ? res.arrayBuffer() : Promise.reject(new Error('Failed to load trade fail sound'))
+      )
+      .then((arr) => ctx.decodeAudioData(arr))
+      .then((decoded) => {
+        tradeFailAudioBuffer = decoded;
+        return decoded;
+      })
+      .catch(() => {
+        tradeFailAudioBufferLoading = null;
+        return null;
+      });
+  }
+  return tradeFailAudioBufferLoading;
+}
+
+function playDecodedAudioClip(
+  url: string,
+  getBuffer: () => AudioBuffer | null,
+  preloadBuffer: (ctx: AudioContext) => Promise<AudioBuffer | null>
+) {
+  try {
+    const ctx = getOrUnlockVipAudioContext();
+    const buf = getBuffer();
+    if (ctx && buf) {
+      const trigger = () => {
+        const latestBuf = getBuffer();
+        if (!latestBuf) return;
+        const src = ctx.createBufferSource();
+        src.buffer = latestBuf;
+        const gain = ctx.createGain();
+        gain.gain.value = 1;
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(0);
+      };
+      if (ctx.state === 'suspended') {
+        void ctx.resume().then(trigger).catch(() => {});
+      } else {
+        trigger();
+      }
+      return;
+    }
+
+    if (ctx) {
+      void preloadBuffer(ctx);
+    }
+    const audio = new Audio(url);
+    audio.volume = 0.95;
+    void audio.play().catch(() => {});
+  } catch {
+    // Ignore audio context restriction errors
+  }
+}
+
+function isMobilePhoneDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIPhoneOrIPod = /\b(iPhone|iPod)\b/i.test(ua);
+  const isAndroidPhone = /\bAndroid\b/i.test(ua) && /\bMobile\b/i.test(ua);
+  const isOtherPhone = /\b(Windows Phone|IEMobile|BlackBerry|Opera Mini|webOS)\b/i.test(ua);
+  const isTablet =
+    /\biPad\b/i.test(ua) ||
+    (/\bMacintosh\b/i.test(ua) && navigator.maxTouchPoints > 1) ||
+    (/\bAndroid\b/i.test(ua) && !/\bMobile\b/i.test(ua));
+  if (isTablet) return false;
+  if (isIPhoneOrIPod || isAndroidPhone || isOtherPhone) return true;
+  return window.innerWidth < 768 && navigator.maxTouchPoints > 0;
+}
+
+function playTradePlaceSound() {
+  if (isMobilePhoneDevice()) return;
+  playDecodedAudioClip(
+    '/assets/audio/trade_place.mp3',
+    () => tradePlaceAudioBuffer,
+    ensureTradePlaceAudioBuffer
+  );
+}
+
+function playTradeLossSound() {
+  if (isMobilePhoneDevice()) return;
+  playDecodedAudioClip(
+    '/assets/audio/trade_loss.mp3',
+    () => tradeLossAudioBuffer,
+    ensureTradeLossAudioBuffer
+  );
+}
+
+function playTradeProfitSound() {
+  if (isMobilePhoneDevice()) return;
+  playDecodedAudioClip(
+    '/assets/audio/trade_profit.mp3',
+    () => tradeProfitAudioBuffer,
+    ensureTradeProfitAudioBuffer
+  );
+}
+
+function playTradeFailSound() {
+  if (isMobilePhoneDevice()) return;
+  playDecodedAudioClip(
+    '/assets/audio/trade_fail.mp3',
+    () => tradeFailAudioBuffer,
+    ensureTradeFailAudioBuffer
+  );
 }
 
 function getVipTriggerOffsetMs(timingMode: VipIndicatorConfig['timingMode'], stepMs: number): number {
@@ -145,6 +343,7 @@ function getSignalBodyBounds(
 }
 
 function playVipSignalChime(direction: 'buy' | 'sell') {
+  if (isMobilePhoneDevice()) return;
   try {
     const ctx = getOrUnlockVipAudioContext();
     if (!ctx) return;
@@ -182,6 +381,7 @@ function playVipSignalChime(direction: 'buy' | 'sell') {
 }
 
 function playVipAccessNotificationSound() {
+  if (isMobilePhoneDevice()) return;
   try {
     const ctx = getOrUnlockVipAudioContext();
     if (!ctx) return;
@@ -278,27 +478,26 @@ function deriveHistoricalSignalsForPair(
 }
 
 function pickRandomPairPayout(
-  prev?: { payout: number; payout5m: number }
+  prev?: { payout: number; payout5m: number },
+  base?: { payout: number; payout5m: number }
 ): { payout: number; payout5m: number } {
-  let payout: number;
-  if (prev && Math.random() < 0.9) {
-    // Gentle natural up/down drift (±1% to ±6%), strictly within 30% - 95%
-    const step = (Math.floor(Math.random() * 6) + 1) * (Math.random() < 0.5 ? -1 : 1);
-    payout = Math.max(30, Math.min(95, prev.payout + step));
-  } else {
-    // Weighted random generation within 30% - 95%
-    const bucket = Math.random();
-    if (bucket < 0.55) {
-      payout = 72 + Math.floor(Math.random() * 24); // 72% - 95%
-    } else if (bucket < 0.82) {
-      payout = 50 + Math.floor(Math.random() * 22); // 50% - 71%
-    } else {
-      payout = 30 + Math.floor(Math.random() * 20); // 30% - 49%
-    }
-  }
-  const delta5m = Math.floor(Math.random() * 9) - 4;
-  const payout5m = Math.max(30, Math.min(95, payout + delta5m));
-  return { payout, payout5m };
+  const anchor1m = base?.payout ?? prev?.payout ?? 82;
+  const anchor5m = base?.payout5m ?? prev?.payout5m ?? anchor1m;
+  const cur1m = prev?.payout ?? anchor1m;
+  const cur5m = prev?.payout5m ?? anchor5m;
+
+  const step1m = (Math.floor(Math.random() * 3) + 1) * (Math.random() < 0.5 ? -1 : 1);
+  const step5m = (Math.floor(Math.random() * 3) + 1) * (Math.random() < 0.5 ? -1 : 1);
+
+  const min1m = Math.max(25, anchor1m - 4);
+  const max1m = Math.min(95, anchor1m + 3);
+  const min5m = Math.max(25, anchor5m - 4);
+  const max5m = Math.min(95, anchor5m + 3);
+
+  return {
+    payout: Math.max(min1m, Math.min(max1m, cur1m + step1m)),
+    payout5m: Math.max(min5m, Math.min(max5m, cur5m + step5m)),
+  };
 }
 
 function generateInitialPayoutMap(
@@ -306,7 +505,7 @@ function generateInitialPayoutMap(
 ): Record<string, { payout: number; payout5m: number }> {
   const map: Record<string, { payout: number; payout5m: number }> = {};
   for (const p of pairs) {
-    map[p.id] = pickRandomPairPayout();
+    map[p.id] = { payout: p.payout, payout5m: p.payout5m };
   }
   return map;
 }
@@ -434,8 +633,15 @@ function AppWorkspace() {
   const { settings } = useSettings();
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const loaderTimerRef = useRef<number | null>(null);
+  const [chartSwitching, setChartSwitching] = useState<boolean>(false);
+  const chartSwitchTimerRef = useRef<number | null>(null);
+  const accountSwitchModalTimerRef = useRef<number | null>(null);
+  const [authTransition, setAuthTransition] = useState<
+    null | { kind: 'register' | 'login' | 'logout'; label: string }
+  >(null);
+  const authTransitionTimerRef = useRef<number | null>(null);
 
-  const triggerLoading = useCallback((durationMs = 460) => {
+  const triggerLoading = useCallback((durationMs = 190) => {
     if (loaderTimerRef.current !== null) {
       window.clearTimeout(loaderTimerRef.current);
     }
@@ -446,11 +652,31 @@ function AppWorkspace() {
     }, durationMs);
   }, []);
 
+  const triggerChartSwitch = useCallback((durationMs = 260) => {
+    if (chartSwitchTimerRef.current !== null) {
+      window.clearTimeout(chartSwitchTimerRef.current);
+    }
+    setChartSwitching(true);
+    chartSwitchTimerRef.current = window.setTimeout(() => {
+      setChartSwitching(false);
+      chartSwitchTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
   useEffect(() => {
-    triggerLoading(650);
+    triggerLoading(320);
     return () => {
       if (loaderTimerRef.current !== null) {
         window.clearTimeout(loaderTimerRef.current);
+      }
+      if (chartSwitchTimerRef.current !== null) {
+        window.clearTimeout(chartSwitchTimerRef.current);
+      }
+      if (accountSwitchModalTimerRef.current !== null) {
+        window.clearTimeout(accountSwitchModalTimerRef.current);
+      }
+      if (authTransitionTimerRef.current !== null) {
+        window.clearTimeout(authTransitionTimerRef.current);
       }
     };
   }, [triggerLoading]);
@@ -486,7 +712,40 @@ function AppWorkspace() {
     }
     return 2838.86;
   });
-  const [demoBalance, setDemoBalance] = useState<number>(4913.75);
+  const [demoBalance, setDemoBalance] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('qx_demo_balance_v1');
+      if (raw !== null) {
+        const parsed = parseFloat(raw);
+        if (!Number.isNaN(parsed) && parsed >= 0) return parsed;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return 4913.75;
+  });
+  const [demoAuthSession, setDemoAuthSession] = useState<DemoAuthSession | null>(() =>
+    loadDemoAuthSession()
+  );
+  const [lastDepositInfo, setLastDepositInfo] = useState<{ amount: number; dateMs: number }>(() => {
+    try {
+      const raw = localStorage.getItem('qx_last_deposit_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { amount?: number; dateMs?: number };
+        if (
+          typeof parsed.amount === 'number' &&
+          Number.isFinite(parsed.amount) &&
+          parsed.amount > 0 &&
+          typeof parsed.dateMs === 'number'
+        ) {
+          return { amount: parsed.amount, dateMs: parsed.dateMs };
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return { amount: 2838.86, dateMs: Date.now() };
+  });
   const [balanceHidden, setBalanceHidden] = useState<boolean>(false);
   const [dailyLossLimit, setDailyLossLimit] = useState<number | null>(null);
   const [dailyNetLoss, setDailyNetLoss] = useState<number>(0);
@@ -498,12 +757,34 @@ function AppWorkspace() {
     )
   );
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
+  const [pinnedPairIds, setPinnedPairIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('qx_pinned_pair_ids_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((id): id is string => typeof id === 'string');
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return [];
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('qx_pinned_pair_ids_v1', JSON.stringify(pinnedPairIds));
+    } catch {
+      // Ignore storage error
+    }
+  }, [pinnedPairIds]);
   const [activePairId, setActivePairId] = useState<string>('usd-pkr');
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [menuDrawerOpen, setMenuDrawerOpen] = useState(false);
   const [helpDrawerOpen, setHelpDrawerOpen] = useState(false);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
+  const [mobileOrdersOpen, setMobileOrdersOpen] = useState(false);
   const [activeSidebarSection, setActiveSidebarSection] = useState<SidebarSection>('trade');
   const [supportRequests, setSupportRequests] = useState<DemoSupportRequest[]>([]);
   const [soundMuted, setSoundMuted] = useState<boolean>(() => {
@@ -528,19 +809,34 @@ function AppWorkspace() {
     }
     return null;
   });
-  const [vipIndicatorsLicenseKey, setVipIndicatorsLicenseKey] = useState<string | null>(() => {
+  const [initialVipIndicatorsState] = useState<{
+    session: VipIndicatorsSession | null;
+    expiredOnBoot: boolean;
+  }>(() => {
+    let expiredOnBoot = false;
     try {
-      const raw = localStorage.getItem('qx_vip_indicators_verified_v1');
+      const raw = localStorage.getItem(VIP_INDICATORS_SESSION_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as { verified?: boolean; licenseKey?: string };
-        if (parsed.verified && parsed.licenseKey) return parsed.licenseKey;
+        const parsed = JSON.parse(raw) as Partial<VipIndicatorsSession>;
+        if (
+          parsed?.mode === 'demo' &&
+          (typeof parsed.expiresAtMs !== 'number' || Date.now() >= parsed.expiresAtMs)
+        ) {
+          expiredOnBoot = true;
+        }
       }
     } catch {
       // Ignore storage error
     }
-    return null;
+    return { session: loadVipIndicatorsSession(), expiredOnBoot };
   });
-  const [vipGateTarget, setVipGateTarget] = useState<'members' | 'indicators' | null>(null);
+  const [vipIndicatorsSession, setVipIndicatorsSession] = useState<VipIndicatorsSession | null>(
+    initialVipIndicatorsState.session
+  );
+  const vipIndicatorsLicenseKey = vipIndicatorsSession?.licenseKey ?? null;
+  const [vipGateTarget, setVipGateTarget] = useState<'members' | null>(null);
+  const [vipIndicatorsGateOpen, setVipIndicatorsGateOpen] = useState(false);
+  const didHandleDemoExpiryOnBootRef = useRef(false);
   const [trustedVipDevice, setTrustedVipDevice] = useState<TrustedVipDeviceRecord | null>(() =>
     loadTrustedVipDevice()
   );
@@ -619,7 +915,13 @@ function AppWorkspace() {
 
   useEffect(() => {
     const unlock = () => {
-      getOrUnlockVipAudioContext();
+      const ctx = getOrUnlockVipAudioContext();
+      if (ctx) {
+        void ensureTradePlaceAudioBuffer(ctx);
+        void ensureTradeLossAudioBuffer(ctx);
+        void ensureTradeProfitAudioBuffer(ctx);
+        void ensureTradeFailAudioBuffer(ctx);
+      }
     };
     window.addEventListener('pointerdown', unlock, { passive: true });
     window.addEventListener('keydown', unlock, { passive: true });
@@ -678,6 +980,14 @@ function AppWorkspace() {
 
   useEffect(() => {
     try {
+      localStorage.setItem('qx_demo_balance_v1', String(demoBalance));
+    } catch {
+      // Ignore storage error
+    }
+  }, [demoBalance]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem('qx_account_mode_v1', accountMode);
     } catch {
       // Ignore storage error
@@ -701,7 +1011,10 @@ function AppWorkspace() {
   }, [accountProfile]);
 
   // Admin VIP Access: Managed Active Users & Per-User Controls
-  const [activeManagedUserId, setActiveManagedUserId] = useState<string>('current-session-user');
+  const [activeManagedUserId, setActiveManagedUserId] = useState<string>(() => {
+    const activeSess = loadDemoAuthSession();
+    return activeSess?.userId || 'current-session-user';
+  });
   const [managedUsers, setManagedUsers] = useState<ManagedUserRecord[]>(() => {
     const defaultSessionUser: ManagedUserRecord = {
       id: 'current-session-user',
@@ -767,6 +1080,43 @@ function AppWorkspace() {
       }
     };
   }, []);
+
+  const disableVipIndicatorCompletely = useCallback(() => {
+    setVipIndicatorConfig((prevCfg) => {
+      if (!prevCfg.enabled) return prevCfg;
+      const disabledCfg = { ...prevCfg, enabled: false };
+      try {
+        localStorage.setItem('qx_vip_indicator_config_v1', JSON.stringify(disabledCfg));
+      } catch {
+        // Ignore storage error
+      }
+      return disabledCfg;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (didHandleDemoExpiryOnBootRef.current) return;
+    if (initialVipIndicatorsState.expiredOnBoot) {
+      didHandleDemoExpiryOnBootRef.current = true;
+      clearVipIndicatorsSession();
+      disableVipIndicatorCompletely();
+      showAdminVipNotice('Demo indicator license expired. Indicator has been turned off.');
+    }
+  }, [initialVipIndicatorsState.expiredOnBoot, disableVipIndicatorCompletely, showAdminVipNotice]);
+
+  useEffect(() => {
+    if (
+      vipIndicatorsSession?.mode === 'demo' &&
+      typeof vipIndicatorsSession.expiresAtMs === 'number' &&
+      utcNowMs >= vipIndicatorsSession.expiresAtMs
+    ) {
+      clearVipIndicatorsSession();
+      setVipIndicatorsSession(null);
+      disableVipIndicatorCompletely();
+      setActiveSidebarSection((cur) => (cur === 'vipIndicators' ? 'trade' : cur));
+      showAdminVipNotice('Demo indicator license expired. Indicator has been turned off.');
+    }
+  }, [vipIndicatorsSession, utcNowMs, disableVipIndicatorCompletely, showAdminVipNotice]);
 
   const syncedManagedUsers = useMemo(() => {
     const activeLicense = vipIndicatorsLicenseKey ?? vipLicenseKey ?? null;
@@ -894,6 +1244,162 @@ function AppWorkspace() {
     []
   );
 
+  const handleDemoRegisterUser = useCallback((userRecord: ManagedUserRecord) => {
+    setManagedUsers((prev) => {
+      const filtered = prev.filter(
+        (u) =>
+          u.id !== userRecord.id &&
+          u.email.toLowerCase() !== userRecord.email.toLowerCase()
+      );
+      const nextList = [
+        { ...userRecord, isCurrentSession: true, isOnline: true, lastSeenLabel: 'Active session' },
+        ...filtered.map((u) => ({ ...u, isCurrentSession: false })),
+      ];
+      try {
+        localStorage.setItem('qx_vip_managed_users_v1', JSON.stringify(nextList));
+      } catch {
+        // Ignore storage error
+      }
+      return nextList;
+    });
+  }, []);
+
+  const handleDemoLoginComplete = useCallback(
+    (
+      userRecord: ManagedUserRecord,
+      session: DemoAuthSession,
+      mode: 'register' | 'login' = 'login'
+    ) => {
+      if (authTransitionTimerRef.current !== null) return;
+      const delayMs = mode === 'register' ? 3000 : 1800;
+      const label =
+        mode === 'register' ? 'Setting up your account...' : 'Signing in...';
+      setAuthTransition({ kind: mode, label });
+
+      authTransitionTimerRef.current = window.setTimeout(() => {
+        authTransitionTimerRef.current = null;
+        saveDemoAuthSession(session);
+        setDemoAuthSession(session);
+        setActiveManagedUserId(userRecord.id);
+        setAccountProfile((prev) => ({
+          ...prev,
+          nickname: userRecord.nickname || `#${userRecord.uid}`,
+          firstName: userRecord.firstName,
+          lastName: userRecord.lastName,
+          dob: userRecord.dob,
+          country: userRecord.country,
+          address: userRecord.address,
+          avatarUrl: userRecord.avatarUrl,
+        }));
+        setLiveBalance(userRecord.liveBalance);
+        setDemoBalance(userRecord.demoBalance);
+        setAccountCurrency(userRecord.currency);
+        setAccountMode(userRecord.liveBalance > 0 ? 'live' : 'demo');
+        setManagedUsers((prev) => {
+          const exists = prev.some((u) => u.id === userRecord.id);
+          const base = exists
+            ? prev.map((u) =>
+                u.id === userRecord.id
+                  ? {
+                      ...u,
+                      isCurrentSession: true,
+                      isOnline: !u.isClosed,
+                      lastSeenLabel: u.isClosed ? 'Closed' : 'Active session',
+                    }
+                  : { ...u, isCurrentSession: false }
+              )
+            : [
+                {
+                  ...userRecord,
+                  isCurrentSession: true,
+                  isOnline: true,
+                  lastSeenLabel: 'Active session',
+                },
+                ...prev.map((u) => ({ ...u, isCurrentSession: false })),
+              ];
+          try {
+            localStorage.setItem('qx_vip_managed_users_v1', JSON.stringify(base));
+          } catch {
+            // Ignore storage error
+          }
+          return base;
+        });
+        setPreviewClosedUser(null);
+        setDismissedReminderId(null);
+        setModal(null);
+        setActiveSidebarSection('trade');
+        setAuthTransition(null);
+        triggerLoading(220);
+      }, delayMs);
+    },
+    [triggerLoading]
+  );
+
+  // Stay logged in while active; auto-logout after 3 days (72h) of inactivity
+  useEffect(() => {
+    if (!demoAuthSession) return;
+
+    let lastTouchMs = Date.now();
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastTouchMs < 30_000) return;
+      lastTouchMs = now;
+      const updated = touchDemoAuthSession();
+      if (!updated) {
+        setDemoAuthSession(null);
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        const current = loadDemoAuthSession();
+        if (!current || isDemoAuthSessionExpired(current)) {
+          clearDemoAuthSession();
+          setDemoAuthSession(null);
+        } else {
+          lastTouchMs = Date.now();
+          touchDemoAuthSession();
+        }
+      }
+    };
+
+    const expiryInterval = window.setInterval(() => {
+      const current = loadDemoAuthSession();
+      if (!current || isDemoAuthSessionExpired(current)) {
+        clearDemoAuthSession();
+        setDemoAuthSession(null);
+      }
+    }, 5 * 60 * 1000);
+
+    window.addEventListener('pointerdown', recordActivity, { passive: true });
+    window.addEventListener('keydown', recordActivity, { passive: true });
+    window.addEventListener('touchstart', recordActivity, { passive: true });
+    window.addEventListener('scroll', recordActivity, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(expiryInterval);
+      window.removeEventListener('pointerdown', recordActivity);
+      window.removeEventListener('keydown', recordActivity);
+      window.removeEventListener('touchstart', recordActivity);
+      window.removeEventListener('scroll', recordActivity);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [demoAuthSession]);
+
+  // Keep active user's synced balances & profile persisted in managed users list
+  useEffect(() => {
+    if (!demoAuthSession) return;
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem('qx_vip_managed_users_v1', JSON.stringify(syncedManagedUsers));
+      } catch {
+        // Ignore storage error
+      }
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [demoAuthSession, syncedManagedUsers]);
+
   // Shared Firebase Leaderboard & Auth State
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid ?? null);
   const [authEmail, setAuthEmail] = useState<string | null>(() => auth.currentUser?.email ?? null);
@@ -947,7 +1453,20 @@ function AppWorkspace() {
     return 0;
   });
 
-  const { cycleIndex: currentLbCycleIndex, cycleStartMs: currentLbCycleStartMs } = useMemo(
+  const [hasManualVipOverride, setHasManualVipOverride] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('qx_lb_manual_override_active_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const lastAutoSyncedLbKeyRef = useRef<string>('');
+
+  const {
+    cycleIndex: currentLbCycleIndex,
+    cycleStartMs: currentLbCycleStartMs,
+    cycleEndMs: currentLbCycleEndMs,
+  } = useMemo(
     () => getDailyLeaderboardCycle(utcNowMs, settings.timezoneOffsetMin),
     [utcNowMs, settings.timezoneOffsetMin]
   );
@@ -958,6 +1477,13 @@ function AppWorkspace() {
       setAuthUid(u ? u.uid : null);
       setAuthEmail(u ? u.email ?? null : null);
     });
+    return () => {
+      unsubAuth();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!demoAuthSession) return;
     const unsubLb = subscribePublicLeaderboardOverrides(
       (list) => setFirestoreOverrides(list),
       (err) => {
@@ -965,10 +1491,9 @@ function AppWorkspace() {
       }
     );
     return () => {
-      unsubAuth();
       unsubLb();
     };
-  }, []);
+  }, [demoAuthSession]);
 
   const latestCloudGlobalRefresh = useMemo(() => {
     let maxAtMs = 0;
@@ -1037,10 +1562,13 @@ function AppWorkspace() {
   useEffect(() => {
     if (lastLbCycleIndexRef.current !== currentLbCycleIndex) {
       lastLbCycleIndexRef.current = currentLbCycleIndex;
+      lastAutoSyncedLbKeyRef.current = '';
       setDailyNetLoss(0);
       setLocalGlobalRefreshNonce(0);
+      setHasManualVipOverride(false);
       try {
         localStorage.removeItem('qx_lb_manual_seed_v1');
+        localStorage.removeItem('qx_lb_manual_override_active_v1');
       } catch {
         // Ignore storage error
       }
@@ -1071,8 +1599,10 @@ function AppWorkspace() {
       (!localVipOverride.updatedAtMs || localVipOverride.updatedAtMs < effectiveOverrideCutoffMs)
     ) {
       setLocalVipOverride(null);
+      setHasManualVipOverride(false);
       try {
         localStorage.removeItem('qx_vip_leaderboard_local_v1');
+        localStorage.removeItem('qx_lb_manual_override_active_v1');
       } catch {
         // Ignore storage error
       }
@@ -1233,8 +1763,11 @@ function AppWorkspace() {
         updatedAtMs: nowMs,
       };
       setLocalVipOverride(localEntry);
+      setHasManualVipOverride(true);
+      lastAutoSyncedLbKeyRef.current = '';
       try {
         localStorage.setItem('qx_vip_leaderboard_local_v1', JSON.stringify(localEntry));
+        localStorage.setItem('qx_lb_manual_override_active_v1', '1');
       } catch {
         // Ignore storage error
       }
@@ -1297,8 +1830,11 @@ function AppWorkspace() {
 
   const handleResetPersonalLeaderboard = useCallback(async () => {
     setLocalVipOverride(null);
+    setHasManualVipOverride(false);
+    lastAutoSyncedLbKeyRef.current = '';
     try {
       localStorage.removeItem('qx_vip_leaderboard_local_v1');
+      localStorage.removeItem('qx_lb_manual_override_active_v1');
     } catch {
       // Ignore storage error
     }
@@ -1323,6 +1859,8 @@ function AppWorkspace() {
     message?: string;
   }> => {
     setLocalVipOverride(null);
+    setHasManualVipOverride(false);
+    lastAutoSyncedLbKeyRef.current = '';
     setPersonalLeaderboardResetAtMs(0);
     const nowMs = getOfficialUtcNow();
     setLocalGlobalRefreshAtMs(nowMs);
@@ -1330,6 +1868,7 @@ function AppWorkspace() {
     setLocalGlobalRefreshNonce(nextNonce);
     try {
       localStorage.removeItem('qx_vip_leaderboard_local_v1');
+      localStorage.removeItem('qx_lb_manual_override_active_v1');
       localStorage.removeItem('qx_lb_manual_reset_at_v1');
       localStorage.setItem('qx_lb_global_refresh_at_v1', String(nowMs));
       localStorage.setItem('qx_lb_manual_seed_v1', String(nextNonce));
@@ -1375,8 +1914,71 @@ function AppWorkspace() {
   // Right trade ticket state (default 1m = 60s per trade, user can switch clock/timer or pick/type any duration)
   const [tradeDurationSec, setTradeDurationSec] = useState<number>(60);
   const [timeAsClock, setTimeAsClock] = useState<boolean>(true);
-  const [investment, setInvestment] = useState<number>(50);
+  const [investment, setInvestment] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('qx_trade_investment_v1');
+      if (raw !== null) {
+        const parsed = parseFloat(raw);
+        if (Number.isFinite(parsed) && parsed >= 1) {
+          return Number(parsed.toFixed(2));
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return 50;
+  });
+  const [investPercent, setInvestPercent] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('qx_trade_invest_percent_v1');
+      if (raw !== null) {
+        const parsed = parseInt(raw, 10);
+        if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 100) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return 5;
+  });
+  const [investPercentMode, setInvestPercentMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('qx_trade_invest_percent_mode_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [tradeErrorToast, setTradeErrorToast] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
   const [pendingTrade, setPendingTrade] = useState<boolean>(false);
+  const [pendingModalOpen, setPendingModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('qx_trade_investment_v1', String(investment));
+    } catch {
+      // Ignore storage error
+    }
+  }, [investment]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('qx_trade_invest_percent_v1', String(investPercent));
+    } catch {
+      // Ignore storage error
+    }
+  }, [investPercent]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('qx_trade_invest_percent_mode_v1', String(investPercentMode));
+    } catch {
+      // Ignore storage error
+    }
+  }, [investPercentMode]);
   const [trades, setTrades] = useState<TradeOrder[]>(() => {
     try {
       const raw = localStorage.getItem('qx_user_trades_v1');
@@ -1392,13 +1994,65 @@ function AppWorkspace() {
     return INITIAL_SEEDED_TRADES;
   });
 
+  const latestTradesRef = useRef(trades);
+  latestTradesRef.current = trades;
+  const lastTradeSignatureRef = useRef<string>('');
+  const tradesSaveTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
-    try {
-      localStorage.setItem('qx_user_trades_v1', JSON.stringify(trades.slice(0, 250)));
-    } catch {
-      // Ignore storage error
+    const signature = trades.map((t) => `${t.id}:${t.status}`).join('|');
+    const persistNow = () => {
+      try {
+        localStorage.setItem(
+          'qx_user_trades_v1',
+          JSON.stringify(latestTradesRef.current.slice(0, 250))
+        );
+      } catch {
+        // Ignore storage error
+      }
+    };
+
+    if (signature !== lastTradeSignatureRef.current) {
+      lastTradeSignatureRef.current = signature;
+      if (tradesSaveTimerRef.current !== null) {
+        window.clearTimeout(tradesSaveTimerRef.current);
+        tradesSaveTimerRef.current = null;
+      }
+      persistNow();
+      return;
+    }
+
+    if (tradesSaveTimerRef.current === null) {
+      tradesSaveTimerRef.current = window.setTimeout(() => {
+        tradesSaveTimerRef.current = null;
+        persistNow();
+      }, 1200);
     }
   }, [trades]);
+
+  useEffect(() => {
+    const flushTrades = () => {
+      if (tradesSaveTimerRef.current !== null) {
+        window.clearTimeout(tradesSaveTimerRef.current);
+        tradesSaveTimerRef.current = null;
+      }
+      try {
+        localStorage.setItem(
+          'qx_user_trades_v1',
+          JSON.stringify(latestTradesRef.current.slice(0, 250))
+        );
+      } catch {
+        // Ignore storage error
+      }
+    };
+    window.addEventListener('pagehide', flushTrades);
+    window.addEventListener('beforeunload', flushTrades);
+    return () => {
+      window.removeEventListener('pagehide', flushTrades);
+      window.removeEventListener('beforeunload', flushTrades);
+      flushTrades();
+    };
+  }, []);
   const [alerts, setAlerts] = useState<Array<{ id: string; symbol: string; price: number }>>([]);
   const [modal, setModal] = useState<ActiveModal>(null);
 
@@ -1413,7 +2067,7 @@ function AppWorkspace() {
         const next = { ...prev };
         for (const p of ASSET_PAIRS) {
           if (Math.random() < 0.18) {
-            next[p.id] = pickRandomPairPayout(prev[p.id]);
+            next[p.id] = pickRandomPairPayout(prev[p.id], p);
           }
         }
         return next;
@@ -1456,13 +2110,15 @@ function AppWorkspace() {
   const activePairRef = useRef(activePair);
   activePairRef.current = activePair;
 
-  const effectiveOpenTabs = useMemo(
-    () =>
-      openTabs.map(
-        (tab) => allPairsWithPayouts.find((p) => p.id === tab.id) ?? tab
-      ),
-    [openTabs, allPairsWithPayouts]
-  );
+  const effectiveOpenTabs = useMemo(() => {
+    const resolved = openTabs.map(
+      (tab) => allPairsWithPayouts.find((p) => p.id === tab.id) ?? tab
+    );
+    const pinnedSet = new Set(pinnedPairIds);
+    const pinned = resolved.filter((t) => pinnedSet.has(t.id));
+    const unpinned = resolved.filter((t) => !pinnedSet.has(t.id));
+    return [...pinned, ...unpinned];
+  }, [openTabs, allPairsWithPayouts, pinnedPairIds]);
 
   // Per-pair candle history & live candle state
   const intervalMs = TIMEFRAME_MS[timeframe];
@@ -2503,6 +3159,46 @@ function AppWorkspace() {
     });
   }, [utcNowMs, displayPrice, activePair.id, candlesMap]);
 
+  const prevTradeStatusForSoundRef = useRef<Map<string, TradeOrder['status']>>(new Map());
+  const tradeLossSoundInitRef = useRef(false);
+  const lastProfitSoundAtRef = useRef(0);
+  const lastLossSoundAtRef = useRef(0);
+
+  useEffect(() => {
+    const prevMap = prevTradeStatusForSoundRef.current;
+    if (!tradeLossSoundInitRef.current) {
+      tradeLossSoundInitRef.current = true;
+      for (const tr of trades) {
+        prevMap.set(tr.id, tr.status);
+      }
+      return;
+    }
+
+    let wonCount = 0;
+    let lostCount = 0;
+    for (const tr of trades) {
+      const prevSt = prevMap.get(tr.id);
+      if (tr.status === 'won' && prevSt === 'open') {
+        wonCount += 1;
+      } else if (tr.status === 'lost' && prevSt === 'open') {
+        lostCount += 1;
+      }
+      prevMap.set(tr.id, tr.status);
+    }
+
+    if (!soundMutedRef.current) {
+      const nowMs = performance.now();
+      if (wonCount > 0 && nowMs - lastProfitSoundAtRef.current >= 800) {
+        lastProfitSoundAtRef.current = nowMs;
+        playTradeProfitSound();
+      }
+      if (lostCount > 0 && nowMs - lastLossSoundAtRef.current >= 800) {
+        lastLossSoundAtRef.current = nowMs;
+        playTradeLossSound();
+      }
+    }
+  }, [trades]);
+
   const activeCandles = candlesMap[activePair.id] ?? [];
   const effectiveDisplayPrice =
     activeCandles.length > 0 ? displayPrice : activePair.basePrice;
@@ -2524,7 +3220,17 @@ function AppWorkspace() {
     Math.max(1, Math.min(3000, Number(val.toFixed(2))));
 
   const handleChangeInvestment = (val: number) => {
-    setInvestment(clampTradeAmount(val));
+    if (!Number.isFinite(val)) return;
+    setInvestment(Math.max(1, Number(val.toFixed(2))));
+  };
+
+  const handleChangeInvestPercent = (pct: number) => {
+    if (!Number.isFinite(pct)) return;
+    setInvestPercent(Math.max(1, Math.min(100, Math.round(pct))));
+  };
+
+  const handleToggleInvestPercentMode = () => {
+    setInvestPercentMode((prev) => !prev);
   };
 
   const handleExchangeCurrency = (targetCurrency: CurrencyCode) => {
@@ -2532,7 +3238,7 @@ function AppWorkspace() {
     const rate = getExchangeRate(accountCurrency, targetCurrency);
     setLiveBalance((b) => Number((b * rate * 0.97).toFixed(2)));
     setDemoBalance((b) => Number((b * rate).toFixed(2)));
-    setInvestment((inv) => clampTradeAmount(inv * rate));
+    setInvestment((inv) => Math.max(1, Number((inv * rate).toFixed(2))));
     setDailyLossLimit((lim) => (lim !== null ? Number((lim * rate).toFixed(2)) : null));
     setDailyNetLoss((loss) => Number((loss * rate).toFixed(2)));
     setAccountCurrency(targetCurrency);
@@ -2543,9 +3249,49 @@ function AppWorkspace() {
   };
 
   const handlePlaceTrade = (direction: 'buy' | 'sell') => {
-    if (dailyLimitBlocked) return;
-    const tradeStake = clampTradeAmount(investment);
-    if (tradeStake < 1 || tradeStake > 3000 || tradeStake > activeBalance) return;
+    if (dailyLimitBlocked) {
+      if (!soundMutedRef.current) playTradeFailSound();
+      return;
+    }
+
+    const rawStake = investPercentMode
+      ? Number(((activeBalance * investPercent) / 100).toFixed(2))
+      : Number(investment.toFixed(2));
+
+    if (activeBalance < 1 || !Number.isFinite(rawStake) || rawStake <= 0) {
+      if (!soundMutedRef.current) playTradeFailSound();
+      setTradeErrorToast({
+        id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        message: 'Not enough funds',
+      });
+      if (accountMode === 'live') {
+        setModal({ type: 'runOutOfFunds' });
+      }
+      return;
+    }
+
+    if (rawStake > activeBalance) {
+      if (!soundMutedRef.current) playTradeFailSound();
+      setTradeErrorToast({
+        id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        message: 'Not enough funds',
+      });
+      return;
+    }
+
+    if (
+      (investPercentMode && investPercent === 100 && activeBalance >= 3000) ||
+      rawStake > 3000
+    ) {
+      if (!soundMutedRef.current) playTradeFailSound();
+      setTradeErrorToast({
+        id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        message: `Max amount: ${currencyCfg.symbol}3000`,
+      });
+      return;
+    }
+
+    const tradeStake = rawStake;
 
     if (!pendingTrade) {
       if (accountMode === 'live') {
@@ -2574,8 +3320,94 @@ function AppWorkspace() {
       status: pendingTrade ? 'pending' : 'open',
       triggerPrice: pendingTrade ? effectiveDisplayPrice : undefined,
       priceHistory: [effectiveDisplayPrice],
+      expiryMode: timeAsClock ? 'time' : 'timer',
     };
     setTrades((prev) => [newTrade, ...prev]);
+    if (!soundMutedRef.current) {
+      playTradePlaceSound();
+    }
+  };
+
+  const handleTogglePendingTrade = () => {
+    const next = !pendingTrade;
+    setPendingTrade(next);
+    setPendingModalOpen(next);
+  };
+
+  const handlePlacePendingOrder = (params: PendingOrderSubmitParams) => {
+    if (dailyLimitBlocked) {
+      if (!soundMutedRef.current) playTradeFailSound();
+      return;
+    }
+
+    const rawStake = investPercentMode
+      ? Number(((Math.max(0, activeBalance) * investPercent) / 100).toFixed(2))
+      : investment;
+
+    if (activeBalance < 1 || !Number.isFinite(rawStake) || rawStake <= 0) {
+      if (!soundMutedRef.current) playTradeFailSound();
+      setTradeErrorToast({
+        id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        message: 'Not enough funds',
+      });
+      if (accountMode === 'live') {
+        setModal({ type: 'runOutOfFunds' });
+      }
+      return;
+    }
+
+    if (rawStake > activeBalance) {
+      if (!soundMutedRef.current) playTradeFailSound();
+      setTradeErrorToast({
+        id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        message: 'Not enough funds',
+      });
+      return;
+    }
+
+    if (
+      (investPercentMode && investPercent === 100 && activeBalance >= 3000) ||
+      rawStake > 3000
+    ) {
+      if (!soundMutedRef.current) playTradeFailSound();
+      setTradeErrorToast({
+        id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        message: `Max amount: ${currencyCfg.symbol}3000`,
+      });
+      return;
+    }
+
+    const now = getOfficialUtcNow();
+    const startMs =
+      params.mode === 'time' && params.triggerTimeMs ? params.triggerTimeMs : now;
+    const targetPrice =
+      params.mode === 'quote' && params.triggerPrice
+        ? params.triggerPrice
+        : effectiveDisplayPrice;
+
+    const newOrder: TradeOrder = {
+      id: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      pairId: activePair.id,
+      symbol: activePair.symbol,
+      accountMode,
+      direction: params.direction,
+      amount: rawStake,
+      payoutRate: activePair.payout,
+      entryPrice: targetPrice,
+      openTime: startMs,
+      expiryTime: startMs + params.durationSec * 1000,
+      status: 'pending',
+      triggerPrice: params.mode === 'quote' ? targetPrice : undefined,
+      priceHistory: [effectiveDisplayPrice],
+      expiryMode: params.mode === 'time' ? 'time' : 'timer',
+    };
+
+    setTrades((prev) => [newOrder, ...prev]);
+    if (!soundMutedRef.current) {
+      playTradePlaceSound();
+    }
+    setPendingModalOpen(false);
+    setPendingTrade(false);
   };
 
   const handleExecuteSignal = (sig: AutoSignalItem) => {
@@ -2587,7 +3419,10 @@ function AppWorkspace() {
     setTradeDurationSec(300); // Strictly 5 minutes per signal
 
     const tradeStake = Math.min(activeBalance, clampTradeAmount(sig.investment));
-    if (dailyLimitBlocked || tradeStake < 1 || tradeStake > 3000 || activeBalance < 1) return;
+    if (dailyLimitBlocked || tradeStake < 1 || tradeStake > 3000 || activeBalance < 1) {
+      if (!soundMutedRef.current) playTradeFailSound();
+      return;
+    }
 
     const existingSim = pairSimRef.current[pair.id];
     const pairList = candlesMapRef.current[pair.id];
@@ -2628,6 +3463,9 @@ function AppWorkspace() {
       priceHistory: [roundedEntry],
     };
     setTrades((prev) => [newTrade, ...prev]);
+    if (!soundMutedRef.current) {
+      playTradePlaceSound();
+    }
   };
 
   const getNativeFullscreenElement = () => {
@@ -2783,10 +3621,116 @@ function AppWorkspace() {
     [trades]
   );
 
+  // Strict Live-Balance-only settled trade stats for the active 06:00 AM cycle (after any reset/refresh).
+  // Demo trades and manual Live Balance edits are never included here.
+  const currentCycleLiveTradeStats = useMemo(() => {
+    const cutoffMs = Math.max(
+      currentLbCycleStartMs,
+      personalLeaderboardResetAtMs,
+      effectiveGlobalRefreshAtMs
+    );
+    const settled = liveOnlyTrades.filter(
+      (t) =>
+        (t.status === 'won' || t.status === 'lost') &&
+        t.expiryTime >= cutoffMs &&
+        t.expiryTime < currentLbCycleEndMs
+    );
+    let profitBalance = 0;
+    let lossBalance = 0;
+    for (const t of settled) {
+      const pnl = t.profit ?? 0;
+      if (pnl > 0) profitBalance += pnl;
+      else if (pnl < 0) lossBalance += Math.abs(pnl);
+    }
+    profitBalance = Number(profitBalance.toFixed(2));
+    lossBalance = Number(lossBalance.toFixed(2));
+    const netProfit = Number((profitBalance - lossBalance).toFixed(2));
+    return {
+      count: settled.length,
+      profitBalance,
+      lossBalance,
+      netProfit,
+    };
+  }, [
+    liveOnlyTrades,
+    currentLbCycleStartMs,
+    currentLbCycleEndMs,
+    personalLeaderboardResetAtMs,
+    effectiveGlobalRefreshAtMs,
+  ]);
+
+  // Auto-sync settled Live Balance cumulative net profit to the shared Firestore leaderboard
+  // when signed in with Google and no manual VIP override is active.
+  useEffect(() => {
+    const user = auth.currentUser;
+    if (!user || !user.emailVerified || !authUid) return;
+    if (hasManualVipOverride) return;
+    if (currentCycleLiveTradeStats.count <= 0) return;
+
+    // Avoid overwriting a freshly published global refresh marker doc from this same account
+    if (
+      effectiveGlobalRefreshAtMs > 0 &&
+      Date.now() - effectiveGlobalRefreshAtMs < 15_000
+    ) {
+      return;
+    }
+
+    const displayName = accountProfile.nickname.trim() || '#91973015';
+    const country = accountProfile.country || 'Bangladesh';
+    const syncKey = `${currentLbCycleIndex}|${currentCycleLiveTradeStats.count}|${currentCycleLiveTradeStats.profitBalance}|${currentCycleLiveTradeStats.lossBalance}|${displayName}|${country}`;
+    if (lastAutoSyncedLbKeyRef.current === syncKey) return;
+
+    const timer = window.setTimeout(() => {
+      if (!auth.currentUser || hasManualVipOverride) return;
+      lastAutoSyncedLbKeyRef.current = syncKey;
+      void savePublicLeaderboardOverride({
+        accountUid: '91973015',
+        displayName,
+        country,
+        profitBalance: currentCycleLiveTradeStats.profitBalance,
+        lossBalance: currentCycleLiveTradeStats.lossBalance,
+        position: 0,
+        avatarUrl: accountProfile.avatarUrl,
+      }).catch(() => {
+        // Retry on next change if network temporarily unavailable
+        if (lastAutoSyncedLbKeyRef.current === syncKey) {
+          lastAutoSyncedLbKeyRef.current = '';
+        }
+      });
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authUid,
+    hasManualVipOverride,
+    currentLbCycleIndex,
+    currentCycleLiveTradeStats,
+    effectiveGlobalRefreshAtMs,
+    accountProfile.nickname,
+    accountProfile.country,
+    accountProfile.avatarUrl,
+  ]);
+
   const handleToggleAccountMode = (nextMode: AccountMode) => {
     if (nextMode === accountMode) return;
-    triggerLoading(520);
+    const prevMode = accountMode;
+    const snapLive = liveBalance;
+    const snapDemo = demoBalance;
+    triggerLoading(250);
     setAccountMode(nextMode);
+    if (accountSwitchModalTimerRef.current !== null) {
+      window.clearTimeout(accountSwitchModalTimerRef.current);
+    }
+    accountSwitchModalTimerRef.current = window.setTimeout(() => {
+      setModal({
+        type: 'accountTypeChanged',
+        fromMode: prevMode,
+        toMode: nextMode,
+        liveBalance: snapLive,
+        demoBalance: snapDemo,
+      });
+      accountSwitchModalTimerRef.current = null;
+    }, 240);
   };
 
   const handleSidebarSelect = (sec: SidebarSection) => {
@@ -2817,7 +3761,7 @@ function AppWorkspace() {
       }
       if (vipLicenseKey) {
         if (activeSidebarSection !== 'vipMembers') {
-          triggerLoading(460);
+          triggerLoading(180);
         }
         setActiveSidebarSection('vipMembers');
       } else {
@@ -2830,20 +3774,31 @@ function AppWorkspace() {
         showAdminVipNotice('VIP Indicators access is disabled for your account by Admin.');
         return;
       }
-      if (vipIndicatorsLicenseKey) {
+      if (
+        vipIndicatorsSession &&
+        (vipIndicatorsSession.mode !== 'demo' ||
+          (typeof vipIndicatorsSession.expiresAtMs === 'number' &&
+            Date.now() < vipIndicatorsSession.expiresAtMs))
+      ) {
         if (activeSidebarSection !== 'vipIndicators') {
-          triggerLoading(460);
+          triggerLoading(180);
         }
         setActiveSidebarSection('vipIndicators');
       } else {
-        setVipGateTarget('indicators');
+        if (vipIndicatorsSession?.mode === 'demo') {
+          clearVipIndicatorsSession();
+          setVipIndicatorsSession(null);
+          disableVipIndicatorCompletely();
+          showAdminVipNotice('Demo indicator license expired. Indicator has been turned off.');
+        }
+        setVipIndicatorsGateOpen(true);
       }
       return;
     }
     if (sec === 'vipAccess') {
       if (vipAccessSession) {
         if (activeSidebarSection !== 'vipAccess') {
-          triggerLoading(460);
+          triggerLoading(180);
         }
         setActiveSidebarSection('vipAccess');
       } else {
@@ -2860,7 +3815,7 @@ function AppWorkspace() {
       sec === 'trade'
     ) {
       if (sec !== activeSidebarSection) {
-        triggerLoading(460);
+        triggerLoading(170);
       }
       setActiveSidebarSection(sec);
       return;
@@ -2869,14 +3824,35 @@ function AppWorkspace() {
       setModal({ type: 'sidebar', section: 'joinus' });
       return;
     }
-    triggerLoading(420);
+    triggerLoading(160);
     setActiveSidebarSection(sec);
     setModal({ type: 'sidebar', section: sec });
+  };
+
+  const handleMobileNavSelect = (key: MobileNavKey) => {
+    setMobileOrdersOpen(false);
+    if (key === 'help') {
+      setSettingsDrawerOpen(false);
+      setChartToolPanel(null);
+      setPanelEditorActive(false);
+      setHelpDrawerOpen((open) => !open);
+      return;
+    }
+    if (key === 'more') {
+      setHelpDrawerOpen(false);
+      setSettingsDrawerOpen(false);
+      setChartToolPanel(null);
+      setPanelEditorActive(false);
+      setActiveSidebarSection((prev) => (prev === 'more' ? 'trade' : 'more'));
+      return;
+    }
+    handleSidebarSelect(key);
   };
 
   const handleToggleDrawingsPanel = () => {
     setSettingsDrawerOpen(false);
     setHelpDrawerOpen(false);
+    setMobileOrdersOpen(false);
     if (activeSidebarSection !== 'trade') setActiveSidebarSection('trade');
     setChartToolPanel((prev) => {
       const next = prev === 'drawings' ? null : 'drawings';
@@ -2888,6 +3864,7 @@ function AppWorkspace() {
   const handleToggleIndicatorsPanel = () => {
     setSettingsDrawerOpen(false);
     setHelpDrawerOpen(false);
+    setMobileOrdersOpen(false);
     if (activeSidebarSection !== 'trade') setActiveSidebarSection('trade');
     setChartToolPanel((prev) => {
       const next = prev === 'indicators' ? null : 'indicators';
@@ -2976,7 +3953,7 @@ function AppWorkspace() {
     setHelpDrawerOpen(false);
     setSettingsDrawerOpen(false);
     setChartToolPanel(null);
-    triggerLoading(440);
+    triggerLoading(170);
     if (tab === 'account') setActiveSidebarSection('account');
     else if (tab === 'market') setActiveSidebarSection('market');
     else if (tab === 'tournaments') setActiveSidebarSection('tournaments');
@@ -2996,12 +3973,33 @@ function AppWorkspace() {
     activeSidebarSection === 'vipMembers' ||
     activeSidebarSection === 'vipAccess';
 
+  if (!demoAuthSession) {
+    return (
+      <>
+        <AuthPage
+          managedUsers={syncedManagedUsers}
+          onRegisterUser={handleDemoRegisterUser}
+          onLoginComplete={handleDemoLoginComplete}
+          onPlayNotificationSound={playVipAccessNotificationSound}
+        />
+        {authTransition && (
+          <div className="fixed inset-0 z-[115] bg-[#121520]/65 backdrop-blur-[2px] flex items-center justify-center">
+            <p className="mt-28 text-[13px] font-semibold tracking-[0.02em] text-[#C8D0E4]">
+              {authTransition.label}
+            </p>
+          </div>
+        )}
+        <LoadingOverlay visible={authTransition !== null} />
+      </>
+    );
+  }
+
   return (
     <div
       ref={appContainerRef}
       data-theme={settings.theme}
       className={`${
-        isFullscreen ? 'fixed inset-0 z-[100] w-full h-full' : 'h-screen h-[100dvh] w-screen'
+        isFullscreen ? 'fixed inset-0 z-[100] w-full h-full' : 'h-screen h-[100dvh] w-full max-w-full'
       } bg-[#1C1F2D] text-white flex flex-col overflow-hidden`}
     >
       {/* Top Header (kept in native OS fullscreen; collapses in iframe viewport-fullscreen fallback) */}
@@ -3025,15 +4023,15 @@ function AppWorkspace() {
         onRefillDemo={handleRefillDemo}
         onSetDemoBalance={setDemoBalance}
         onOpenDeposit={() => {
-          triggerLoading(420);
+          triggerLoading(160);
           setModal({ type: 'deposit' });
         }}
         onOpenWithdrawal={() => {
-          triggerLoading(420);
+          triggerLoading(160);
           setModal({ type: 'withdrawal' });
         }}
         onOpenPayments={() => {
-          triggerLoading(420);
+          triggerLoading(160);
           setModal({ type: 'transactions' });
         }}
         onOpenTrades={() => setModal({ type: 'mobileOrders' })}
@@ -3046,7 +4044,7 @@ function AppWorkspace() {
         onDecrementNotification={() => setUnreadNotifications((n) => Math.max(0, n - 1))}
         onNotificationAction={(action) => {
           if (action === 'deposit') {
-            triggerLoading(420);
+            triggerLoading(160);
             setModal({ type: 'deposit' });
           } else if (action === 'trader2026') {
             handleSidebarSelect('tournaments');
@@ -3072,7 +4070,15 @@ function AppWorkspace() {
           onToggleMute={() => {
             setSoundMuted((m) => {
               const next = !m;
-              if (!next) getOrUnlockVipAudioContext();
+              if (!next) {
+                const ctx = getOrUnlockVipAudioContext();
+                if (ctx) {
+                  void ensureTradePlaceAudioBuffer(ctx);
+                  void ensureTradeLossAudioBuffer(ctx);
+                  void ensureTradeProfitAudioBuffer(ctx);
+                  void ensureTradeFailAudioBuffer(ctx);
+                }
+              }
               return next;
             });
           }}
@@ -3099,7 +4105,10 @@ function AppWorkspace() {
           <SettingsSlidePanel onClose={() => setSettingsDrawerOpen(false)} />
         )}
         {helpDrawerOpen && (
-          <SupportSlidePanel onClose={() => setHelpDrawerOpen(false)} />
+          <SupportSlidePanel
+            onClose={() => setHelpDrawerOpen(false)}
+            onMobileNavSelect={handleMobileNavSelect}
+          />
         )}
         {chartToolPanel === 'drawings' && (
           <DrawingsSlidePanel
@@ -3113,10 +4122,17 @@ function AppWorkspace() {
             onSelectToolToPlace={(tool) => {
               setDrawingTool('none');
               setPlacementRequest((prev) => ({ type: tool, seq: (prev?.seq ?? 0) + 1 }));
+              if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                setChartToolPanel(null);
+                setPanelEditorActive(false);
+              }
             }}
             onActivateManualDraw={(tool) => {
               setDrawingTool(tool);
               setPanelEditorActive(false);
+              if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                setChartToolPanel(null);
+              }
             }}
             onUpdateDrawing={handleUpdateDrawingItem}
             onDeleteDrawing={handleDeleteDrawingItem}
@@ -3130,6 +4146,7 @@ function AppWorkspace() {
               setChartToolPanel(null);
               setPanelEditorActive(false);
             }}
+            onMobileNavSelect={handleMobileNavSelect}
           />
         )}
         {chartToolPanel === 'indicators' && (
@@ -3140,7 +4157,13 @@ function AppWorkspace() {
                 ? indicatorsList.find((ind) => ind.id === selectedIndicatorId) ?? null
                 : null
             }
-            onAddIndicator={handleAddIndicatorItem}
+            onAddIndicator={(type) => {
+              handleAddIndicatorItem(type);
+              if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                setChartToolPanel(null);
+                setPanelEditorActive(false);
+              }
+            }}
             onUpdateIndicator={handleUpdateIndicatorItem}
             onDeleteIndicator={handleDeleteIndicatorItem}
             onDeleteAllIndicators={() => {
@@ -3153,6 +4176,7 @@ function AppWorkspace() {
               setChartToolPanel(null);
               setPanelEditorActive(false);
             }}
+            onMobileNavSelect={handleMobileNavSelect}
           />
         )}
         {activeSidebarSection === 'more' && (
@@ -3172,6 +4196,24 @@ function AppWorkspace() {
             leaderboardRefreshNonce={effectiveGlobalRefreshNonce}
             onClose={() => setActiveSidebarSection('trade')}
             onOpenAnalytics={() => handleSidebarSelect('analytics')}
+            onOpenMarket={() => handleSidebarSelect('market')}
+            onOpenDeposit={() => {
+              triggerLoading(160);
+              setModal({ type: 'deposit' });
+            }}
+            onOpenWithdrawal={() => {
+              triggerLoading(160);
+              setModal({ type: 'withdrawal' });
+            }}
+            onOpenPayments={() => {
+              triggerLoading(160);
+              setModal({ type: 'transactions' });
+            }}
+            onOpenTrades={() => setModal({ type: 'mobileOrders' })}
+            onOpenSettings={() => handleSidebarSelect('settings')}
+            onOpenLogout={() => setModal({ type: 'logout' })}
+            onOpenJoinUs={() => handleSidebarSelect('joinus')}
+            onMobileNavSelect={handleMobileNavSelect}
             onExecuteSignal={handleExecuteSignal}
           />
         )}
@@ -3179,7 +4221,10 @@ function AppWorkspace() {
         {/* Workspace + Right Trading Panel OR Full-Page View (Support / Account / Tournaments / Market / Analytics) */}
         <div className="flex-1 flex flex-col md:flex-row min-w-0 min-h-0 overflow-hidden">
           {isFullPageSection ? (
-            <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+            <div
+              key={activeSidebarSection}
+              className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden page-enter-120fps"
+            >
               {activeSidebarSection === 'support' && (
                 <SupportPage
                   requests={supportRequests}
@@ -3257,13 +4302,16 @@ function AppWorkspace() {
               )}
 
               {activeSidebarSection === 'vipIndicators' &&
-                vipIndicatorsLicenseKey &&
+                vipIndicatorsSession &&
                 effectiveVipIndicatorsAllowed && (
                 <VipIndicatorsPage
                   accountEmail={activeAccountEmail}
                   accountId={activeAccountId}
                   profile={accountProfile}
-                  licenseKey={vipIndicatorsLicenseKey}
+                  licenseKey={vipIndicatorsSession.licenseKey}
+                  accessMode={vipIndicatorsSession.mode}
+                  demoExpiresAtMs={vipIndicatorsSession.expiresAtMs ?? null}
+                  demoDurationLabel={vipIndicatorsSession.durationLabel ?? null}
                   activePairSymbol={activePair.symbol}
                   config={vipIndicatorConfig}
                   latestActiveSignal={
@@ -3338,7 +4386,7 @@ function AppWorkspace() {
               )}
 
               {activeSidebarSection === 'vipMembers' &&
-                vipLicenseKey &&
+                (vipLicenseKey || vipAccessSession) &&
                 effectiveVipMembersAllowed && (
                 <VipMembersPage
                   accountEmail={activeAccountEmail}
@@ -3347,7 +4395,7 @@ function AppWorkspace() {
                   accountCurrency={accountCurrency}
                   liveBalance={liveBalance}
                   profile={accountProfile}
-                  licenseKey={vipLicenseKey}
+                  licenseKey={vipLicenseKey || 'VIP ACCESS'}
                   savedLeaderboardOverride={mySavedLeaderboardOverride}
                   isGoogleSignedIn={Boolean(authUid)}
                   googleEmail={authEmail}
@@ -3382,44 +4430,43 @@ function AppWorkspace() {
                   utcNowMs={utcNowMs}
                   onUpdateUser={handleUpdateManagedUser}
                   onPreviewClosedUser={(u) => setPreviewClosedUser(u)}
+                  onOpenVipMembers={() => {
+                    triggerLoading(180);
+                    setActiveSidebarSection('vipMembers');
+                  }}
+                  onRevokeDemoLicense={(revokedKey) => {
+                    if (
+                      vipIndicatorsSession?.mode === 'demo' &&
+                      vipIndicatorsSession.licenseKey.toUpperCase() === revokedKey.toUpperCase()
+                    ) {
+                      clearVipIndicatorsSession();
+                      setVipIndicatorsSession(null);
+                      disableVipIndicatorCompletely();
+                      setActiveSidebarSection((cur) => (cur === 'vipIndicators' ? 'trade' : cur));
+                      showAdminVipNotice('Demo indicator license revoked. Indicator has been turned off.');
+                    }
+                  }}
                   onBackToTrade={() => handleSidebarSelect('trade')}
                 />
               )}
 
-              {/* Mobile Bottom Nav Bar to switch back to Trade or other sections */}
-              <nav className="grid md:hidden h-[46px] bg-[#1C1F2D] border-t border-[#262B3D] grid-cols-5 items-center px-2 shrink-0">
-                {(
-                  [
-                    ['trade', '/assets/icons/icon_trade.png', 'Trade'],
-                    ['support', '/assets/icons/icon_support.png', 'Support'],
-                    ['account', '/assets/icons/icon_account.png', 'Account'],
-                    ['tournaments', '/assets/icons/icon_tournaments.png', 'Tournaments'],
-                    ['market', '/assets/icons/icon_market.png', 'Market'],
-                  ] as const
-                ).map(([sec, icon, label]) => (
-                  <button
-                    key={sec}
-                    type="button"
-                    onClick={() => handleSidebarSelect(sec)}
-                    aria-label={label}
-                    className={`h-full flex items-center justify-center cursor-pointer ${
-                      activeSidebarSection === sec ? 'opacity-100' : 'opacity-45'
-                    }`}
-                  >
-                    <img src={icon} alt={label} className="w-[20px] h-[19px] object-contain" />
-                  </button>
-                ))}
-              </nav>
+              {/* Mobile Bottom Nav Bar matching IMG_0290/0291/0292 across all full-page views */}
+              <MobileBottomNav
+                activeSection={activeSidebarSection}
+                helpOpen={helpDrawerOpen}
+                onSelect={handleMobileNavSelect}
+              />
             </div>
           ) : (
             <>
               {/* Center Column: Pair Tabs Floating at Top + Full-Height Interactive Chart */}
-              <main className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+              <main className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden md:mr-[10px] md:mb-[10px]">
                 <PairTabsBar
                   openTabs={effectiveOpenTabs}
                   allPairs={allPairsWithPayouts}
                   activePairId={activePair.id}
                   favoriteIds={favoriteIds}
+                  pinnedPairIds={pinnedPairIds}
                   openTrades={openTradesList}
                   pairLivePrices={pairLivePrices}
                   currencySymbol={currencyCfg.symbol}
@@ -3429,17 +4476,25 @@ function AppWorkspace() {
                       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
                     )
                   }
+                  onTogglePin={(id) =>
+                    setPinnedPairIds((prev) =>
+                      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                    )
+                  }
                   onSelectPair={(id) => {
+                    if (id !== activePairId) triggerChartSwitch(260);
                     const found = allPairsWithPayouts.find((p) => p.id === id);
                     if (found) ensurePairCandles(found, timeframe);
                     setActivePairId(id);
                   }}
                   onCloseTab={(id) => {
+                    setPinnedPairIds((prev) => prev.filter((x) => x !== id));
                     setOpenTabs((prev) => {
                       if (prev.length <= 1) return prev;
                       const next = prev.filter((p) => p.id !== id);
                       if (id === activePairId && next.length > 0) {
                         const nextPair = next[next.length - 1];
+                        triggerChartSwitch(260);
                         ensurePairCandles(nextPair, timeframe);
                         setActivePairId(nextPair.id);
                       }
@@ -3447,11 +4502,28 @@ function AppWorkspace() {
                     });
                   }}
                   onAddTab={(pair) => {
+                    if (pair.id !== activePairId) triggerChartSwitch(260);
                     ensurePairCandles(pair, timeframe);
                     setOpenTabs((prev) =>
                       prev.some((p) => p.id === pair.id) ? prev : [...prev, pair]
                     );
                     setActivePairId(pair.id);
+                  }}
+                  onReplaceTab={(oldPairId, newPair) => {
+                    if (newPair.id !== activePairId) triggerChartSwitch(260);
+                    ensurePairCandles(newPair, timeframe);
+                    setOpenTabs((prev) => {
+                      if (oldPairId === newPair.id) return prev;
+                      if (prev.some((p) => p.id === newPair.id)) {
+                        return prev;
+                      }
+                      const idx = prev.findIndex((p) => p.id === oldPairId);
+                      if (idx === -1) return [...prev, newPair];
+                      const next = [...prev];
+                      next[idx] = newPair;
+                      return next;
+                    });
+                    setActivePairId(newPair.id);
                   }}
                 />
 
@@ -3474,9 +4546,10 @@ function AppWorkspace() {
               selectedIndicatorId={selectedIndicatorId}
               drawingsPanelOpen={chartToolPanel === 'drawings'}
               indicatorsPanelOpen={chartToolPanel === 'indicators'}
+              mobileOrdersOpen={mobileOrdersOpen}
               placementRequest={placementRequest}
               activeTrades={tradesList}
-              mobileTradesCount={activeModeTrades.length}
+              mobileTradesCount={activeModeTrades.filter((t) => t.status === 'open').length}
               onChangeTimeframe={handleTimeframeChange}
               onChangeChartStyle={setChartStyle}
               onSelectDrawingTool={setDrawingTool}
@@ -3490,6 +4563,7 @@ function AppWorkspace() {
                 if (openEditor && id) {
                   setSettingsDrawerOpen(false);
                   setHelpDrawerOpen(false);
+                  setMobileOrdersOpen(false);
                   setChartToolPanel('drawings');
                   setPanelEditorActive(true);
                 }
@@ -3503,6 +4577,7 @@ function AppWorkspace() {
                 if (openEditor && id) {
                   setSettingsDrawerOpen(false);
                   setHelpDrawerOpen(false);
+                  setMobileOrdersOpen(false);
                   setChartToolPanel('indicators');
                   setPanelEditorActive(true);
                 }
@@ -3510,7 +4585,7 @@ function AppWorkspace() {
               onToggleDrawingsPanel={handleToggleDrawingsPanel}
               onToggleIndicatorsPanel={handleToggleIndicatorsPanel}
               onOpenPairInfo={() => setModal({ type: 'pairInfo' })}
-              onOpenMobileOrders={() => setModal({ type: 'mobileOrders' })}
+              onOpenMobileOrders={() => setMobileOrdersOpen((v) => !v)}
               onOpenTrader2026={() => setModal({ type: 'sidebar', section: 'trader2026' })}
               liveTargetPriceRef={liveTargetPriceRef}
               vipIndicatorConfig={{
@@ -3521,6 +4596,7 @@ function AppWorkspace() {
                 effectiveVipIndicatorsAllowed ? candleSignalsMap[activePair.id] ?? [] : []
               }
               hoveredTradeDirection={hoveredTradeDirection}
+              tradeErrorToast={tradeErrorToast}
               onAddAlert={(price) => {
                 setAlerts((prev) => [
                   {
@@ -3533,6 +4609,7 @@ function AppWorkspace() {
                 setUnreadNotifications((n) => n + 1);
               }}
             />
+            <LoadingOverlay visible={chartSwitching} scoped />
           </main>
 
           {/* Right Trading & History Panel (Windows Desktop >= 768px) */}
@@ -3545,6 +4622,8 @@ function AppWorkspace() {
             timeAsClock={timeAsClock}
             expiryTimestampMs={expiryTimestampMs}
             investment={investment}
+            investPercent={investPercent}
+            investPercentMode={investPercentMode}
             pendingTrade={pendingTrade}
             orders={ordersList}
             activeTrades={tradesList}
@@ -3571,53 +4650,102 @@ function AppWorkspace() {
               )
             }
             onChangeInvestment={handleChangeInvestment}
-            onTogglePending={() => setPendingTrade((v) => !v)}
+            onChangeInvestPercent={handleChangeInvestPercent}
+            onToggleInvestPercentMode={handleToggleInvestPercentMode}
+            onTogglePending={handleTogglePendingTrade}
             onPlaceTrade={handlePlaceTrade}
             onHoverTradeDirection={setHoveredTradeDirection}
           />
 
-          {/* Mobile Bottom Trade Ticket & 5-Icon Navigation (< 768px) */}
-          <MobileBottomDock
-            activePair={activePair}
-            utcNowMs={utcNowMs}
-            tradeDurationSec={tradeDurationSec}
-            timeAsClock={timeAsClock}
-            expiryTimestampMs={expiryTimestampMs}
-            investment={investment}
-            pendingTrade={pendingTrade}
-            accountBalance={activeBalance}
-            currencySymbol={currencyCfg.symbol}
-            dailyLimitBlocked={dailyLimitBlocked}
-            activeSection={activeSidebarSection}
-            onOpenPairPicker={() => setModal({ type: 'pairPicker' })}
-            onTogglePending={() => setPendingTrade((v) => !v)}
-            onToggleTimeMode={() => {
-              setTimeAsClock((prev) => {
-                const next = !prev;
-                if (next) {
-                  setTradeDurationSec((d) => Math.max(60, Math.round(d / 60) * 60));
-                }
-                return next;
-              });
-            }}
-            onSetDurationSec={(sec) =>
-              setTradeDurationSec(
-                Math.max(timeAsClock ? 60 : 5, Math.min(14400, sec))
-              )
-            }
-            onChangeDuration={(deltaSec) =>
-              setTradeDurationSec((d) =>
-                Math.max(timeAsClock ? 60 : 5, Math.min(14400, d + deltaSec))
-              )
-            }
-            onChangeInvestment={handleChangeInvestment}
-            onPlaceTrade={handlePlaceTrade}
-            onSelectSection={handleSidebarSelect}
-          />
+          {/* Mobile Bottom Trades Drawer or Trade Ticket & 5-Icon Navigation (< 768px) */}
+          {mobileOrdersOpen ? (
+            <MobileTradesDrawer
+              activePair={activePair}
+              allPairs={allPairsWithPayouts}
+              currentPrice={effectiveDisplayPrice}
+              utcNowMs={utcNowMs}
+              orders={ordersList}
+              activeTrades={tradesList}
+              currencySymbol={currencyCfg.symbol}
+            />
+          ) : (
+            <MobileBottomDock
+              activePair={activePair}
+              utcNowMs={utcNowMs}
+              tradeDurationSec={tradeDurationSec}
+              timeAsClock={timeAsClock}
+              expiryTimestampMs={expiryTimestampMs}
+              investment={investment}
+              investPercent={investPercent}
+              investPercentMode={investPercentMode}
+              pendingTrade={pendingTrade}
+              accountBalance={activeBalance}
+              currencySymbol={currencyCfg.symbol}
+              dailyLimitBlocked={dailyLimitBlocked}
+              activeSection={activeSidebarSection}
+              helpOpen={helpDrawerOpen}
+              onOpenPairPicker={() => setModal({ type: 'pairPicker' })}
+              onTogglePending={handleTogglePendingTrade}
+              onToggleTimeMode={() => {
+                setTimeAsClock((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setTradeDurationSec((d) => Math.max(60, Math.round(d / 60) * 60));
+                  }
+                  return next;
+                });
+              }}
+              onSetDurationSec={(sec) =>
+                setTradeDurationSec(
+                  Math.max(timeAsClock ? 60 : 5, Math.min(14400, sec))
+                )
+              }
+              onChangeDuration={(deltaSec) =>
+                setTradeDurationSec((d) =>
+                  Math.max(timeAsClock ? 60 : 5, Math.min(14400, d + deltaSec))
+                )
+              }
+              onChangeInvestment={handleChangeInvestment}
+              onChangeInvestPercent={handleChangeInvestPercent}
+              onToggleInvestPercentMode={handleToggleInvestPercentMode}
+              onPlaceTrade={handlePlaceTrade}
+              onSelectSection={handleSidebarSelect}
+              onMobileNavSelect={handleMobileNavSelect}
+            />
+          )}
             </>
           )}
         </div>
       </div>
+
+      {/* Pending Order Modal (Both Mobile & PC, matching IMG_0306) */}
+      {pendingModalOpen && (
+        <PendingOrderModal
+          activePair={activePair}
+          currentPrice={effectiveDisplayPrice}
+          utcNowMs={utcNowMs}
+          tradeDurationSec={tradeDurationSec}
+          investment={investment}
+          investPercent={investPercent}
+          investPercentMode={investPercentMode}
+          accountBalance={activeBalance}
+          currencySymbol={currencyCfg.symbol}
+          dailyLimitBlocked={dailyLimitBlocked}
+          onChangeInvestment={handleChangeInvestment}
+          onChangeInvestPercent={handleChangeInvestPercent}
+          onToggleInvestPercentMode={handleToggleInvestPercentMode}
+          onSetDurationSec={(sec) =>
+            setTradeDurationSec(
+              Math.max(timeAsClock ? 60 : 5, Math.min(14400, sec))
+            )
+          }
+          onPlacePendingOrder={handlePlacePendingOrder}
+          onClose={() => {
+            setPendingModalOpen(false);
+            setPendingTrade(false);
+          }}
+        />
+      )}
 
       {/* Interactive Modals */}
       <Modals
@@ -3629,6 +4757,7 @@ function AppWorkspace() {
         currentPrice={effectiveDisplayPrice}
         utcNowMs={utcNowMs}
         liveBalance={liveBalance}
+        lastDepositInfo={lastDepositInfo}
         accountCurrency={accountCurrency}
         dailyLossLimit={dailyLossLimit}
         dailyNetLoss={dailyNetLoss}
@@ -3637,78 +4766,127 @@ function AppWorkspace() {
         onClose={() => {
           setModal(null);
         }}
+        onOpenDeposit={() => {
+          setModal({ type: 'deposit' });
+        }}
         onToggleFavorite={(id) =>
           setFavoriteIds((prev) =>
             prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
           )
         }
         onSelectPair={(pair) => {
+          if (pair.id !== activePairId) triggerChartSwitch(260);
           ensurePairCandles(pair, timeframe);
           setOpenTabs((prev) =>
             prev.some((p) => p.id === pair.id) ? prev : [...prev, pair]
           );
           setActivePairId(pair.id);
         }}
-        onDeposit={(amt) => setLiveBalance((b) => Number((b + amt).toFixed(2)))}
+        onDeposit={(amt) => {
+          setLiveBalance((b) => Number((b + amt).toFixed(2)));
+          const nextInfo = { amount: amt, dateMs: Date.now() };
+          setLastDepositInfo(nextInfo);
+          try {
+            localStorage.setItem('qx_last_deposit_v1', JSON.stringify(nextInfo));
+          } catch {
+            // Ignore storage error
+          }
+        }}
         onWithdraw={(amt) => setLiveBalance((b) => Math.max(0, Number((b - amt).toFixed(2))))}
         onExchangeCurrency={handleExchangeCurrency}
         onSetDailyLimit={setDailyLossLimit}
         onClearNotifications={() => setUnreadNotifications(0)}
         onConfirmLogout={() => {
-          try {
-            localStorage.removeItem('qx_vip_members_verified_v1');
-            localStorage.removeItem('qx_vip_indicators_verified_v1');
-            localStorage.removeItem('qx_vip_access_verified_v1');
-          } catch {
-            // Ignore storage error
-          }
-          clearTrustedVipDevice();
-          setTrustedVipDevice(null);
-          setVipLicenseKey(null);
-          setVipIndicatorsLicenseKey(null);
-          setVipAccessSession(null);
-          setVipGateTarget(null);
-          setVipAccessGateOpen(false);
-          setVipAccessNotifVisible(false);
-          setVipAccessDemoCode(null);
-          if (
-            activeSidebarSection === 'vipMembers' ||
-            activeSidebarSection === 'vipIndicators' ||
-            activeSidebarSection === 'vipAccess'
-          ) {
-            setActiveSidebarSection('trade');
-          }
-          triggerLoading(460);
+          if (authTransitionTimerRef.current !== null) return;
+          setModal(null);
+          setAuthTransition({ kind: 'logout', label: 'Logging out...' });
+          authTransitionTimerRef.current = window.setTimeout(() => {
+            authTransitionTimerRef.current = null;
+            try {
+              localStorage.removeItem('qx_vip_members_verified_v1');
+              localStorage.removeItem('qx_vip_indicators_verified_v1');
+              localStorage.removeItem('qx_vip_access_verified_v1');
+            } catch {
+              // Ignore storage error
+            }
+            clearTrustedVipDevice();
+            setTrustedVipDevice(null);
+            setVipLicenseKey(null);
+            clearVipIndicatorsSession();
+            setVipIndicatorsSession(null);
+            setVipAccessSession(null);
+            setVipGateTarget(null);
+            setVipIndicatorsGateOpen(false);
+            setVipAccessGateOpen(false);
+            setVipAccessNotifVisible(false);
+            setVipAccessDemoCode(null);
+            if (
+              activeSidebarSection === 'vipMembers' ||
+              activeSidebarSection === 'vipIndicators' ||
+              activeSidebarSection === 'vipAccess'
+            ) {
+              setActiveSidebarSection('trade');
+            }
+            clearDemoAuthSession();
+            setDemoAuthSession(null);
+            setAuthTransition(null);
+          }, 1500);
         }}
       />
 
-      {/* VIP Members & VIP Indicators License Verification Modal */}
+      {/* VIP Members License Verification Modal */}
       <VipLicenseGateModal
         open={vipGateTarget !== null}
-        targetMode={vipGateTarget ?? 'members'}
+        targetMode="members"
         onClose={() => setVipGateTarget(null)}
         onVerified={(licenseKey) => {
-          const target = vipGateTarget ?? 'members';
           try {
             localStorage.setItem(
-              target === 'indicators'
-                ? 'qx_vip_indicators_verified_v1'
-                : 'qx_vip_members_verified_v1',
+              'qx_vip_members_verified_v1',
               JSON.stringify({ verified: true, licenseKey, verifiedAt: Date.now() })
             );
           } catch {
             // Ignore storage error
           }
-          if (target === 'indicators') {
-            setVipIndicatorsLicenseKey(licenseKey);
-          } else {
-            setVipLicenseKey(licenseKey);
-          }
+          setVipLicenseKey(licenseKey);
           setVipGateTarget(null);
-          triggerLoading(540);
-          window.setTimeout(() => {
-            setActiveSidebarSection(target === 'indicators' ? 'vipIndicators' : 'vipMembers');
-          }, 260);
+          triggerLoading(220);
+          setActiveSidebarSection('vipMembers');
+        }}
+      />
+
+      {/* Hardened VIP Indicators Verification Modal (Demo License / Lifetime 6-Digit Code) */}
+      <VipIndicatorsGateModal
+        open={vipIndicatorsGateOpen}
+        onClose={() => setVipIndicatorsGateOpen(false)}
+        onGenerateDemoCode={(code) => {
+          if (vipAccessNotifTimerRef.current !== null) {
+            window.clearTimeout(vipAccessNotifTimerRef.current);
+          }
+          setVipAccessDemoCode(code);
+          setVipAccessNotifVisible(true);
+          if (!soundMutedRef.current) {
+            playVipAccessNotificationSound();
+          }
+          vipAccessNotifTimerRef.current = window.setTimeout(() => {
+            setVipAccessNotifVisible(false);
+            vipAccessNotifTimerRef.current = null;
+          }, 60_000);
+        }}
+        onClearDemoCode={() => {
+          if (vipAccessNotifTimerRef.current !== null) {
+            window.clearTimeout(vipAccessNotifTimerRef.current);
+            vipAccessNotifTimerRef.current = null;
+          }
+          setVipAccessNotifVisible(false);
+          setVipAccessDemoCode(null);
+        }}
+        onVerified={(session) => {
+          saveVipIndicatorsSession(session);
+          setVipIndicatorsSession(session);
+          setVipIndicatorsGateOpen(false);
+          triggerLoading(220);
+          setActiveSidebarSection('vipIndicators');
         }}
       />
 
@@ -3744,10 +4922,8 @@ function AppWorkspace() {
           setTrustedVipDevice(savedDevice);
           setVipAccessSession(session);
           setVipAccessGateOpen(false);
-          triggerLoading(540);
-          window.setTimeout(() => {
-            setActiveSidebarSection('vipAccess');
-          }, 260);
+          triggerLoading(220);
+          setActiveSidebarSection('vipAccess');
         }}
       />
 
@@ -3766,20 +4942,20 @@ function AppWorkspace() {
         onClose={() => setMenuDrawerOpen(false)}
         onSelectSection={handleSidebarSelect}
         onOpenDeposit={() => {
-          triggerLoading(420);
+          triggerLoading(160);
           setModal({ type: 'deposit' });
         }}
         onOpenWithdrawal={() => {
-          triggerLoading(420);
+          triggerLoading(160);
           setModal({ type: 'withdrawal' });
         }}
         onOpenTransactions={() => {
-          triggerLoading(420);
+          triggerLoading(160);
           setModal({ type: 'transactions' });
         }}
         onOpenTrades={() => setModal({ type: 'mobileOrders' })}
         onOpenAbout={() => {
-          triggerLoading(380);
+          triggerLoading(150);
           setModal({ type: 'about' });
         }}
         onLogout={() => setModal({ type: 'logout' })}
@@ -3851,8 +5027,16 @@ function AppWorkspace() {
         onClosePreview={() => setPreviewClosedUser(null)}
       />
 
+      {authTransition && (
+        <div className="fixed inset-0 z-[115] bg-[#121520]/65 backdrop-blur-[2px] flex items-center justify-center">
+          <p className="mt-28 text-[13px] font-semibold tracking-[0.02em] text-[#C8D0E4]">
+            {authTransition.label}
+          </p>
+        </div>
+      )}
+
       {/* 120 FPS Transparent Logo + Thin Blue Circular Loading Overlay */}
-      <LoadingOverlay visible={isLoading} />
+      <LoadingOverlay visible={isLoading || authTransition !== null} />
     </div>
   );
 }

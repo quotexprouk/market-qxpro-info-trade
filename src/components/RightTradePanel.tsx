@@ -24,6 +24,8 @@ interface RightTradePanelProps {
   timeAsClock: boolean;
   expiryTimestampMs: number;
   investment: number;
+  investPercent: number;
+  investPercentMode: boolean;
   pendingTrade: boolean;
   orders: TradeOrder[];
   activeTrades: TradeOrder[];
@@ -34,6 +36,8 @@ interface RightTradePanelProps {
   onSetDurationSec: (sec: number) => void;
   onChangeDuration: (deltaSec: number) => void;
   onChangeInvestment: (newVal: number) => void;
+  onChangeInvestPercent: (newPct: number) => void;
+  onToggleInvestPercentMode: () => void;
   onTogglePending: () => void;
   onPlaceTrade: (direction: 'buy' | 'sell') => void;
   onHoverTradeDirection?: (direction: 'buy' | 'sell' | null) => void;
@@ -228,6 +232,8 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   timeAsClock,
   expiryTimestampMs,
   investment,
+  investPercent,
+  investPercentMode,
   pendingTrade,
   orders,
   activeTrades,
@@ -238,6 +244,8 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   onSetDurationSec,
   onChangeDuration,
   onChangeInvestment,
+  onChangeInvestPercent,
+  onToggleInvestPercentMode,
   onTogglePending,
   onPlaceTrade,
   onHoverTradeDirection,
@@ -245,7 +253,6 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   const { settings, t } = useSettings();
   const tzOffsetMin = settings.timezoneOffsetMin;
 
-  const [investPercentMode, setInvestPercentMode] = useState(false);
   const [activeBottomTab, setActiveBottomTab] = useState<'trades' | 'orders'>('trades');
   const [timePickerOpen, setTimePickerOpen] = useState(false);
   const [pendingConfirmDir, setPendingConfirmDir] = useState<'buy' | 'sell' | null>(null);
@@ -258,11 +265,6 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
 
   const [timeEditing, setTimeEditing] = useState(false);
   const [timeDraft, setTimeDraft] = useState(displayTime);
-
-  const investPercent =
-    accountBalance > 0
-      ? Math.max(1, Math.min(100, Math.round((investment / accountBalance) * 100)))
-      : 5;
 
   const [investEditing, setInvestEditing] = useState(false);
   const [investDraft, setInvestDraft] = useState(
@@ -388,22 +390,31 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
     }
     if (investPercentMode) {
       const clampedPct = Math.max(1, Math.min(100, Math.round(num)));
-      onChangeInvestment(
-        Math.max(1, Math.min(3000, Math.round((accountBalance * clampedPct) / 100)))
-      );
+      onChangeInvestPercent(clampedPct);
+      setInvestDraft(String(clampedPct));
     } else {
-      onChangeInvestment(Math.max(1, Math.min(3000, Number(num.toFixed(2)))));
+      const clampedAmt = Math.max(1, Number(num.toFixed(2)));
+      onChangeInvestment(clampedAmt);
+      setInvestDraft(
+        Math.abs(clampedAmt - Math.round(clampedAmt)) < 0.005
+          ? String(Math.round(clampedAmt))
+          : clampedAmt.toFixed(2)
+      );
     }
   };
 
   const handleInvestStep = (dir: -1 | 1) => {
     if (investPercentMode) {
       const nextPct = Math.max(1, Math.min(100, investPercent + dir));
-      const nextAmt = Math.max(1, Math.min(3000, Math.round((accountBalance * nextPct) / 100)));
-      onChangeInvestment(nextAmt);
+      onChangeInvestPercent(nextPct);
     } else {
-      const step = investment >= 100 ? 10 : investment >= 20 ? 5 : 1;
-      onChangeInvestment(Math.max(1, Math.min(3000, investment + dir * step)));
+      const nextAmt =
+        dir > 0
+          ? investment < 3000
+            ? Math.min(3000, Number((investment + 1).toFixed(2)))
+            : investment
+          : Math.max(1, Number((investment - 1).toFixed(2)));
+      onChangeInvestment(nextAmt);
     }
   };
 
@@ -422,7 +433,14 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
     executeTradeDirect(dir);
   };
 
-  const payoutRaw = investment * (1 + activePair.payout / 100);
+  const effectiveStake = investPercentMode
+    ? Number(((Math.max(0, accountBalance) * investPercent) / 100).toFixed(2))
+    : investment;
+  const effectiveStakeDisplay =
+    Math.abs(effectiveStake - Math.round(effectiveStake)) < 0.005
+      ? String(Math.round(effectiveStake))
+      : effectiveStake.toFixed(2);
+  const payoutRaw = effectiveStake * (1 + activePair.payout / 100);
   const payoutAmount =
     Math.abs(payoutRaw - Math.round(payoutRaw)) < 0.005
       ? String(Math.round(payoutRaw))
@@ -460,8 +478,8 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   }, [displayedList, tzOffsetMin]);
 
   return (
-    <aside className="hidden md:flex w-[224px] bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] flex-col shrink-0 px-[7px] pb-[9px] gap-[9px] select-none z-20 overflow-hidden">
-      {/* Top Trading Ticket Card (210 x 358.38px, 15px padding matching Screenshot 022041) */}
+    <aside className="hidden md:flex w-[220px] bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] flex-col shrink-0 pr-[10px] pb-[10px] gap-[10px] select-none z-20 overflow-hidden">
+      {/* Top Trading Ticket Card (210 x 358.38px, 15px padding matching Screenshot 120542) */}
       <div className="w-[210px] bg-[#2B3040] rounded-[6px] p-[15px] flex flex-col shrink-0 relative">
         {/* Pair Header (180 x 18px, margin-bottom 12px) */}
         <div className="h-[18px] mb-[12px] flex items-center justify-between gap-1.5">
@@ -496,21 +514,28 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
             type="button"
             role="switch"
             aria-checked={pendingTrade}
+            aria-label="Toggle pending trade"
             onClick={onTogglePending}
-            className={`w-[32px] h-[17px] rounded-full border border-[#0095FF] transition-colors relative cursor-pointer ${
-              pendingTrade ? 'bg-[#0095FF]/25' : 'bg-[#1D2231]'
+            className={`w-[34px] h-[18px] rounded-full border transition-all duration-150 relative cursor-pointer shrink-0 ${
+              pendingTrade
+                ? 'bg-[#0095FF]/30 border-[#0095FF]'
+                : 'bg-[#1A1E2B] border-[#0095FF]/75 hover:border-[#0095FF]'
             }`}
           >
             <span
-              className={`absolute top-[2px] w-[11px] h-[11px] rounded-full bg-[#0095FF] transition-transform ${
-                pendingTrade ? 'translate-x-[16px]' : 'translate-x-[2px]'
+              className={`absolute top-1/2 -translate-y-1/2 w-[12px] h-[12px] rounded-full transition-all duration-150 ${
+                pendingTrade
+                  ? 'left-[18px] bg-[#0095FF] shadow-[0_0_6px_rgba(0,149,255,0.6)]'
+                  : 'left-[2px] bg-[#455070]'
               }`}
             />
           </button>
         </div>
 
-        {/* Time Box (180 x 56px outer, 46px bordered box, 14px gap below matching Screenshot 022041) */}
-        <div className="relative mb-[15px] h-[51px]" ref={timeBoxRef}>
+        {/* Time + Investment Group (div.oaD2l — exact 180 x 122.56, margin-bottom 17px matching Screenshot 120532) */}
+        <div className="w-[180px] mb-[17px] flex flex-col gap-[16px]">
+        {/* Time Box */}
+        <div className="relative h-[53px]" ref={timeBoxRef}>
           <span className="absolute left-[10px] -top-[5px] px-[5px] bg-[#2B3040] text-[10.5px] font-normal text-[#848CA6] z-10 leading-none">
             {timeAsClock ? t('timeLabel') : t('timerLabel')}
           </span>
@@ -622,8 +647,8 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
           )}
         </div>
 
-        {/* Investment Box (180 x 51px, margin-bottom 13px matching Screenshot 022041) */}
-        <div className="relative mb-[13px] h-[51px]">
+        {/* Investment Box */}
+        <div className="relative h-[53px]">
           <span className="absolute left-[10px] -top-[5px] px-[5px] bg-[#2B3040] text-[10.5px] font-normal text-[#848CA6] z-10 leading-none">
             {t('investment')}
           </span>
@@ -654,17 +679,32 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                     e.currentTarget.select();
                   }}
                   onChange={(e) => {
-                    const cleaned = e.target.value.replace(/[^0-9.]/g, '');
-                    setInvestDraft(cleaned);
-                    const n = parseFloat(cleaned);
-                    if (!Number.isNaN(n) && n > 0) {
-                      if (investPercentMode) {
-                        const pct = Math.max(1, Math.min(100, Math.round(n)));
-                        onChangeInvestment(
-                          Math.max(1, Math.min(3000, Math.round((accountBalance * pct) / 100)))
-                        );
+                    if (investPercentMode) {
+                      const cleaned = e.target.value.replace(/[^0-9]/g, '');
+                      if (!cleaned) {
+                        setInvestDraft('');
+                        return;
+                      }
+                      const n = parseInt(cleaned, 10);
+                      if (Number.isNaN(n)) return;
+                      if (n > 100) {
+                        setInvestDraft('100');
+                        onChangeInvestPercent(100);
                       } else {
-                        onChangeInvestment(Math.max(1, Math.min(3000, n)));
+                        setInvestDraft(cleaned);
+                        if (n >= 1) onChangeInvestPercent(n);
+                      }
+                    } else {
+                      const raw = e.target.value.replace(/[^0-9.]/g, '');
+                      const dotIdx = raw.indexOf('.');
+                      const cleaned =
+                        dotIdx === -1
+                          ? raw
+                          : `${raw.slice(0, dotIdx + 1)}${raw.slice(dotIdx + 1).replace(/\./g, '')}`;
+                      setInvestDraft(cleaned);
+                      const n = parseFloat(cleaned);
+                      if (!Number.isNaN(n) && n >= 1) {
+                        onChangeInvestment(Number(n.toFixed(2)));
                       }
                     }
                   }}
@@ -699,15 +739,19 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
           <div className="flex justify-center -mt-[5px]">
             <button
               type="button"
-              onClick={() => setInvestPercentMode((v) => !v)}
+              onClick={() => {
+                setInvestEditing(false);
+                onToggleInvestPercentMode();
+              }}
               className="px-[6px] bg-[#2B3040] text-[9.5px] font-bold tracking-[0.04em] text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer leading-none"
             >
               {t('switchLabel')}
             </button>
           </div>
         </div>
+        </div>
 
-        {/* Payout Summary Row (matching Screenshots 021938 & 022041) */}
+        {/* Payout Summary Row (matching Screenshot 120532 & 120542) */}
         <div className="mb-[13px] flex items-end justify-between text-[12px]">
           <span className="text-[#8E96B0] font-normal leading-none">{t('payout')}</span>
           <span className="flex-1 border-b border-dotted border-[#464E66] mx-2 mb-[2px]" />
@@ -942,11 +986,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
                                   </span>
                                 </div>
 
-                                <span
-                                  className={`ml-auto text-[12px] font-normal tabular-nums shrink-0 leading-[16px] ${
-                                    isOpen ? 'text-[#0095FF]' : 'text-white'
-                                  }`}
-                                >
+                                <span className="ml-auto text-[12px] font-normal tabular-nums shrink-0 leading-[16px] text-white">
                                   {rightTimerText}
                                 </span>
                               </div>
@@ -1089,7 +1129,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
               <div className="flex justify-between">
                 <span className="text-[#8E96B0]">{t('investment')}:</span>
                 <span className="font-bold text-white tabular-nums">
-                  {investment} {currencySymbol}
+                  {effectiveStakeDisplay} {currencySymbol}
                 </span>
               </div>
               <div className="flex justify-between">

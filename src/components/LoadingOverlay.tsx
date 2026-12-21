@@ -3,13 +3,18 @@ import { useSettings } from '../context/SettingsContext';
 
 interface LoadingOverlayProps {
   visible: boolean;
+  /** When true, covers only its nearest positioned parent (e.g. chart area during pair switch) */
+  scoped?: boolean;
 }
 
-export const LoadingOverlay: React.FC<LoadingOverlayProps> = ({ visible }) => {
+export const LoadingOverlay: React.FC<LoadingOverlayProps> = ({
+  visible,
+  scoped = false,
+}) => {
   const { settings } = useSettings();
   const ringRef = useRef<SVGGElement>(null);
   const arcRef = useRef<SVGCircleElement>(null);
-  const pulseRef = useRef<HTMLImageElement>(null);
+  const pulseRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!visible) return;
@@ -18,7 +23,7 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = ({ visible }) => {
 
     const animate = (now: number) => {
       const t = (now - start) / 1000;
-      // Smooth 120fps continuous rotation + subtle breathing dash arc
+      // Smooth 120fps continuous rotation + subtle breathing blue arc
       const deg = (t * 420) % 360;
       const sweep = 78 + Math.sin(t * 4.2) * 34; // ~44..112 of 163.36 circumference
       if (ringRef.current) {
@@ -38,28 +43,36 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = ({ visible }) => {
     return () => cancelAnimationFrame(rafId);
   }, [visible]);
 
-  if (!visible) return null;
-
   const isLight = settings.theme === 'light';
+  const gradId = scoped ? 'qxBlueSpinnerGradScoped' : 'qxBlueSpinnerGradFull';
 
   return (
     <div
       role="status"
       aria-live="polite"
+      aria-hidden={!visible}
       aria-label="Loading"
-      className={`fixed inset-0 z-[120] flex items-center justify-center transition-opacity duration-150 ${
-        isLight ? 'bg-[#EEF2F8]/35' : 'bg-[#121520]/30'
-      }`}
+      className={`${
+        scoped ? 'absolute inset-0 z-[25]' : 'fixed inset-0 z-[120]'
+      } pointer-events-none flex items-center justify-center transition-opacity duration-200 ease-out will-change-[opacity] ${
+        visible ? 'opacity-100' : 'opacity-0'
+      } ${isLight ? 'bg-[#EEF2F8]/25' : 'bg-[#121520]/20'}`}
     >
       <div className="relative w-[78px] h-[78px] flex items-center justify-center select-none pointer-events-none">
-        {/* Thin 120 FPS Rotating Blue Ring around all 4 sides of the logo */}
+        {/* Solid pure white circular background inside the rotating blue ring */}
+        <div
+          className="absolute w-[64px] h-[64px] rounded-full bg-white shadow-[0_6px_24px_rgba(0,0,0,0.32)]"
+          aria-hidden="true"
+        />
+
+        {/* Thin 120 FPS Rotating Blue Ring around all 4 sides of the white circle */}
         <svg
           viewBox="0 0 60 60"
-          className="w-full h-full will-change-transform"
+          className="w-full h-full will-change-transform relative z-10"
           aria-hidden="true"
         >
           <defs>
-            <linearGradient id="qxBlueSpinnerGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stopColor="#0095FF" />
               <stop offset="65%" stopColor="#35B2FF" />
               <stop offset="100%" stopColor="#0073E6" stopOpacity="0.25" />
@@ -71,8 +84,8 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = ({ visible }) => {
             cy="30"
             r="26"
             fill="none"
-            stroke={isLight ? 'rgba(0, 149, 255, 0.18)' : 'rgba(0, 149, 255, 0.16)'}
-            strokeWidth="1.6"
+            stroke="rgba(0, 149, 255, 0.22)"
+            strokeWidth="1.8"
           />
           {/* Thin spinning blue arc */}
           <g ref={ringRef} transform="rotate(0 30 30)">
@@ -82,20 +95,20 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = ({ visible }) => {
               cy="30"
               r="26"
               fill="none"
-              stroke="url(#qxBlueSpinnerGrad)"
-              strokeWidth="1.8"
+              stroke={`url(#${gradId})`}
+              strokeWidth="2.4"
               strokeLinecap="round"
               strokeDasharray="82 164"
             />
           </g>
         </svg>
 
-        {/* Uploaded Transparent Quotex Logo centered inside the ring */}
-        <img
+        {/* Uploaded Transparent Quotex Main Logo rendered in crisp pure RED centered on the white circle */}
+        <div
           ref={pulseRef}
-          src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
-          alt="Loading"
-          className="absolute w-[35px] h-[35px] object-contain will-change-transform theme-invert-icon"
+          role="img"
+          aria-label="QUOTEX"
+          className="absolute z-20 w-[34px] h-[34px] bg-[#EC3B36] will-change-transform [mask-image:url('/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png')] [mask-size:contain] [mask-repeat:no-repeat] [mask-position:center] [-webkit-mask-image:url('/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png')] [-webkit-mask-size:contain] [-webkit-mask-repeat:no-repeat] [-webkit-mask-position:center]"
         />
       </div>
     </div>

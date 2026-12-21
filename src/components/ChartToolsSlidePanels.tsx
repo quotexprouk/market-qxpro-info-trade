@@ -15,6 +15,7 @@ import {
   DrawingToolType,
   IndicatorType,
 } from '../types/trading';
+import { MobileBottomNav, MobileNavKey } from './MobileBottomNav';
 
 interface DrawingsSlidePanelProps {
   drawings: ChartDrawing[];
@@ -27,6 +28,7 @@ interface DrawingsSlidePanelProps {
   onDeleteAllDrawings: () => void;
   onBackToList: () => void;
   onClose: () => void;
+  onMobileNavSelect?: (key: MobileNavKey) => void;
 }
 
 export const DrawingsSlidePanel: React.FC<DrawingsSlidePanelProps> = ({
@@ -40,6 +42,7 @@ export const DrawingsSlidePanel: React.FC<DrawingsSlidePanelProps> = ({
   onDeleteAllDrawings,
   onBackToList,
   onClose,
+  onMobileNavSelect,
 }) => {
   const [paletteOpen, setPaletteOpen] = useState(true);
 
@@ -49,7 +52,7 @@ export const DrawingsSlidePanel: React.FC<DrawingsSlidePanelProps> = ({
     const curStyle: DrawingLineStyle = selectedDrawing.lineStyle ?? 'solid';
 
     return (
-      <div className="fixed md:static inset-y-[46px] left-0 md:inset-auto w-[256px] sm:w-[264px] h-[calc(100vh-46px)] md:h-full bg-[#212534] border-r border-[#2C3144] flex flex-col justify-between shrink-0 z-30 shadow-2xl select-none">
+      <div className="slide-panel-120fps fixed md:static inset-0 md:inset-auto w-full md:w-[264px] h-full bg-[#212534] md:border-r md:border-[#2C3144] flex flex-col justify-between shrink-0 z-40 md:z-30 shadow-2xl select-none">
         <div className="flex-1 flex flex-col min-h-0 overflow-y-auto dark-scroll">
           {/* Header: < Drawings + X */}
           <div className="px-4 pt-4 pb-3 flex items-center justify-between shrink-0">
@@ -203,39 +206,48 @@ export const DrawingsSlidePanel: React.FC<DrawingsSlidePanelProps> = ({
           <button
             type="button"
             onClick={() => onDeleteDrawing(selectedDrawing.id)}
-            className="w-full h-[38px] rounded-[5px] bg-[#2D3244] hover:bg-[#383E54] flex items-center justify-center gap-2 text-[#E45448] text-[13px] font-bold cursor-pointer transition-colors"
+            className="w-full h-[42px] md:h-[38px] rounded-[6px] md:rounded-[5px] bg-[#2D3244] hover:bg-[#383E54] flex items-center justify-center gap-2 text-[#E45448] text-[14px] md:text-[13px] font-bold cursor-pointer transition-colors"
           >
             <img
               src="/assets/icons/tool_trash_red.png"
               alt="Delete"
-              className="w-[12px] h-[14px] object-contain"
+              className="w-[13px] h-[15px] md:w-[12px] md:h-[14px] object-contain"
             />
             <span>Delete</span>
           </button>
         </div>
+        {onMobileNavSelect && (
+          <MobileBottomNav
+            activeSection="trade"
+            onSelect={(key) => {
+              onClose();
+              onMobileNavSelect(key);
+            }}
+          />
+        )}
       </div>
     );
   }
 
-  // Drawings List View (matching Screenshot_2026-12-15_092848_de6066c5.png)
+  // Drawings List View (matching desktop & mobile IMG_0303)
   return (
-    <div className="fixed md:static inset-y-[46px] left-0 md:inset-auto w-[256px] sm:w-[264px] h-[calc(100vh-46px)] md:h-full bg-[#212534] border-r border-[#2C3144] flex flex-col justify-between shrink-0 z-30 shadow-2xl select-none">
+    <div className="slide-panel-120fps fixed md:static inset-0 md:inset-auto w-full md:w-[264px] h-full bg-[#1C1F2D] md:bg-[#212534] md:border-r md:border-[#2C3144] flex flex-col justify-between shrink-0 z-40 md:z-30 shadow-2xl select-none">
       {/* Header */}
-      <div className="px-4 pt-4 pb-2 flex items-center justify-between shrink-0">
-        <h2 className="text-[17px] font-bold text-white">Drawings</h2>
+      <div className="px-4 pt-4 pb-3 md:pb-2 flex items-center justify-between shrink-0">
+        <h2 className="text-[20px] md:text-[17px] font-bold text-white">Drawings</h2>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close Drawings panel"
-          className="text-[#7D859F] hover:text-white cursor-pointer"
+          className="text-[#7D859F] hover:text-white cursor-pointer p-1 -mr-1"
         >
-          <X className="w-4 h-4" />
+          <X className="w-5 h-5 md:w-4 md:h-4" />
         </button>
       </div>
 
       {/* Scrollable 23 Drawings List */}
       <div className="flex-1 min-h-0 overflow-y-auto dark-scroll pb-2">
-        <div className="px-4 py-1.5 text-[10px] font-bold tracking-[0.06em] uppercase text-[#666F8C]">
+        <div className="px-4 py-2 md:py-1.5 text-[11px] md:text-[10px] font-bold tracking-[0.06em] uppercase text-[#666F8C]">
           DRAWINGS
         </div>
         <div className="flex flex-col">
@@ -247,20 +259,20 @@ export const DrawingsSlidePanel: React.FC<DrawingsSlidePanelProps> = ({
                 key={tool.type}
                 type="button"
                 onClick={() => onSelectToolToPlace(tool.type)}
-                className={`px-4 h-[33px] flex items-center justify-between text-left transition-colors cursor-pointer ${
+                className={`px-4 h-[44px] md:h-[33px] flex items-center justify-between text-left transition-colors cursor-pointer ${
                   isPlacing
                     ? 'bg-[#2C3650] text-white'
                     : 'text-[#DCE2F2] hover:bg-[#272C3F] hover:text-white'
                 }`}
               >
-                <span className="text-[12.5px] font-semibold truncate">{tool.label}</span>
+                <span className="text-[15px] md:text-[12.5px] font-semibold truncate">{tool.label}</span>
                 <span className="flex items-center gap-1.5 shrink-0">
                   {count > 0 && (
                     <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0095FF]/20 text-[#269BFF] text-[10px] font-bold tabular-nums">
                       {count}
                     </span>
                   )}
-                  <ChevronRight className="w-3.5 h-3.5 text-[#666F8C]" />
+                  <ChevronRight className="w-4 h-4 md:w-3.5 md:h-3.5 text-[#666F8C]" />
                 </span>
               </button>
             );
@@ -269,21 +281,30 @@ export const DrawingsSlidePanel: React.FC<DrawingsSlidePanelProps> = ({
       </div>
 
       {/* Bottom Delete All Button */}
-      <div className="p-3.5 border-t border-[#2A2F42] shrink-0">
+      <div className="p-3.5 md:border-t md:border-[#2A2F42] shrink-0">
         <button
           type="button"
           onClick={onDeleteAllDrawings}
           disabled={drawings.length === 0}
-          className="w-full h-[38px] rounded-[5px] bg-[#2D3244] hover:bg-[#383E54] disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-[#E45448] text-[13px] font-bold cursor-pointer transition-colors"
+          className="w-full h-[44px] md:h-[38px] rounded-[6px] md:rounded-[5px] bg-[#2D3244] hover:bg-[#383E54] disabled:opacity-60 md:disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-[#E45448] text-[14.5px] md:text-[13px] font-bold cursor-pointer transition-colors"
         >
           <img
             src="/assets/icons/tool_trash_red.png"
             alt="Delete all"
-            className="w-[12px] h-[14px] object-contain"
+            className="w-[13px] h-[15px] md:w-[12px] md:h-[14px] object-contain"
           />
           <span>Delete all</span>
         </button>
       </div>
+      {onMobileNavSelect && (
+        <MobileBottomNav
+          activeSection="trade"
+          onSelect={(key) => {
+            onClose();
+            onMobileNavSelect(key);
+          }}
+        />
+      )}
     </div>
   );
 };
@@ -297,6 +318,7 @@ interface IndicatorsSlidePanelProps {
   onDeleteAllIndicators: () => void;
   onBackToList: () => void;
   onClose: () => void;
+  onMobileNavSelect?: (key: MobileNavKey) => void;
 }
 
 export const IndicatorsSlidePanel: React.FC<IndicatorsSlidePanelProps> = ({
@@ -308,6 +330,7 @@ export const IndicatorsSlidePanel: React.FC<IndicatorsSlidePanelProps> = ({
   onDeleteAllIndicators,
   onBackToList,
   onClose,
+  onMobileNavSelect,
 }) => {
   const [paletteOpen, setPaletteOpen] = useState(true);
 
@@ -316,7 +339,7 @@ export const IndicatorsSlidePanel: React.FC<IndicatorsSlidePanelProps> = ({
     const widthPct = ((Math.min(5, Math.max(1, selectedIndicator.lineWidth || 2)) - 1) / 4) * 100;
 
     return (
-      <div className="fixed md:static inset-y-[46px] left-0 md:inset-auto w-[256px] sm:w-[264px] h-[calc(100vh-46px)] md:h-full bg-[#212534] border-r border-[#2C3144] flex flex-col justify-between shrink-0 z-30 shadow-2xl select-none">
+      <div className="slide-panel-120fps fixed md:static inset-0 md:inset-auto w-full md:w-[264px] h-full bg-[#212534] md:border-r md:border-[#2C3144] flex flex-col justify-between shrink-0 z-40 md:z-30 shadow-2xl select-none">
         <div className="flex-1 flex flex-col min-h-0 overflow-y-auto dark-scroll">
           {/* Header */}
           <div className="px-4 pt-4 pb-3 flex items-center justify-between shrink-0">
@@ -635,39 +658,48 @@ export const IndicatorsSlidePanel: React.FC<IndicatorsSlidePanelProps> = ({
           <button
             type="button"
             onClick={() => onDeleteIndicator(selectedIndicator.id)}
-            className="w-full h-[38px] rounded-[5px] bg-[#2D3244] hover:bg-[#383E54] flex items-center justify-center gap-2 text-[#E45448] text-[13px] font-bold cursor-pointer transition-colors"
+            className="w-full h-[42px] md:h-[38px] rounded-[6px] md:rounded-[5px] bg-[#2D3244] hover:bg-[#383E54] flex items-center justify-center gap-2 text-[#E45448] text-[14px] md:text-[13px] font-bold cursor-pointer transition-colors"
           >
             <img
               src="/assets/icons/tool_trash_red.png"
               alt="Delete"
-              className="w-[12px] h-[14px] object-contain"
+              className="w-[13px] h-[15px] md:w-[12px] md:h-[14px] object-contain"
             />
             <span>Delete</span>
           </button>
         </div>
+        {onMobileNavSelect && (
+          <MobileBottomNav
+            activeSection="trade"
+            onSelect={(key) => {
+              onClose();
+              onMobileNavSelect(key);
+            }}
+          />
+        )}
       </div>
     );
   }
 
-  // Indicators List View (matching Screenshot_2026-12-15_092924_61db7eb7.png)
+  // Indicators List View (matching desktop & mobile IMG_0305)
   return (
-    <div className="fixed md:static inset-y-[46px] left-0 md:inset-auto w-[256px] sm:w-[264px] h-[calc(100vh-46px)] md:h-full bg-[#212534] border-r border-[#2C3144] flex flex-col justify-between shrink-0 z-30 shadow-2xl select-none">
+    <div className="slide-panel-120fps fixed md:static inset-0 md:inset-auto w-full md:w-[264px] h-full bg-[#1C1F2D] md:bg-[#212534] md:border-r md:border-[#2C3144] flex flex-col justify-between shrink-0 z-40 md:z-30 shadow-2xl select-none">
       {/* Header */}
-      <div className="px-4 pt-4 pb-2 flex items-center justify-between shrink-0">
-        <h2 className="text-[17px] font-bold text-white">Indicators</h2>
+      <div className="px-4 pt-4 pb-3 md:pb-2 flex items-center justify-between shrink-0">
+        <h2 className="text-[20px] md:text-[17px] font-bold text-white">Indicators</h2>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close Indicators panel"
-          className="text-[#7D859F] hover:text-white cursor-pointer"
+          className="text-[#7D859F] hover:text-white cursor-pointer p-1 -mr-1"
         >
-          <X className="w-4 h-4" />
+          <X className="w-5 h-5 md:w-4 md:h-4" />
         </button>
       </div>
 
       {/* Scrollable Trend Indicators & Oscillators */}
       <div className="flex-1 min-h-0 overflow-y-auto dark-scroll pb-2">
-        <div className="px-4 pt-1 pb-1.5 text-[10px] font-bold tracking-[0.06em] uppercase text-[#666F8C]">
+        <div className="px-4 pt-1 pb-2 md:pb-1.5 text-[11px] md:text-[10px] font-bold tracking-[0.06em] uppercase text-[#666F8C]">
           TREND INDICATORS
         </div>
         <div className="flex flex-col">
@@ -678,23 +710,23 @@ export const IndicatorsSlidePanel: React.FC<IndicatorsSlidePanelProps> = ({
                 key={ind.type}
                 type="button"
                 onClick={() => onAddIndicator(ind.type)}
-                className="px-4 h-[33px] flex items-center justify-between text-left text-[#DCE2F2] hover:bg-[#272C3F] hover:text-white transition-colors cursor-pointer"
+                className="px-4 h-[44px] md:h-[33px] flex items-center justify-between text-left text-[#DCE2F2] hover:bg-[#272C3F] hover:text-white transition-colors cursor-pointer"
               >
-                <span className="text-[12.5px] font-semibold truncate">{ind.label}</span>
+                <span className="text-[15px] md:text-[12.5px] font-semibold truncate">{ind.label}</span>
                 <span className="flex items-center gap-1.5 shrink-0">
                   {count > 0 && (
                     <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0095FF]/20 text-[#269BFF] text-[10px] font-bold tabular-nums">
                       {count}
                     </span>
                   )}
-                  <ChevronRight className="w-3.5 h-3.5 text-[#666F8C]" />
+                  <ChevronRight className="w-4 h-4 md:w-3.5 md:h-3.5 text-[#666F8C]" />
                 </span>
               </button>
             );
           })}
         </div>
 
-        <div className="px-4 pt-4 pb-1.5 text-[10px] font-bold tracking-[0.06em] uppercase text-[#666F8C]">
+        <div className="px-4 pt-5 md:pt-4 pb-2 md:pb-1.5 text-[11px] md:text-[10px] font-bold tracking-[0.06em] uppercase text-[#666F8C]">
           OSCILLATORS
         </div>
         <div className="flex flex-col">
@@ -705,16 +737,16 @@ export const IndicatorsSlidePanel: React.FC<IndicatorsSlidePanelProps> = ({
                 key={ind.type}
                 type="button"
                 onClick={() => onAddIndicator(ind.type)}
-                className="px-4 h-[33px] flex items-center justify-between text-left text-[#DCE2F2] hover:bg-[#272C3F] hover:text-white transition-colors cursor-pointer"
+                className="px-4 h-[44px] md:h-[33px] flex items-center justify-between text-left text-[#DCE2F2] hover:bg-[#272C3F] hover:text-white transition-colors cursor-pointer"
               >
-                <span className="text-[12.5px] font-semibold truncate">{ind.label}</span>
+                <span className="text-[15px] md:text-[12.5px] font-semibold truncate">{ind.label}</span>
                 <span className="flex items-center gap-1.5 shrink-0">
                   {count > 0 && (
                     <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0095FF]/20 text-[#269BFF] text-[10px] font-bold tabular-nums">
                       {count}
                     </span>
                   )}
-                  <ChevronRight className="w-3.5 h-3.5 text-[#666F8C]" />
+                  <ChevronRight className="w-4 h-4 md:w-3.5 md:h-3.5 text-[#666F8C]" />
                 </span>
               </button>
             );
@@ -723,21 +755,30 @@ export const IndicatorsSlidePanel: React.FC<IndicatorsSlidePanelProps> = ({
       </div>
 
       {/* Bottom Delete All Button */}
-      <div className="p-3.5 border-t border-[#2A2F42] shrink-0">
+      <div className="p-3.5 md:border-t md:border-[#2A2F42] shrink-0">
         <button
           type="button"
           onClick={onDeleteAllIndicators}
           disabled={indicators.length === 0}
-          className="w-full h-[38px] rounded-[5px] bg-[#2D3244] hover:bg-[#383E54] disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-[#E45448] text-[13px] font-bold cursor-pointer transition-colors"
+          className="w-full h-[44px] md:h-[38px] rounded-[6px] md:rounded-[5px] bg-[#2D3244] hover:bg-[#383E54] disabled:opacity-60 md:disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-[#E45448] text-[14.5px] md:text-[13px] font-bold cursor-pointer transition-colors"
         >
           <img
             src="/assets/icons/tool_trash_red.png"
             alt="Delete all"
-            className="w-[12px] h-[14px] object-contain"
+            className="w-[13px] h-[15px] md:w-[12px] md:h-[14px] object-contain"
           />
           <span>Delete all</span>
         </button>
       </div>
+      {onMobileNavSelect && (
+        <MobileBottomNav
+          activeSection="trade"
+          onSelect={(key) => {
+            onClose();
+            onMobileNavSelect(key);
+          }}
+        />
+      )}
     </div>
   );
 };

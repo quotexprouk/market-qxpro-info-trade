@@ -24,6 +24,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  Trash2,
   Unlock,
   UserCheck,
   Users,
@@ -37,6 +38,15 @@ import {
 } from '../types/trading';
 import { getCurrencyConfig } from '../data/currencies';
 import { AccountProfileState } from './WorkspacePages';
+import {
+  createDemoIndicatorLicense,
+  deleteDemoIndicatorLicense,
+  DEMO_LICENSE_DURATION_OPTIONS,
+  DemoIndicatorLicense,
+  DemoLicenseDurationKey,
+  formatRemainingDuration,
+  loadDemoIndicatorLicenses,
+} from '../data/vipLicenses';
 
 export const VIP_ACCESS_ADMIN_EMAILS = [
   'quotex.pro_info@yahoo.com',
@@ -1327,6 +1337,8 @@ interface VipAccessPageProps {
   utcNowMs: number;
   onUpdateUser: (userId: string, updater: (prev: ManagedUserRecord) => ManagedUserRecord) => void;
   onPreviewClosedUser: (user: ManagedUserRecord) => void;
+  onOpenVipMembers?: () => void;
+  onRevokeDemoLicense?: (licenseKey: string) => void;
   onBackToTrade: () => void;
 }
 
@@ -1340,10 +1352,19 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   utcNowMs,
   onUpdateUser,
   onPreviewClosedUser,
+  onOpenVipMembers,
+  onRevokeDemoLicense,
   onBackToTrade,
 }) => {
   const [lang, setLang] = useVipAccessLang();
   const isBn = lang === 'bn';
+  const [demoLicenses, setDemoLicenses] = useState<DemoIndicatorLicense[]>(() =>
+    loadDemoIndicatorLicenses()
+  );
+  const [genDuration, setGenDuration] = useState<DemoLicenseDurationKey>('1h');
+  const [genNote, setGenNote] = useState('');
+  const [lastGeneratedKey, setLastGeneratedKey] = useState<string | null>(null);
+  const [copiedDemoKey, setCopiedDemoKey] = useState<string | null>(null);
   const [usersPageOpen, setUsersPageOpen] = useState(false);
   const [expandedUserIds, setExpandedUserIds] = useState<Record<string, boolean>>({});
   const [highlightedUserId, setHighlightedUserId] = useState<string | null>(null);
@@ -1606,7 +1627,7 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   const currencyCfg = getCurrencyConfig(accountCurrency);
 
   return (
-    <div className="flex-1 bg-[#1B1F2C] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
+    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
       <div className="max-w-[1320px] mx-auto flex flex-col gap-5">
         {/* Top Corner Brand + VIP Access Identity Header (Matching VIP Members & VIP Indicators) */}
         <div className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-4 sm:px-6 sm:py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -1661,6 +1682,21 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
               </div>
             </div>
 
+            {onOpenVipMembers && (
+              <button
+                type="button"
+                onClick={onOpenVipMembers}
+                className="h-[38px] px-3.5 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[12.5px] font-extrabold inline-flex items-center gap-2 cursor-pointer transition-colors shrink-0 shadow-[0_0_12px_rgba(15,175,89,0.22)]"
+              >
+                <img
+                  src="/assets/icons/icon_live_vip.png"
+                  alt="VIP Members"
+                  className="w-[15px] h-[15px] object-contain shrink-0"
+                />
+                <span>{isBn ? 'ভিআইপি মেম্বারস' : 'VIP Members'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onBackToTrade}
@@ -1695,6 +1731,204 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
               </button>
             </div>
           </div>
+        </div>
+
+        {/* Demo Indicator License Generator (15m / 30m / 1h / 2h / 3h / 6h / 9h / 12h) */}
+        <div className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-5 sm:p-6 flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#2C3348]">
+            <div className="flex items-center gap-2.5">
+              <div className="w-[36px] h-[36px] rounded-[7px] bg-[#0095FF]/15 border border-[#0095FF]/40 flex items-center justify-center shrink-0">
+                <KeyRound className="w-4 h-4 text-[#4DB8FF]" />
+              </div>
+              <div>
+                <h2 className="text-[15px] font-extrabold text-white">
+                  {isBn
+                    ? 'ডেমো ইন্ডিকেটর লাইসেন্স জেনারেটর'
+                    : 'Demo Indicator License Generator'}
+                </h2>
+                <p className="text-[11.5px] text-[#8E96B0] mt-0.5">
+                  {isBn
+                    ? 'প্র্যাকটিসের জন্য লিমিটেড টাইম লাইসেন্স তৈরি করুন। সময় শেষ হলে অটোমেটিক্যালি এক্সপায়ার ও অফ হয়ে যাবে।'
+                    : 'Generate timed practice licenses for VIP Indicators. They auto-expire and turn off when time ends.'}
+                </p>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-[5px] bg-[#181C29] border border-[#2E354B] text-[11px] font-bold text-[#9BA3BC] tabular-nums">
+              {demoLicenses.length} {isBn ? 'টি লাইসেন্স' : 'licenses'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {DEMO_LICENSE_DURATION_OPTIONS.map((opt) => {
+              const active = genDuration === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setGenDuration(opt.key)}
+                  className={`h-[34px] px-3 rounded-[5px] text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[#0095FF] border-[#3DB1FF] text-white'
+                      : 'bg-[#181C29] border-[#2C3348] text-[#B6BED4] hover:border-[#424B68] hover:text-white'
+                  }`}
+                >
+                  {isBn ? opt.labelBn : opt.labelEn}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              value={genNote}
+              onChange={(e) => setGenNote(e.target.value)}
+              placeholder={
+                isBn
+                  ? 'ঐচ্ছিক নোট (যেমন: মেম্বারের নাম বা আইডি)'
+                  : 'Optional note (e.g. member name or ID)'
+              }
+              className="flex-1 h-[38px] px-3 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] text-white placeholder-[#565E78] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const created = createDemoIndicatorLicense(genDuration, genNote);
+                setDemoLicenses(loadDemoIndicatorLicenses());
+                setLastGeneratedKey(created.key);
+                setGenNote('');
+              }}
+              className="h-[38px] px-5 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.99] text-white text-[12.5px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-all shrink-0"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>{isBn ? 'লাইসেন্স জেনারেট করুন' : 'Generate License'}</span>
+            </button>
+          </div>
+
+          {lastGeneratedKey && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-[6px] bg-[#0FAF59]/12 border border-[#0FAF59]/40">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[11px] font-bold text-[#2CE07F]">
+                  {isBn ? 'নতুন তৈরি:' : 'Generated:'}
+                </span>
+                <span className="font-mono-num text-[13.5px] font-extrabold text-white tracking-[0.04em]">
+                  {lastGeneratedKey}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    void navigator.clipboard.writeText(lastGeneratedKey);
+                  } catch {
+                    // Ignore clipboard error
+                  }
+                  setCopiedDemoKey(lastGeneratedKey);
+                  window.setTimeout(() => setCopiedDemoKey(null), 1800);
+                }}
+                className="h-[30px] px-3 rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedDemoKey === lastGeneratedKey ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'কপি হয়েছে' : 'Copied'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'কপি' : 'Copy'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
+          {demoLicenses.length > 0 && (
+            <div className="flex flex-col gap-1.5 max-h-[210px] overflow-y-auto dark-scroll pr-1">
+              {demoLicenses.map((lic) => {
+                const isExpired = lic.expiresAtMs !== null && utcNowMs >= lic.expiresAtMs;
+                const isActive = lic.expiresAtMs !== null && !isExpired;
+                const remaining = isActive ? lic.expiresAtMs! - utcNowMs : 0;
+                return (
+                  <div
+                    key={lic.key}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[5px] bg-[#181C29] border border-[#2C3348]"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="font-mono-num text-[12px] font-extrabold text-white tracking-[0.04em]">
+                        {lic.key}
+                      </span>
+                      <span className="px-1.5 py-[1px] rounded bg-[#262C3E] text-[10px] font-bold text-[#9BA3BC]">
+                        {lic.durationLabel}
+                      </span>
+                      {lic.note && (
+                        <span className="text-[11px] text-[#8E96B0] truncate max-w-[160px]">
+                          {lic.note}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`px-2 py-[2px] rounded text-[10px] font-extrabold tabular-nums ${
+                          isExpired
+                            ? 'bg-[#EC5543]/15 text-[#FF8C82]'
+                            : isActive
+                            ? 'bg-[#0FAF59]/15 text-[#2CE07F]'
+                            : 'bg-[#0095FF]/15 text-[#4DB8FF]'
+                        }`}
+                      >
+                        {isExpired
+                          ? isBn
+                            ? 'এক্সপায়ার্ড'
+                            : 'Expired'
+                          : isActive
+                          ? `${formatRemainingDuration(remaining)}`
+                          : isBn
+                          ? 'রেডি'
+                          : 'Ready'}
+                      </span>
+
+                      <button
+                        type="button"
+                        title="Copy"
+                        onClick={() => {
+                          try {
+                            void navigator.clipboard.writeText(lic.key);
+                          } catch {
+                            // Ignore clipboard error
+                          }
+                          setCopiedDemoKey(lic.key);
+                          window.setTimeout(() => setCopiedDemoKey(null), 1500);
+                        }}
+                        className="p-1.5 rounded bg-[#262C3E] hover:bg-[#333B52] text-[#B6BED4] hover:text-white cursor-pointer"
+                      >
+                        {copiedDemoKey === lic.key ? (
+                          <Check className="w-3.5 h-3.5 text-[#2CE07F]" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        title="Revoke"
+                        onClick={() => {
+                          const nextList = deleteDemoIndicatorLicense(lic.key);
+                          setDemoLicenses(nextList);
+                          if (lastGeneratedKey === lic.key) setLastGeneratedKey(null);
+                          onRevokeDemoLicense?.(lic.key);
+                        }}
+                        className="p-1.5 rounded bg-[#262C3E] hover:bg-[#EC5543] text-[#B6BED4] hover:text-white cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Verified Broker Admin Control Session Summary */}

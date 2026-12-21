@@ -94,6 +94,7 @@ export interface TradeOrder {
   closePrice?: number;
   profit?: number;
   priceHistory?: number[];
+  expiryMode?: 'time' | 'timer';
 }
 
 export interface ChartDrawing {

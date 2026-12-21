@@ -11,6 +11,7 @@ import {
   deleteDoc,
   doc,
   Firestore,
+  FirestoreSettings,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
@@ -26,11 +27,17 @@ import firebaseConfig from '../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 let firestoreInstance: Firestore;
 try {
+  const firestoreSettings = {
+    experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: {
+      timeoutSeconds: 15,
+    },
+    useFetchStreams: false,
+    ignoreUndefinedProperties: true,
+  } as FirestoreSettings;
   firestoreInstance = initializeFirestore(
     app,
-    {
-      experimentalForceLongPolling: true,
-    },
+    firestoreSettings,
     firebaseConfig.firestoreDatabaseId
   );
 } catch {
@@ -92,16 +99,65 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let connectionCheckStarted = false;
+
+async function isFirestoreRestReachable(): Promise<boolean> {
+  if (typeof fetch !== 'function') return false;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 5000);
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/databases/${encodeURIComponent(
+      firebaseConfig.firestoreDatabaseId
+    )}/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+    const res = await fetch(url, { method: 'GET', signal: controller.signal });
+    // 200 (found) or 403 (rules denied) confirms the database & config are live (404 could mean missing database)
+    return res.status === 200 || res.status === 403;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function testConnection() {
+  if (connectionCheckStarted) return;
+  connectionCheckStarted = true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const msg = error instanceof Error ? error.message : String(error);
+    if (!msg.includes('the client is offline')) return;
+
+    // Wait briefly and verify whether the Firestore REST backend is reachable before blaming config
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const restOk = await isFirestoreRestReachable();
+    if (restOk) return;
+
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+    } catch (retryError) {
+      const retryMsg = retryError instanceof Error ? retryError.message : String(retryError);
+      if (
+        retryMsg.includes('the client is offline') &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        console.error('Please check your Firebase configuration.');
+      }
     }
   }
 }
-void testConnection();
+
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void testConnection();
+  }, 1200);
+}
 
 export interface PublicLeaderboardOverride {
   id: string;

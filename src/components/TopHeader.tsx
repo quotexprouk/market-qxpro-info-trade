@@ -162,22 +162,32 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
   const liveTier = getLiveTierInfo(liveBalance, accountCurrency);
 
   return (
-    <div className="absolute left-0 md:left-auto md:right-0 mt-1.5 w-[316px] sm:w-[356px] bg-[#1F2433] border border-[#2F364B] rounded-[6px] shadow-[0_20px_50px_rgba(0,0,0,0.75)] flex overflow-hidden z-50 select-none">
-      {/* Left Column: Account Details & Live / Demo Switcher */}
-      <div className="flex-1 p-3.5 flex flex-col min-w-0">
-        {/* Top Tier Status (STANDARD / PRO / VIP) + Eye Button Card */}
-        <div className="bg-[#262C3E] rounded-[5px] flex items-stretch overflow-hidden mb-3">
+    <div className="modal-pop-120fps fixed md:absolute left-2 right-2 top-[50px] md:left-auto md:right-0 md:top-auto md:mt-1.5 md:w-[376px] max-w-[calc(100vw-16px)] md:max-w-none max-h-[calc(100dvh-60px)] overflow-y-auto overflow-x-hidden dark-scroll bg-[#000000] border border-[#1E212B] rounded-[6px] p-[9px] shadow-[0_20px_50px_rgba(0,0,0,0.85)] flex items-stretch gap-1.5 z-50 select-none">
+      {/* Left Column: Account Details & Live / Demo Switcher Card (#1C1F2D inside #000000 frame) */}
+      <div className="flex-1 bg-[#1C1F2D] border border-[#262936] rounded-[6px] p-3 min-[340px]:p-3.5 flex flex-col min-w-0">
+        {/* Top Tier Status (STANDARD / PRO / VIP) + Split Eye Button */}
+        <div className="bg-[#282A38] rounded-[5px] flex items-stretch overflow-hidden mb-3">
           <div className="flex-1 px-2.5 py-2 flex items-center gap-2.5 min-w-0">
-            <img
-              src={liveTier.icon}
-              alt={liveTier.label}
-              className="w-[21px] h-[21px] object-contain shrink-0"
-            />
+            {balanceHidden ? (
+              <img
+                src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
+                alt="QUOTEX"
+                className="w-[22px] h-[22px] object-contain shrink-0"
+              />
+            ) : (
+              <img
+                src={liveTier.icon}
+                alt={liveTier.label}
+                className="w-[21px] h-[21px] object-contain shrink-0"
+              />
+            )}
             <div className="leading-tight min-w-0">
               <div className="text-[10px] font-semibold text-[#8E96B0] tracking-[0.02em]">
-                {liveTier.label}:
+                {balanceHidden ? '***:' : `${liveTier.label}:`}
               </div>
-              <div className="text-[12px] font-bold text-white">{liveTier.profitText}</div>
+              <div className="text-[12px] font-bold text-white tracking-[0.02em]">
+                {balanceHidden ? '*******' : liveTier.profitText}
+              </div>
             </div>
           </div>
           <button
@@ -185,20 +195,22 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
             onClick={onToggleBalanceHidden}
             aria-label={balanceHidden ? 'Show balance' : 'Hide balance'}
             title={balanceHidden ? 'Show balance' : 'Hide balance'}
-            className="w-[44px] border-l border-[#333B52] hover:bg-[#2E354A] flex items-center justify-center text-[#9EA6BE] hover:text-white transition-colors cursor-pointer shrink-0"
+            className="w-[44px] border-l border-[#373A49] hover:bg-[#303344] flex items-center justify-center text-white/90 hover:text-white transition-colors cursor-pointer shrink-0"
           >
             {balanceHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
           </button>
         </div>
 
         {/* Email & Account ID */}
-        <div className="text-[12px] font-bold text-white truncate">{accountEmail}</div>
-        <div className="text-[11px] font-medium text-[#7D859F] tabular-nums mt-0.5">
-          ID: {accountId}
+        <div className="text-[12px] font-bold text-white truncate tracking-[0.01em]">
+          {balanceHidden ? '***************' : accountEmail}
+        </div>
+        <div className="text-[11px] font-medium text-[#7D859F] tabular-nums mt-0.5 tracking-[0.02em]">
+          ID: {balanceHidden ? '*******' : accountId}
         </div>
 
         {/* Currency Row + CHANGE button */}
-        <div className="flex items-center gap-2 mt-2 pb-3 border-b border-[#2E354A]">
+        <div className="flex items-center gap-2 mt-2 pb-3 border-b border-[#333642]">
           <span className="text-[11.5px] text-[#7D859F]">
             {t('currencyLabel')} <strong className="text-white font-bold">{accountCurrency}</strong>
           </span>
@@ -212,7 +224,7 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
         </div>
 
         {/* Live Account Radio Option */}
-        <div className="py-3 border-b border-[#2E354A]">
+        <div className="py-3 border-b border-[#333642]">
           <button
             type="button"
             onClick={() => onSelectMode('live')}
@@ -231,8 +243,8 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
           </button>
 
           <div className="pl-[25px] mt-1">
-            <div className="text-[12.5px] font-bold text-white tabular-nums">
-              {balanceHidden ? '******' : fmt(liveBalance)}
+            <div className="text-[12.5px] font-bold text-white tabular-nums tracking-[0.02em]">
+              {balanceHidden ? '*******' : fmt(liveBalance)}
             </div>
             <div
               className={`text-[10.5px] mt-1 leading-snug ${
@@ -328,30 +340,32 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
               </div>
             ) : (
               <div className="flex items-center gap-2">
-                <span className="text-[12.5px] font-bold text-white tabular-nums">
-                  {balanceHidden ? '******' : fmt(demoBalance)}
+                <span className="text-[12.5px] font-bold text-white tabular-nums tracking-[0.02em]">
+                  {balanceHidden ? '*******' : fmt(demoBalance)}
                 </span>
-                <button
-                  type="button"
-                  onClick={handleTriggerRefill}
-                  aria-label="Refill demo balance"
-                  title="Refill Demo Account"
-                  className="text-white/80 hover:text-white cursor-pointer"
-                >
-                  <RotateCw
-                    className={`w-[13px] h-[13px] transition-transform duration-500 ${
-                      refillSpinning ? 'rotate-[360deg]' : ''
-                    }`}
-                  />
-                </button>
+                {!balanceHidden && (
+                  <button
+                    type="button"
+                    onClick={handleTriggerRefill}
+                    aria-label="Refill demo balance"
+                    title="Refill Demo Account"
+                    className="text-white/80 hover:text-white cursor-pointer"
+                  >
+                    <RotateCw
+                      className={`w-[13px] h-[13px] transition-transform duration-500 ${
+                        refillSpinning ? 'rotate-[360deg]' : ''
+                      }`}
+                    />
+                  </button>
+                )}
               </div>
             )}
           </div>
         </div>
       </div>
 
-      {/* Right Column: Quick Links & Logout (Dark Panel #0A0C12) */}
-      <div className="w-[126px] sm:w-[138px] bg-[#0A0C12] p-3.5 flex flex-col justify-between shrink-0">
+      {/* Right Column: Quick Links & Logout (Pure Black #000000) */}
+      <div className="w-[106px] min-[340px]:w-[122px] sm:w-[132px] bg-[#000000] px-2.5 min-[340px]:px-3 py-3 flex flex-col justify-between shrink-0">
         <div className="flex flex-col gap-2.5">
           {(
             [
@@ -361,7 +375,6 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
               [t('trades'), 'trades'],
               [t('myAccount'), 'account'],
               ['VIP Indicators', 'vipIndicators'],
-              ['VIP Members', 'vipMembers'],
             ] as const
           ).map(([label, act]) => (
             <button
@@ -394,7 +407,7 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
         <button
           type="button"
           onClick={() => onNavAction('logout')}
-          className="flex items-center gap-2 text-[#DE4A3F] hover:text-[#FF6256] text-[12px] font-semibold mt-4 pt-3 border-t border-[#1C202E] cursor-pointer"
+          className="flex items-center gap-2 text-[#DE4A3F] hover:text-[#FF6256] text-[12px] font-semibold mt-4 pt-3 border-t border-[#1A1A1A] cursor-pointer"
         >
           <img
             src="/assets/icons/icon_logout.png"
@@ -498,7 +511,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     maximumFractionDigits: 2,
   });
   const headerDisplayBalance = balanceHidden
-    ? '••••••'
+    ? '*******'
     : `${currencyCfg.symbol}${formattedBalance}`;
 
   const handleNavAction = (
@@ -533,33 +546,43 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     <header
       className="h-[46px] md:h-[63px] bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] shrink-0 z-40 relative"
     >
-      {/* MOBILE HEADER (< 768px) */}
-      <div className="flex md:hidden items-center justify-between h-full px-2.5 gap-2">
-        <div className="flex items-center gap-2">
-          <div className="relative" ref={mobileDropdownRef}>
+      {/* MOBILE HEADER (< 768px) — exact match to IMG_0290_8abcec74.PNG */}
+      <div className="flex md:hidden items-center justify-between h-full w-full max-w-full overflow-hidden px-1.5 min-[340px]:px-2.5 gap-1 min-[340px]:gap-2">
+        <div className="flex items-center gap-1 min-[340px]:gap-1.5 min-w-0 flex-1 overflow-hidden">
+          <div className="relative min-w-0 max-w-full flex-shrink" ref={mobileDropdownRef}>
             <button
               onClick={() => {
                 setNotificationsOpen(false);
                 setAccountDropdownOpen((v) => !v);
               }}
-              className="h-[32px] px-2.5 rounded-[4px] bg-[#2B3040] hover:bg-[#343B4F] flex items-center gap-1.5 cursor-pointer"
+              className="h-[32px] px-1.5 min-[340px]:px-2.5 rounded-[5px] bg-[#2B3040] hover:bg-[#343B4F] flex items-center gap-1 min-[340px]:gap-1.5 cursor-pointer min-w-0 max-w-full"
             >
-              <img
-                src={accountIconSrc}
-                alt="Account"
-                className="w-[15px] h-[15px] object-contain shrink-0"
-              />
+              {!balanceHidden && (
+                <img
+                  src={accountIconSrc}
+                  alt="Account"
+                  className="w-[14px] h-[14px] min-[340px]:w-[15px] min-[340px]:h-[15px] object-contain shrink-0"
+                />
+              )}
               <span
-                className={`text-[10.5px] font-bold tracking-[0.02em] ${
-                  accountMode === 'live' ? 'text-[#0FAF59]' : 'text-[#F5A623]'
+                className={`hidden min-[290px]:inline text-[9.5px] min-[340px]:text-[10.5px] font-bold tracking-[0.02em] shrink-0 ${
+                  balanceHidden
+                    ? 'text-[#73798B]'
+                    : accountMode === 'live'
+                    ? 'text-[#0FAF59]'
+                    : 'text-[#F5A623]'
                 }`}
               >
-                {accountMode === 'live' ? 'LIVE' : 'DEMO'}
+                {balanceHidden ? '*******' : accountMode === 'live' ? 'LIVE' : 'DEMO'}
               </span>
-              <span className="text-[12.5px] font-bold text-white tabular-nums">
+              <span
+                className={`text-[11px] min-[340px]:text-[12.5px] font-bold tabular-nums tracking-[0.02em] truncate min-w-0 ${
+                  balanceHidden ? 'text-[#8C93A8]' : 'text-white'
+                }`}
+              >
                 {headerDisplayBalance}
               </span>
-              <ChevronDown className="w-3.5 h-3.5 text-[#9BA3BC]" />
+              <ChevronDown className="w-3 h-3 min-[340px]:w-3.5 min-[340px]:h-3.5 text-[#9BA3BC] shrink-0" />
             </button>
             {accountDropdownOpen && (
               <AccountSwitcherPanel
@@ -593,24 +616,24 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             )}
           </div>
 
-          <div className="relative" ref={mobileNotifRef}>
+          <div className="relative shrink-0" ref={mobileNotifRef}>
             <button
               onClick={() => {
                 setAccountDropdownOpen(false);
                 setNotificationsOpen((v) => !v);
               }}
               aria-label="Notifications"
-              className={`h-[32px] px-2.5 rounded-[4px] transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`h-[32px] px-1.5 min-[340px]:px-2.5 rounded-[4px] transition-colors flex items-center gap-1 min-[340px]:gap-1.5 cursor-pointer shrink-0 ${
                 notificationsOpen ? 'bg-[#363E54]' : 'bg-[#2B3040] hover:bg-[#343B4F]'
               }`}
             >
               <img
                 src="/assets/icons/icon_bell.png"
                 alt="Notifications"
-                className="w-[14px] h-[16px] object-contain theme-invert-icon"
+                className="w-[13px] h-[15px] min-[340px]:w-[14px] min-[340px]:h-[16px] object-contain theme-invert-icon shrink-0"
               />
               {unreadNotifications > 0 && (
-                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#E64D3D] text-white text-[10px] font-bold flex items-center justify-center tabular-nums leading-none">
+                <span className="min-w-[16px] h-[16px] min-[340px]:min-w-[18px] min-[340px]:h-[18px] px-1 rounded-full bg-[#E64D3D] text-white text-[9px] min-[340px]:text-[10px] font-bold flex items-center justify-center tabular-nums leading-none">
                   {unreadNotifications}
                 </span>
               )}
@@ -637,19 +660,19 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
         <button
           onClick={onOpenDeposit}
-          className="h-[32px] px-3.5 rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[13px] font-bold cursor-pointer shrink-0"
+          className="h-[32px] px-2 min-[340px]:px-3.5 rounded-[5px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[11.5px] min-[340px]:text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
         >
-          Deposit
+          {t('deposit')}
         </button>
       </div>
 
       {/* WINDOWS / DESKTOP HEADER (>= 768px) — Exact 63px height, 15px 10px 10px bar padding, 38px controls */}
       <div className="hidden md:flex items-stretch h-full relative">
-        {/* Far-Left Hamburger aligned with 70px/74px sidebar */}
+        {/* Far-Left Hamburger aligned with 72px sidebar (60px centered nav) */}
         <button
           onClick={onToggleSidebar}
           aria-label="Open navigation menu"
-          className="w-[70px] xl:w-[72px] h-full pt-[5px] flex items-center justify-center text-[#9BA3BC] hover:text-white transition-colors shrink-0 cursor-pointer"
+          className="w-[72px] h-full pt-[5px] flex items-center justify-center text-[#9BA3BC] hover:text-white transition-colors shrink-0 cursor-pointer"
         >
           <Menu className="w-[21px] h-[21px] stroke-[1.8]" />
         </button>
@@ -666,14 +689,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <span className="text-[18px] font-black tracking-[0.04em] text-white whitespace-nowrap shrink-0 leading-none">
               QUOTEX
             </span>
-            <span className="inline-block w-[4px] h-[4px] rounded-full bg-[#4B5268] mx-[3px] shrink-0" />
-            <span className="text-[11px] font-bold tracking-[0.06em] text-[#687089] whitespace-nowrap shrink-0 leading-none">
+            <span className="hidden lg:inline-block w-[4px] h-[4px] rounded-full bg-[#4B5268] mx-[3px] shrink-0" />
+            <span className="hidden lg:inline text-[11px] font-bold tracking-[0.06em] text-[#687089] whitespace-nowrap shrink-0 leading-none">
               {t('webTradingPlatform')}
             </span>
           </div>
 
           {/* Right Action Cluster (38px height, exact Bell + Account + Deposit/Withdrawal sizing) */}
-          <div className="ml-auto flex items-center gap-[12px] h-[38px] shrink-0 z-10">
+          <div className="ml-auto flex items-center gap-2 lg:gap-[12px] h-[38px] shrink-0 z-10">
             {/* Notification Bell (66 x 38, bg #2B3040, padding 0 12px) */}
             <div className="relative" ref={desktopNotifRef}>
               <button
@@ -723,23 +746,37 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                   setNotificationsOpen(false);
                   setAccountDropdownOpen((v) => !v);
                 }}
-                className="h-[38px] min-w-[150px] py-[4px] px-[12px] rounded-[4px] bg-[#2B3040] hover:bg-[#343B4F] transition-colors flex items-center justify-between gap-[10px] cursor-pointer shrink-0"
+                className="h-[38px] min-w-[126px] lg:min-w-[150px] py-[4px] px-2.5 lg:px-[12px] rounded-[4px] bg-[#2B3040] hover:bg-[#343B4F] transition-colors flex items-center justify-between gap-2 lg:gap-[10px] cursor-pointer shrink-0"
               >
                 <div className="flex items-center gap-[9px] min-w-0">
-                  <img
-                    src={accountIconSrc}
-                    alt="Account"
-                    className="w-[19px] h-[19px] object-contain shrink-0"
-                  />
+                  {!balanceHidden && (
+                    <img
+                      src={accountIconSrc}
+                      alt="Account"
+                      className="w-[19px] h-[19px] object-contain shrink-0"
+                    />
+                  )}
                   <div className="flex flex-col items-start text-left leading-[1.15] min-w-0">
                     <span
-                      className={`text-[10px] font-bold tracking-[0.02em] uppercase whitespace-nowrap ${
-                        accountMode === 'live' ? 'text-[#0FAF59]' : 'text-[#F5A623]'
+                      className={`text-[10px] font-bold tracking-[0.03em] uppercase whitespace-nowrap ${
+                        balanceHidden
+                          ? 'text-[#73798B]'
+                          : accountMode === 'live'
+                          ? 'text-[#0FAF59]'
+                          : 'text-[#F5A623]'
                       }`}
                     >
-                      {accountMode === 'live' ? t('liveAccount') : t('demoAccount')}
+                      {balanceHidden
+                        ? '*******'
+                        : accountMode === 'live'
+                        ? t('liveAccount')
+                        : t('demoAccount')}
                     </span>
-                    <span className="text-[13.5px] font-bold text-white tabular-nums whitespace-nowrap mt-[1px]">
+                    <span
+                      className={`text-[13.5px] font-bold tabular-nums tracking-[0.02em] whitespace-nowrap mt-[1px] ${
+                        balanceHidden ? 'text-[#8C93A8]' : 'text-white'
+                      }`}
+                    >
                       {headerDisplayBalance}
                     </span>
                   </div>
@@ -780,10 +817,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </div>
 
             {/* Deposit + Withdrawal Group (194 x 38, 14px Roboto bold) */}
-            <div className="flex items-center gap-[8px] h-[38px] shrink-0">
+            <div className="flex items-center gap-1.5 lg:gap-[8px] h-[38px] shrink-0">
               <button
                 onClick={onOpenDeposit}
-                className="h-[38px] px-[14px] rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[14px] font-bold leading-[18px] flex items-center gap-[6px] cursor-pointer whitespace-nowrap shrink-0"
+                className="h-[38px] px-2.5 lg:px-[14px] rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[13px] lg:text-[14px] font-bold leading-[18px] flex items-center gap-[6px] cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Plus className="w-[14px] h-[14px] stroke-[2.6] shrink-0" />
                 <span className="leading-[18px]">{t('deposit')}</span>
@@ -791,7 +828,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
               <button
                 onClick={onOpenWithdrawal}
-                className="h-[38px] px-[14px] rounded-[4px] bg-[#3A4155] hover:bg-[#464F68] active:scale-[0.98] transition-all text-white text-[14px] font-bold leading-[18px] flex items-center justify-center cursor-pointer whitespace-nowrap shrink-0"
+                className="h-[38px] px-2.5 lg:px-[14px] rounded-[4px] bg-[#3A4155] hover:bg-[#464F68] active:scale-[0.98] transition-all text-white text-[13px] lg:text-[14px] font-bold leading-[18px] flex items-center justify-center cursor-pointer whitespace-nowrap shrink-0"
               >
                 <span className="leading-[18px]">{t('withdrawal')}</span>
               </button>

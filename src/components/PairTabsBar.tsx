@@ -8,15 +8,23 @@ interface PairTabsBarProps {
   allPairs: AssetPair[];
   activePairId: string;
   favoriteIds: string[];
+  pinnedPairIds?: string[];
   openTrades?: TradeOrder[];
   pairLivePrices?: Record<string, number>;
   currencySymbol?: string;
   utcNowMs?: number;
   onToggleFavorite: (pairId: string) => void;
+  onTogglePin?: (pairId: string) => void;
   onSelectPair: (pairId: string) => void;
   onCloseTab: (pairId: string) => void;
   onAddTab: (pair: AssetPair) => void;
+  onReplaceTab?: (oldPairId: string, newPair: AssetPair) => void;
 }
+
+type PickerAnchorState =
+  | null
+  | { mode: 'add'; leftPx: number }
+  | { mode: 'replace'; tabPairId: string; leftPx: number };
 
 function formatTabAmount(val: number): string {
   const abs = Math.abs(val);
@@ -32,68 +40,83 @@ export const PairTabsBar: React.FC<PairTabsBarProps> = ({
   allPairs,
   activePairId,
   favoriteIds,
+  pinnedPairIds = [],
   openTrades = [],
   pairLivePrices = {},
   currencySymbol = '$',
   utcNowMs,
   onToggleFavorite,
+  onTogglePin,
   onSelectPair,
   onCloseTab,
   onAddTab,
+  onReplaceTab,
 }) => {
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement>(null);
+  const [pickerAnchor, setPickerAnchor] = useState<PickerAnchorState>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
-        setPickerOpen(false);
+      const target = e.target as Node;
+      if (
+        dropdownRef.current?.contains(target) ||
+        (target instanceof Element && target.closest('[data-pair-picker-trigger="true"]'))
+      ) {
+        return;
       }
+      setPickerAnchor(null);
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
   const nowMs = utcNowMs ?? Date.now();
+  const isAddOpen = pickerAnchor?.mode === 'add';
+
+  const computeLeftOffset = (anchorEl: HTMLElement | null): number => {
+    const barRect = barRef.current?.getBoundingClientRect();
+    if (!barRect || !anchorEl) return 4;
+    const elRect = anchorEl.getBoundingClientRect();
+    const rawLeft = elRect.left - barRect.left;
+    const panelMaxW = Math.min(558, Math.max(280, barRect.width - 16));
+    const maxLeft = Math.max(4, barRect.width - panelMaxW - 8);
+    return Math.max(4, Math.min(maxLeft, Math.round(rawLeft)));
+  };
 
   return (
-    <div className="hidden md:flex md:absolute md:top-0 md:left-0 md:right-0 h-[60px] items-center pointer-events-none z-30 font-['Roboto',Arial,Helvetica,sans-serif]">
+    <div
+      ref={barRef}
+      className="hidden md:flex md:absolute md:top-0 md:left-0 md:right-0 h-[60px] items-center pointer-events-none z-30 font-['Roboto',Arial,Helvetica,sans-serif]"
+    >
       {/* Blue '+' / '×' Add Asset Button aligned above the 42px left sentiment column */}
-      <div className="w-[42px] h-full flex items-center justify-center shrink-0 pointer-events-auto relative" ref={pickerRef}>
+      <div className="w-[42px] h-full flex items-center justify-center shrink-0 pointer-events-auto relative">
         <button
-          onClick={() => setPickerOpen((v) => !v)}
-          aria-label={pickerOpen ? 'Close trade pair selector' : 'Select trade pair'}
+          type="button"
+          data-pair-picker-trigger="true"
+          onClick={() =>
+            setPickerAnchor((prev) =>
+              prev?.mode === 'add' ? null : { mode: 'add', leftPx: 4 }
+            )
+          }
+          aria-label={isAddOpen ? 'Close trade pair selector' : 'Select trade pair'}
           className="w-[36px] h-[38px] rounded-[6px] bg-[#026FD3] hover:bg-[#1380E6] active:scale-[0.97] transition-all flex items-center justify-center text-white cursor-pointer shadow-sm"
         >
-          {pickerOpen ? (
+          {isAddOpen ? (
             <X className="w-[17px] h-[17px] stroke-[2.6]" />
           ) : (
             <Plus className="w-[19px] h-[19px] stroke-[2.5]" />
           )}
         </button>
-
-        {pickerOpen && (
-          <div className="absolute left-[4px] top-[54px] z-50">
-            <SelectPairPanel
-              allPairs={allPairs}
-              openTabIds={openTabs.map((p) => p.id)}
-              activePairId={activePairId}
-              favoriteIds={favoriteIds}
-              onToggleFavorite={onToggleFavorite}
-              onSelectPair={(pair) => {
-                onAddTab(pair);
-                setPickerOpen(false);
-              }}
-              onClose={() => setPickerOpen(false)}
-            />
-          </div>
-        )}
       </div>
 
       {/* Scrollable Tabs List (div.OK1xf — exact 60px height, 14px tab gap) */}
       <div className="flex-1 h-[60px] flex items-center gap-[14px] overflow-x-auto no-scrollbar pl-[6px] pr-3">
         {openTabs.map((pair) => {
           const isActive = pair.id === activePairId;
+          const isPinned = pinnedPairIds.includes(pair.id);
+          const isThisTabDropdownOpen =
+            pickerAnchor?.mode === 'replace' && pickerAnchor.tabPairId === pair.id;
           const pairOpenTrades = openTrades.filter(
             (tr) => tr.pairId === pair.id && tr.status === 'open'
           );
@@ -134,16 +157,17 @@ export const PairTabsBar: React.FC<PairTabsBarProps> = ({
           return (
             <div
               key={pair.id}
+              data-pair-tab-card="true"
               onClick={() => onSelectPair(pair.id)}
-              className={`group pointer-events-auto relative h-[42px] min-w-[164px] pt-[5px] pr-[14px] pb-[5px] pl-[11px] rounded-[6px] flex items-center gap-[8px] shrink-0 cursor-pointer transition-colors ${
+              className={`group pointer-events-auto relative h-[42px] min-w-[183px] pt-[5px] pr-[14px] pb-[5px] pl-[11px] rounded-[6px] flex items-center gap-[8px] shrink-0 cursor-pointer transition-colors ${
                 isActive
                   ? 'bg-[#000000] text-white'
-                  : 'pair-tab-inactive bg-[#24293B]/85 hover:bg-[#2C3247]/95 border border-[#363E54]/70 text-white'
+                  : 'pair-tab-inactive bg-[#2B3040] hover:bg-[#32384B] border border-[#353A4D] text-white'
               }`}
             >
               {/* Left-edge vertical trade progress indicator */}
               {hasOpenTrade && (
-                <div className="absolute left-0 top-0 bottom-0 w-[3px] rounded-l-[6px] overflow-hidden bg-[#4B5368]/75 pointer-events-none">
+                <div className="absolute left-0 top-0 bottom-0 w-[3px] rounded-l-[6px] overflow-hidden bg-[#4B5368] pointer-events-none">
                   <div
                     className={`absolute left-0 right-0 bottom-0 transition-all duration-300 ${
                       isProfit
@@ -200,30 +224,114 @@ export const PairTabsBar: React.FC<PairTabsBarProps> = ({
                 )}
               </div>
 
-              {isActive && (
-                <ChevronDown className="w-[14px] h-[14px] text-white/90 ml-1 shrink-0" />
-              )}
+              <button
+                type="button"
+                data-pair-picker-trigger="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const tabEl = e.currentTarget.closest('[data-pair-tab-card="true"]') as HTMLElement | null;
+                  const anchorTarget = tabEl ?? e.currentTarget.parentElement;
+                  setPickerAnchor((prev) =>
+                    prev?.mode === 'replace' && prev.tabPairId === pair.id
+                      ? null
+                      : {
+                          mode: 'replace',
+                          tabPairId: pair.id,
+                          leftPx: computeLeftOffset(anchorTarget),
+                        }
+                  );
+                }}
+                aria-label={`Change pair for ${pair.symbol}`}
+                title="Change trade pair"
+                className="w-[18px] h-[20px] rounded-[4px] hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                <ChevronDown
+                  className={`w-[14px] h-[14px] text-white/90 transition-transform ${
+                    isThisTabDropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
 
               {openTabs.length > 1 && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (
+                      pickerAnchor?.mode === 'replace' &&
+                      pickerAnchor.tabPairId === pair.id
+                    ) {
+                      setPickerAnchor(null);
+                    }
                     onCloseTab(pair.id);
                   }}
                   aria-label={`Close ${pair.symbol}`}
                   title={`Remove ${pair.symbol}`}
-                  className={`absolute -top-[6px] -right-[6px] w-[16px] h-[16px] rounded-full bg-[#2B3040] border border-[#3E465E] hover:bg-[#E54B4B] hover:border-[#E54B4B] text-white flex items-center justify-center transition-all cursor-pointer z-10 ${
+                  className={`absolute -top-[6px] -right-[7px] w-[18px] h-[18px] rounded-full bg-[#2B3040] border border-[#444C63] hover:bg-[#E54B4B] hover:border-[#E54B4B] text-white flex items-center justify-center transition-all cursor-pointer z-10 shadow-sm ${
                     isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                   }`}
                 >
-                  <X className="w-2.5 h-2.5 stroke-[2.5]" />
+                  <X className="w-[10px] h-[10px] stroke-[2.8]" />
+                </button>
+              )}
+
+              {onTogglePin && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTogglePin(pair.id);
+                  }}
+                  aria-label={isPinned ? `Unpin ${pair.symbol}` : `Pin ${pair.symbol}`}
+                  title={isPinned ? `Unpin ${pair.symbol}` : `Pin ${pair.symbol}`}
+                  className={`absolute top-[15px] -right-[7px] w-[18px] h-[18px] rounded-full border text-white flex items-center justify-center transition-all cursor-pointer z-10 shadow-sm ${
+                    isPinned
+                      ? 'bg-[#026FD3] border-[#3DB1FF] opacity-100'
+                      : 'bg-[#363D52] border-[#4D5670] hover:bg-[#026FD3] hover:border-[#026FD3] opacity-0 group-hover:opacity-100'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    className="w-[9.5px] h-[9.5px] block"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M9.828.722a.5.5 0 0 1 .354.146l4.95 4.95a.5.5 0 0 1 0 .707c-.48.48-1.072.588-1.503.588-.177 0-.335-.018-.46-.039l-3.134 3.134a6 6 0 0 1 .16 1.013c.046.702-.032 1.687-.72 2.375a.5.5 0 0 1-.707 0l-2.829-2.828-3.182 3.182c-.195.195-1.219.902-1.414.707s.512-1.22.707-1.414l3.182-3.182-2.828-2.829a.5.5 0 0 1 0-.707c.688-.688 1.673-.767 2.375-.72a6 6 0 0 1 1.013.16l3.134-3.133a3 3 0 0 1-.04-.461c0-.43.108-1.022.589-1.503a.5.5 0 0 1 .353-.146" />
+                  </svg>
                 </button>
               )}
             </div>
           );
         })}
       </div>
+
+      {/* Anchored All-Pairs Dropdown (works from '+' button AND every pair tab's arrow) */}
+      {pickerAnchor && (
+        <div
+          ref={dropdownRef}
+          style={{ left: `${pickerAnchor.leftPx}px` }}
+          className="modal-pop-120fps pointer-events-auto absolute top-[54px] z-50"
+        >
+          <SelectPairPanel
+            allPairs={allPairs}
+            openTabIds={openTabs.map((p) => p.id)}
+            activePairId={
+              pickerAnchor.mode === 'replace' ? pickerAnchor.tabPairId : activePairId
+            }
+            favoriteIds={favoriteIds}
+            onToggleFavorite={onToggleFavorite}
+            onSelectPair={(selectedPair) => {
+              if (pickerAnchor.mode === 'replace' && onReplaceTab) {
+                onReplaceTab(pickerAnchor.tabPairId, selectedPair);
+              } else {
+                onAddTab(selectedPair);
+              }
+              setPickerAnchor(null);
+            }}
+            onClose={() => setPickerAnchor(null)}
+          />
+        </div>
+      )}
     </div>
   );
 };

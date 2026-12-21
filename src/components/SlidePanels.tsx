@@ -9,11 +9,15 @@ import {
   Info,
   ArrowUp,
   ArrowDown,
+  Settings,
+  LogOut,
+  MessageSquare,
 } from 'lucide-react';
 import { AssetPair, TradeOrder } from '../types/trading';
 import {
   AutoSignalItem,
   LeaderboardTrader,
+  formatLeaderboardPosition,
   getAutoSignalsAtTime,
   getDailyLeaderboardCycle,
   getDemoLeaderboardForCycle,
@@ -22,14 +26,19 @@ import {
 import { getLeaderboardFlagIcon } from '../data/countryFlags';
 import type { PublicLeaderboardOverride } from '../firebase';
 import { useSettings, formatTzHm } from '../context/SettingsContext';
+import { MobileBottomNav, MobileNavKey } from './MobileBottomNav';
 
 interface SupportSlidePanelProps {
   onClose: () => void;
+  onMobileNavSelect?: (key: MobileNavKey) => void;
 }
 
 type SupportSubView = 'menu' | 'faq' | 'tutorials' | 'ticket';
 
-export const SupportSlidePanel: React.FC<SupportSlidePanelProps> = ({ onClose }) => {
+export const SupportSlidePanel: React.FC<SupportSlidePanelProps> = ({
+  onClose,
+  onMobileNavSelect,
+}) => {
   const [subView, setSubView] = useState<SupportSubView>('menu');
   const [topic, setTopic] = useState('Trading & Chart Execution');
   const [subject, setSubject] = useState('');
@@ -60,7 +69,7 @@ export const SupportSlidePanel: React.FC<SupportSlidePanelProps> = ({ onClose })
   };
 
   return (
-    <div className="fixed md:static inset-y-[46px] left-0 md:inset-auto w-[282px] sm:w-[292px] h-[calc(100vh-46px)] md:h-full bg-[#212534] border-r border-[#2C3144] flex flex-col justify-between shrink-0 z-30 shadow-2xl select-none">
+    <div className="slide-panel-120fps fixed md:static inset-0 md:inset-auto w-full md:w-[292px] h-full bg-[#1C1F2D] md:bg-[#212534] md:border-r md:border-[#2C3144] flex flex-col justify-between shrink-0 z-40 md:z-30 shadow-2xl select-none">
       {/* Header */}
       <div className="px-5 pt-4 pb-3 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
@@ -77,7 +86,7 @@ export const SupportSlidePanel: React.FC<SupportSlidePanelProps> = ({ onClose })
               <ArrowLeft className="w-4 h-4" />
             </button>
           )}
-          <h2 className="text-[17px] font-bold text-white">
+          <h2 className="text-[22px] md:text-[17px] font-bold text-white leading-tight">
             {subView === 'menu'
               ? t('helpTitle')
               : subView === 'faq'
@@ -91,81 +100,85 @@ export const SupportSlidePanel: React.FC<SupportSlidePanelProps> = ({ onClose })
           type="button"
           onClick={onClose}
           aria-label="Close Help panel"
-          className="text-[#7D859F] hover:text-white cursor-pointer"
+          className="text-[#7D859F] hover:text-white cursor-pointer p-1 -mr-1"
         >
-          <X className="w-4 h-4" />
+          <X className="w-5 h-5 md:w-4 md:h-4" />
         </button>
       </div>
 
-      {/* Main Menu */}
+      {/* Main Menu — exact vertical rhythm matching IMG_0291_615a7471.PNG on mobile */}
       {subView === 'menu' && (
         <>
-          <div className="flex-1 flex flex-col justify-start px-5 overflow-y-auto dark-scroll">
+          <div className="flex-1 flex flex-col justify-evenly md:justify-start px-7 md:px-5 overflow-y-auto dark-scroll">
             <button
               type="button"
               onClick={() => setSubView('faq')}
-              className="py-7 flex flex-col items-center text-center gap-2.5 border-b border-[#2E3448] hover:bg-[#252A3C]/50 rounded-t-[6px] transition-colors cursor-pointer"
+              className="py-8 md:py-7 flex flex-col items-center text-center gap-3 md:gap-2.5 border-b border-[#3A4052] md:border-[#2E3448] hover:bg-[#252A3C]/40 transition-colors cursor-pointer"
             >
               <img
                 src="/assets/icons/help_faq.png"
                 alt="FAQ"
-                className="w-[30px] h-[30px] object-contain"
+                className="w-[34px] h-[34px] md:w-[30px] md:h-[30px] object-contain"
               />
               <div>
-                <div className="text-[14px] font-bold text-white">FAQ</div>
-                <div className="text-[11.5px] text-[#78809B] mt-0.5">Open the database</div>
+                <div className="text-[18px] md:text-[14px] font-bold text-white">FAQ</div>
+                <div className="text-[14px] md:text-[11.5px] text-[#6E768E] md:text-[#78809B] mt-1 md:mt-0.5">
+                  Open the database
+                </div>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setSubView('tutorials')}
-              className="py-7 flex flex-col items-center text-center gap-2.5 border-b border-[#2E3448] hover:bg-[#252A3C]/50 transition-colors cursor-pointer"
+              className="py-8 md:py-7 flex flex-col items-center text-center gap-3 md:gap-2.5 border-b border-[#3A4052] md:border-[#2E3448] hover:bg-[#252A3C]/40 transition-colors cursor-pointer"
             >
               <img
                 src="/assets/icons/help_tutorials.png"
                 alt="Tutorials"
-                className="w-[33px] h-[29px] object-contain"
+                className="w-[36px] h-[32px] md:w-[33px] md:h-[29px] object-contain"
               />
               <div>
-                <div className="text-[14px] font-bold text-white">Tutorials</div>
-                <div className="text-[11.5px] text-[#78809B] mt-0.5">Use the hints</div>
+                <div className="text-[18px] md:text-[14px] font-bold text-white">Tutorials</div>
+                <div className="text-[14px] md:text-[11.5px] text-[#6E768E] md:text-[#78809B] mt-1 md:mt-0.5">
+                  Use the hints
+                </div>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setSubView('ticket')}
-              className="py-7 flex flex-col items-center text-center gap-2.5 hover:bg-[#252A3C]/50 rounded-b-[6px] transition-colors cursor-pointer"
+              className="py-8 md:py-7 flex flex-col items-center text-center gap-3 md:gap-2.5 hover:bg-[#252A3C]/40 transition-colors cursor-pointer"
             >
               <img
                 src="/assets/icons/help_support.png"
                 alt="Support"
-                className="w-[29px] h-[33px] object-contain"
+                className="w-[32px] h-[36px] md:w-[29px] md:h-[33px] object-contain"
               />
               <div>
-                <div className="text-[14px] font-bold text-white">Support</div>
-                <div className="text-[11.5px] text-[#78809B] mt-0.5">Submit a ticket</div>
+                <div className="text-[18px] md:text-[14px] font-bold text-white">Support</div>
+                <div className="text-[14px] md:text-[11.5px] text-[#6E768E] md:text-[#78809B] mt-1 md:mt-0.5">
+                  Submit a ticket
+                </div>
               </div>
             </button>
           </div>
 
-          <div className="p-4 shrink-0">
-            <div className="bg-[#272C3F] rounded-[6px] p-4 flex flex-col items-center text-center">
+          <div className="px-6 pb-5 pt-2 md:p-4 shrink-0">
+            <div className="bg-[#202433] md:bg-[#272C3F] rounded-[8px] md:rounded-[6px] px-5 py-6 md:p-4 flex flex-col items-center text-center">
               <img
                 src="/assets/icons/help_contact_badge.png"
                 alt="Contact support"
-                className="w-[28px] h-[28px] object-contain mb-2.5"
+                className="w-[34px] h-[34px] md:w-[28px] md:h-[28px] object-contain mb-3 md:mb-2.5"
               />
-              <div className="text-[12px] font-semibold text-[#D6DBE8] leading-snug">
-                Didn&apos;t find an answer to
-                <br />
-                your question?
+              <div className="text-[14px] md:text-[12px] font-medium md:font-semibold text-[#D6DBE8] leading-snug">
+                Didn&apos;t find an answer to your question?
               </div>
               <button
                 type="button"
                 onClick={() => setSubView('ticket')}
-                className="mt-1.5 text-[12px] font-bold text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer"
+                className="mt-1.5 text-[14px] md:text-[12px] font-bold text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer"
               >
                 Contact support
               </button>
@@ -326,6 +339,14 @@ export const SupportSlidePanel: React.FC<SupportSlidePanelProps> = ({ onClose })
           )}
         </div>
       )}
+
+      {onMobileNavSelect && (
+        <MobileBottomNav
+          activeSection="help"
+          helpOpen
+          onSelect={onMobileNavSelect}
+        />
+      )}
     </div>
   );
 };
@@ -346,6 +367,15 @@ interface MoreSlidePanelProps {
   leaderboardRefreshNonce?: number;
   onClose: () => void;
   onOpenAnalytics: () => void;
+  onOpenMarket?: () => void;
+  onOpenDeposit?: () => void;
+  onOpenWithdrawal?: () => void;
+  onOpenPayments?: () => void;
+  onOpenTrades?: () => void;
+  onOpenSettings?: () => void;
+  onOpenLogout?: () => void;
+  onOpenJoinUs?: () => void;
+  onMobileNavSelect?: (key: MobileNavKey) => void;
   onExecuteSignal: (signal: AutoSignalItem) => void;
 }
 
@@ -374,6 +404,15 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
   leaderboardRefreshNonce = 0,
   onClose,
   onOpenAnalytics,
+  onOpenMarket,
+  onOpenDeposit,
+  onOpenWithdrawal,
+  onOpenPayments,
+  onOpenTrades,
+  onOpenSettings,
+  onOpenLogout,
+  onOpenJoinUs,
+  onMobileNavSelect,
   onExecuteSignal,
 }) => {
   const { settings, t } = useSettings();
@@ -397,21 +436,37 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
   const overrideCutoffMs = Math.max(cycleInfo.cycleStartMs, globalRefreshAtMs);
   const effectiveCycleSeed = cycleInfo.cycleIndex + leaderboardRefreshNonce * 17;
 
+  const TWO_HOURS_MS = 7_200_000;
+  const lbTickBucket = Math.floor(Math.max(0, utcNowMs - overrideCutoffMs) / TWO_HOURS_MS);
   const demoTraders = useMemo(
-    () => getDemoLeaderboardForCycle(effectiveCycleSeed),
-    [effectiveCycleSeed]
+    () =>
+      getDemoLeaderboardForCycle(effectiveCycleSeed, {
+        utcNowMs: overrideCutoffMs + lbTickBucket * TWO_HOURS_MS,
+        cycleStartMs: cycleInfo.cycleStartMs,
+        cycleEndMs: cycleInfo.cycleEndMs,
+        anchorMs: overrideCutoffMs,
+      }),
+    [effectiveCycleSeed, lbTickBucket, cycleInfo.cycleStartMs, cycleInfo.cycleEndMs, overrideCutoffMs]
   );
 
   const userLiveStats = useMemo(() => {
     const settled = liveCycleTrades.filter(
       (t) =>
+        (t.accountMode ?? 'live') === 'live' &&
         (t.status === 'won' || t.status === 'lost') &&
         t.expiryTime >= userTradeCutoffMs &&
         t.expiryTime < cycleInfo.cycleEndMs
     );
 
-    const tradesPnl = settled.reduce((sum, t) => sum + (t.profit ?? 0), 0);
-    const netProfit = settled.length > 0 ? Number(tradesPnl.toFixed(2)) : 0;
+    const profitTotal = settled.reduce(
+      (sum, t) => ((t.profit ?? 0) > 0 ? sum + (t.profit ?? 0) : sum),
+      0
+    );
+    const lossTotal = settled.reduce(
+      (sum, t) => ((t.profit ?? 0) < 0 ? sum + Math.abs(t.profit ?? 0) : sum),
+      0
+    );
+    const netProfit = settled.length > 0 ? Number((profitTotal - lossTotal).toFixed(2)) : 0;
     const profitableCount = settled.filter((t) => (t.profit ?? 0) > 0).length;
     const avgProfit =
       settled.length > 0 ? Number((netProfit / settled.length).toFixed(2)) : 0;
@@ -471,6 +526,43 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
     userLiveStats,
   ]);
 
+  const liveInspectedTrader = useMemo(() => {
+    if (!inspectedTrader) return null;
+    if (inspectedTrader.isCurrentUser) {
+      const meInList = rankedList.find((r) => r.isCurrentUser);
+      return (
+        meInList ?? {
+          ...inspectedTrader,
+          rank: userRank ?? 0,
+          name: userDisplayName,
+          country: userDisplayCountry,
+          flagIcon: getLeaderboardFlagIcon(userDisplayCountry),
+          avatarIcon: userDisplayAvatar,
+          profit: userDisplayProfit,
+          tradesCount: userLiveStats.tradesCount,
+          profitableTrades: userLiveStats.profitableTrades,
+          avgProfit: userLiveStats.avgProfit,
+          minTrade: userLiveStats.minTrade,
+          maxTrade: userLiveStats.maxTrade,
+        }
+      );
+    }
+    return (
+      rankedList.find(
+        (r) => !r.isCurrentUser && r.name === inspectedTrader.name && r.country === inspectedTrader.country
+      ) ?? inspectedTrader
+    );
+  }, [
+    inspectedTrader,
+    rankedList,
+    userRank,
+    userDisplayName,
+    userDisplayCountry,
+    userDisplayAvatar,
+    userDisplayProfit,
+    userLiveStats,
+  ]);
+
   const activeSignals = useMemo(
     () => getAutoSignalsAtTime(utcNowMs, allPairs),
     [Math.floor(utcNowMs / 1000), allPairs]
@@ -487,49 +579,129 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
   };
 
   return (
-    <div className="fixed md:static inset-y-[46px] left-0 md:inset-auto w-[268px] sm:w-[280px] h-[calc(100vh-46px)] md:h-full bg-[#1E2231] border-r border-[#2C3144] flex flex-col shrink-0 z-30 shadow-2xl select-none relative">
-      {/* MENU VIEW (More -> Analytics / TOP / Signals) */}
+    <div className="slide-panel-120fps fixed md:relative inset-0 md:inset-auto w-full md:w-[280px] h-full bg-[#1C1F2D] flex flex-col shrink-0 z-40 md:z-30 shadow-2xl md:shadow-none select-none">
+      {/* MENU VIEW — Desktop shows Analytics/TOP/Signals; Mobile matches IMG_0292_0d74e400.PNG */}
       {subMode === 'menu' && (
         <>
-          <div className="px-4 pt-4 pb-3 flex items-center justify-between">
-            <h2 className="text-[17px] font-bold text-white">{t('moreTitle')}</h2>
+          <div className="px-4 md:px-4 pt-4 pb-3 flex items-center justify-between shrink-0">
+            <h2 className="text-[22px] md:text-[17px] font-bold text-white leading-tight">
+              {t('moreTitle')}
+            </h2>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close More panel"
-              className="text-[#7D859F] hover:text-white cursor-pointer"
+              className="text-[#7D859F] hover:text-white cursor-pointer p-1 -mr-1"
             >
-              <X className="w-4 h-4" />
+              <X className="w-5 h-5 md:w-4 md:h-4" />
             </button>
           </div>
 
-          <div className="px-4 flex flex-col gap-3">
-            {[
-              { id: 'analytics', label: t('analyticsTitle'), icon: '/assets/icons/more_analytics.png' },
-              { id: 'top', label: t('topTitle'), icon: '/assets/icons/more_top.png' },
-              { id: 'signals', label: t('signalsTitle'), icon: '/assets/icons/more_signals.png' },
-            ].map((item) => (
+          <div className="flex-1 overflow-y-auto dark-scroll px-4 pb-4 flex flex-col">
+            {/* Cards: Market (mobile only, blue badge 4), Analytics, TOP, Signals */}
+            <div className="flex flex-col gap-2.5 md:gap-3">
               <button
-                key={item.id}
                 type="button"
-                onClick={() => {
-                  if (item.id === 'analytics') onOpenAnalytics();
-                  else if (item.id === 'top') setSubMode('leaderboard');
-                  else if (item.id === 'signals') setSubMode('signals');
-                }}
-                className="w-full h-[56px] px-4 rounded-[6px] bg-[#282D3E] hover:bg-[#31384D] transition-colors flex items-center justify-between cursor-pointer group"
+                onClick={() => onOpenMarket?.()}
+                className="flex md:hidden w-full h-[54px] px-4 rounded-[6px] bg-[#252938] hover:bg-[#2E3346] transition-colors items-center justify-between cursor-pointer group"
               >
                 <div className="flex items-center gap-3.5">
                   <img
-                    src={item.icon}
-                    alt={item.label}
-                    className="w-[32px] h-[20px] object-contain shrink-0"
+                    src="/assets/icons/icon_market.png"
+                    alt="Market"
+                    className="w-[22px] h-[22px] object-contain shrink-0 theme-invert-icon"
                   />
-                  <span className="text-[13.5px] font-bold text-white">{item.label}</span>
+                  <span className="text-[15.5px] font-bold text-white">{t('navMarket')}</span>
                 </div>
-                <ChevronRight className="w-4 h-4 text-[#8E96B0] group-hover:text-white transition-colors shrink-0" />
+                <div className="flex items-center gap-3">
+                  <span className="w-[20px] h-[20px] rounded-full bg-[#0095FF] text-white text-[11px] font-bold flex items-center justify-center leading-none">
+                    4
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-[#B6BED4] shrink-0" />
+                </div>
               </button>
-            ))}
+
+              {[
+                { id: 'analytics', label: t('analyticsTitle'), icon: '/assets/icons/more_analytics.png' },
+                { id: 'top', label: t('topTitle'), icon: '/assets/icons/more_top.png' },
+                { id: 'signals', label: t('signalsTitle'), icon: '/assets/icons/more_signals.png' },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (item.id === 'analytics') onOpenAnalytics();
+                    else if (item.id === 'top') setSubMode('leaderboard');
+                    else if (item.id === 'signals') setSubMode('signals');
+                  }}
+                  className="w-full h-[54px] md:h-[56px] px-4 rounded-[6px] bg-[#252938] md:bg-[#282D3E] hover:bg-[#2E3346] md:hover:bg-[#31384D] transition-colors flex items-center justify-between cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <img
+                      src={item.icon}
+                      alt={item.label}
+                      className="w-[24px] md:w-[32px] h-[20px] object-contain shrink-0"
+                    />
+                    <span className="text-[15.5px] md:text-[13.5px] font-bold text-white">
+                      {item.label}
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#B6BED4] md:text-[#8E96B0] group-hover:text-white transition-colors shrink-0" />
+                </button>
+              ))}
+            </div>
+
+            {/* Mobile Extra Links matching IMG_0292_0d74e400.PNG */}
+            <div className="flex md:hidden flex-col mt-3">
+              {(
+                [
+                  [t('deposit'), onOpenDeposit],
+                  [t('withdrawal'), onOpenWithdrawal],
+                  [t('payments'), onOpenPayments],
+                  [t('trades'), onOpenTrades],
+                ] as const
+              ).map(([label, handler]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => handler?.()}
+                  className="w-full text-left px-3 py-3 text-[15.5px] font-medium text-white hover:bg-[#252938]/50 rounded-[5px] transition-colors cursor-pointer"
+                >
+                  {label}
+                </button>
+              ))}
+
+              <div className="border-t border-[#2E3346] my-2" />
+
+              <div className="flex items-center justify-between px-3 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => onOpenSettings?.()}
+                  className="flex items-center gap-2.5 text-[#0095FF] hover:text-[#3DB1FF] text-[15.5px] font-medium cursor-pointer"
+                >
+                  <Settings className="w-[20px] h-[20px]" />
+                  <span>{t('settingsTitle')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenLogout?.()}
+                  className="flex items-center gap-2 text-[#E05246] hover:text-[#FF6E62] text-[15.5px] font-medium cursor-pointer"
+                >
+                  <LogOut className="w-[18px] h-[18px]" />
+                  <span>{t('logout')}</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onOpenJoinUs?.()}
+                className="mt-3 w-full h-[46px] rounded-[6px] bg-[#1E2D45] hover:bg-[#253755] transition-colors flex items-center justify-center gap-2.5 cursor-pointer"
+              >
+                <MessageSquare className="w-[18px] h-[18px] text-[#0095FF]" />
+                <span className="text-[15.5px] font-bold text-white">Join Us</span>
+              </button>
+            </div>
           </div>
         </>
       )}
@@ -573,30 +745,29 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
           {/* Current User Summary Card */}
           <div className="px-3.5 pb-2 shrink-0">
             <div
-              onClick={() => {
+              onMouseEnter={() => {
                 const meInList = rankedList.find((r) => r.isCurrentUser);
-                setInspectedTrader((prev) =>
-                  prev?.isCurrentUser
-                    ? null
-                    : meInList ?? {
-                        rank: userRank ?? 0,
-                        name: userDisplayName,
-                        country: userDisplayCountry,
-                        flagIcon: getLeaderboardFlagIcon(userDisplayCountry),
-                        avatarIcon: userDisplayAvatar,
-                        profit: userDisplayProfit,
-                        tradesCount: userLiveStats.tradesCount,
-                        profitableTrades: userLiveStats.profitableTrades,
-                        avgProfit: userLiveStats.avgProfit,
-                        minTrade: userLiveStats.minTrade,
-                        maxTrade: userLiveStats.maxTrade,
-                        isCurrentUser: true,
-                      }
+                setInspectedTrader(
+                  meInList ?? {
+                    rank: userRank ?? 0,
+                    name: userDisplayName,
+                    country: userDisplayCountry,
+                    flagIcon: getLeaderboardFlagIcon(userDisplayCountry),
+                    avatarIcon: userDisplayAvatar,
+                    profit: userDisplayProfit,
+                    tradesCount: userLiveStats.tradesCount,
+                    profitableTrades: userLiveStats.profitableTrades,
+                    avgProfit: userLiveStats.avgProfit,
+                    minTrade: userLiveStats.minTrade,
+                    maxTrade: userLiveStats.maxTrade,
+                    isCurrentUser: true,
+                  }
                 );
               }}
-              className="rounded-[6px] bg-[#252A3C] border border-[#2F364C] hover:border-[#3D4663] px-3 py-2.5 cursor-pointer transition-colors"
+              onMouseLeave={() => setInspectedTrader(null)}
+              className="rounded-[6px] bg-[#282A38] hover:bg-[#2E3141] px-3 py-2.5 cursor-pointer transition-colors"
             >
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#31384D] relative">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#3D404E] relative">
                 <div className="flex items-center gap-2 min-w-0">
                   <img
                     src={getLeaderboardFlagIcon(userDisplayCountry)}
@@ -608,7 +779,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   </span>
                 </div>
                 <span
-                  className={`text-[12px] font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                  className={`font-['Roboto',sans-serif] text-[12px] font-bold tabular-nums tracking-[0.01em] whitespace-nowrap shrink-0 ${
                     userDisplayProfit < 0 ? 'text-[#EC5543]' : 'text-[#0FAF59]'
                   }`}
                 >
@@ -623,8 +794,8 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
               <div className="pt-2 flex items-center justify-start text-[10.5px]">
                 <div>
                   <span className="text-[#8E96B0] font-medium">Your position:</span>
-                  <span className="font-bold text-white tabular-nums ml-1.5">
-                    {userRank !== null ? userRank.toLocaleString('en-US') : '-'}
+                  <span className="font-['Roboto',sans-serif] font-bold text-white tabular-nums ml-1.5">
+                    {formatLeaderboardPosition(userRank)}
                   </span>
                 </div>
               </div>
@@ -634,7 +805,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
             <button
               type="button"
               onClick={() => setShowRatingInfo((v) => !v)}
-              className="mt-2 w-full h-[36px] rounded-[5px] bg-[#1C273F] hover:bg-[#212F4C] border border-[#263554] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="mt-2 w-full h-[36px] rounded-[5px] bg-[#19273E] hover:bg-[#1E2E4A] flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <img
                 src="/assets/icons/more/lb_gift_box.png"
@@ -647,28 +818,28 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
             </button>
 
             {showRatingInfo && (
-              <div className="mt-2 p-2.5 rounded-[5px] bg-[#182033] border border-[#2A3B5C] text-[10px] text-[#B6BED4] leading-relaxed">
-                Leaderboard ranks top 20 daily traders and refreshes automatically every morning at
-                06:00 AM. Demo Account trades do not affect your leaderboard balance. Click any
-                trader to inspect their stats.
+              <div className="mt-2 p-2.5 rounded-[5px] bg-[#19273E] text-[10px] text-[#B6BED4] leading-relaxed">
+                Leaderboard ranks top 20 daily traders by Live Balance net profit only and
+                refreshes automatically every morning at 06:00 AM. Losses subtract from your daily
+                profit, and Demo Account trades never count.
               </div>
             )}
           </div>
 
-          {/* Leaderboard Top 20 Rows (247px x 44px exact row geometry) */}
-          <div className="flex-1 overflow-y-auto dark-scroll px-3 pr-1.5 pb-3">
+          {/* Leaderboard Top 20 Rows */}
+          <div
+            onMouseLeave={() => setInspectedTrader(null)}
+            className="flex-1 overflow-y-auto dark-scroll px-3 pr-1.5 pb-3"
+          >
             {rankedList.map((tr) => {
-              const isHighlighted = inspectedTrader?.name === tr.name || tr.isCurrentUser;
+              const isHighlighted = liveInspectedTrader?.name === tr.name || tr.isCurrentUser;
               return (
-                <button
-                  key={`${tr.rank}-${tr.name}`}
-                  type="button"
+                <div
+                  key={tr.isCurrentUser ? '__current_user__' : `${tr.name}-${tr.country}`}
                   onMouseEnter={() => setInspectedTrader(tr)}
-                  onClick={() =>
-                    setInspectedTrader((prev) => (prev?.name === tr.name ? null : tr))
-                  }
-                  className={`w-full min-h-[44px] py-1.5 px-1.5 rounded-[4px] border-b border-[#252A3B] flex items-center justify-between gap-1.5 text-left transition-colors cursor-pointer ${
-                    isHighlighted ? 'bg-[#272D40]' : 'hover:bg-[#24293A]'
+                  onMouseLeave={() => setInspectedTrader(null)}
+                  className={`w-full min-h-[44px] py-1.5 px-1.5 rounded-[5px] border-b border-[#262938] flex items-center justify-between gap-1.5 text-left transition-colors md:cursor-pointer ${
+                    isHighlighted ? 'bg-[#2B3040] border-b-transparent' : 'bg-[#1C1F2D] md:hover:bg-[#2B3040]'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -693,7 +864,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                           className="w-[15px] h-[16px] object-contain"
                         />
                       ) : (
-                        <span className="text-[10.5px] font-semibold text-[#7D859F] tabular-nums">
+                        <span className="font-['Roboto',sans-serif] text-[10.5px] font-semibold text-[#7D859F] tabular-nums">
                           {tr.rank}
                         </span>
                       )}
@@ -704,12 +875,12 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                       <img
                         src={tr.flagIcon}
                         alt={tr.country}
-                        className="w-[15px] h-[15px] rounded-full object-cover border border-[#1E2231] z-10"
+                        className="w-[15px] h-[15px] rounded-full object-cover border border-[#1C1F2D] z-10"
                       />
                       <img
                         src={tr.avatarIcon}
                         alt={tr.name}
-                        className="w-[17px] h-[17px] rounded-full object-cover border border-[#1E2231]"
+                        className="w-[17px] h-[17px] rounded-full object-cover border border-[#1C1F2D]"
                       />
                     </div>
 
@@ -723,40 +894,31 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   </div>
 
                   <span
-                    className={`text-[11px] font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                    className={`font-['Roboto',sans-serif] text-[11.5px] font-bold tabular-nums tracking-[0.01em] whitespace-nowrap shrink-0 ${
                       tr.profit < 0 ? 'text-[#EC5543]' : 'text-[#0FAF59]'
                     }`}
                   >
                     {tr.profitDisplay ?? fmtMoney(tr.profit)}
                   </span>
-                </button>
+                </div>
               );
             })}
           </div>
 
-          {/* Floating Trader Detail Popover matching Screenshot 013622 */}
-          {inspectedTrader && (
-            <div className="fixed md:absolute left-4 right-4 md:right-auto md:left-[calc(100%+12px)] top-[180px] md:top-[165px] md:w-[272px] bg-[#282D3E] border border-[#363D54] rounded-[8px] p-4 shadow-2xl z-50">
-              <button
-                type="button"
-                onClick={() => setInspectedTrader(null)}
-                aria-label="Close trader details"
-                className="md:hidden absolute top-2.5 right-2.5 text-[#8E96B0] hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-
+          {/* Floating Trader Detail Popover — Desktop (PC) Hover Only, Auto-Hides on Mouse Leave */}
+          {liveInspectedTrader && (
+            <div className="hidden md:block pointer-events-none absolute left-[calc(100%+12px)] top-[165px] w-[272px] bg-[#282D3E] border border-[#363D54] rounded-[8px] p-4 shadow-2xl z-50">
               <div className="flex items-center gap-3 pb-3.5 border-b border-[#343B50]">
                 <img
-                  src={inspectedTrader.avatarIcon}
-                  alt={inspectedTrader.name}
+                  src={liveInspectedTrader.avatarIcon}
+                  alt={liveInspectedTrader.name}
                   className="w-[38px] h-[38px] rounded-full object-cover border border-[#444C66] shrink-0"
                 />
                 <div className="min-w-0">
-                  <div className="text-[11px] text-[#8E96B0]">{inspectedTrader.country}</div>
+                  <div className="text-[11px] text-[#8E96B0]">{liveInspectedTrader.country}</div>
                   <div className="flex items-center gap-1.5 mt-0.5">
                     <span className="text-[14px] font-extrabold text-white truncate">
-                      {inspectedTrader.name}
+                      {liveInspectedTrader.name}
                     </span>
                     <img
                       src="/assets/icons/more/lb_diamond.png"
@@ -769,46 +931,46 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
 
               <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 pt-3.5">
                 <div>
-                  <div className="text-[14.5px] font-extrabold text-white tabular-nums">
-                    {inspectedTrader.tradesCount}
+                  <div className="font-['Roboto',sans-serif] text-[14.5px] font-bold text-white tabular-nums">
+                    {liveInspectedTrader.tradesCount}
                   </div>
                   <div className="text-[11px] text-[#7D859F] mt-0.5">Trades count</div>
                 </div>
                 <div>
-                  <div className="text-[14.5px] font-extrabold text-white tabular-nums">
-                    {inspectedTrader.profitableTrades}
+                  <div className="font-['Roboto',sans-serif] text-[14.5px] font-bold text-white tabular-nums">
+                    {liveInspectedTrader.profitableTrades}
                   </div>
                   <div className="text-[11px] text-[#7D859F] mt-0.5">Profitable trades</div>
                 </div>
                 <div>
                   <div
-                    className={`text-[14.5px] font-extrabold tabular-nums ${
-                      inspectedTrader.profit < 0 ? 'text-[#FF4D4F]' : 'text-white'
+                    className={`font-['Roboto',sans-serif] text-[14.5px] font-bold tabular-nums ${
+                      liveInspectedTrader.profit < 0 ? 'text-[#EC5543]' : 'text-[#0FAF59]'
                     }`}
                   >
-                    {inspectedTrader.profitDisplay ?? fmtMoney(inspectedTrader.profit)}
+                    {liveInspectedTrader.profitDisplay ?? fmtMoney(liveInspectedTrader.profit)}
                   </div>
                   <div className="text-[11px] text-[#7D859F] mt-0.5">Trades profit</div>
                 </div>
                 <div>
                   <div
-                    className={`text-[14.5px] font-extrabold tabular-nums ${
-                      inspectedTrader.avgProfit < 0 ? 'text-[#FF4D4F]' : 'text-white'
+                    className={`font-['Roboto',sans-serif] text-[14.5px] font-bold tabular-nums ${
+                      liveInspectedTrader.avgProfit < 0 ? 'text-[#EC5543]' : 'text-white'
                     }`}
                   >
-                    {fmtMoney(inspectedTrader.avgProfit)}
+                    {fmtMoney(liveInspectedTrader.avgProfit)}
                   </div>
                   <div className="text-[11px] text-[#7D859F] mt-0.5">Average profit</div>
                 </div>
                 <div>
-                  <div className="text-[14.5px] font-extrabold text-white tabular-nums">
-                    {fmtMoney(inspectedTrader.minTrade)}
+                  <div className="font-['Roboto',sans-serif] text-[14.5px] font-bold text-white tabular-nums">
+                    {fmtMoney(liveInspectedTrader.minTrade)}
                   </div>
                   <div className="text-[11px] text-[#7D859F] mt-0.5">Min trade amount</div>
                 </div>
                 <div>
-                  <div className="text-[14.5px] font-extrabold text-white tabular-nums">
-                    {fmtMoney(inspectedTrader.maxTrade)}
+                  <div className="font-['Roboto',sans-serif] text-[14.5px] font-bold text-white tabular-nums">
+                    {fmtMoney(liveInspectedTrader.maxTrade)}
                   </div>
                   <div className="text-[11px] text-[#7D859F] mt-0.5">Max trade amount</div>
                 </div>
@@ -1030,6 +1192,13 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
             </div>
           )}
         </>
+      )}
+
+      {onMobileNavSelect && (
+        <MobileBottomNav
+          activeSection="more"
+          onSelect={onMobileNavSelect}
+        />
       )}
     </div>
   );

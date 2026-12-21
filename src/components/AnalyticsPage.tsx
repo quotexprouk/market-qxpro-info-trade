@@ -338,7 +338,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const countPct = stats.count > 0 ? Math.min(100, stats.count * 10) : 0;
 
   return (
-    <div className="flex-1 bg-[#1B1F2C] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
+    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
       <div className="max-w-[1440px] mx-auto">
         <SubNavHeader
           activeTab="analytics"

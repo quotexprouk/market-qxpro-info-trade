@@ -242,7 +242,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   };
 
   return (
-    <div className="flex-1 bg-[#1B1F2C] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
+    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
       <div className="max-w-[1440px] mx-auto">
         <SubNavHeader
           activeTab="account"
@@ -804,7 +804,7 @@ export const TournamentsPage: React.FC = () => {
   const list = tab === 'active' ? ACTIVE_TOURNAMENTS : COMPLETED_TOURNAMENTS;
 
   return (
-    <div className="flex-1 bg-[#1B1F2C] overflow-y-auto dark-scroll p-4 sm:p-7 select-none relative">
+    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-7 select-none relative">
       <div className="max-w-[1460px] mx-auto">
         <h1 className="text-[20px] font-bold text-white mb-4">Tournaments</h1>
 
@@ -1110,7 +1110,7 @@ export const MarketPage: React.FC<MarketPageProps> = ({
   };
 
   return (
-    <div className="flex-1 bg-[#1B1F2C] overflow-y-auto dark-scroll p-4 sm:p-6 select-none relative">
+    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-6 select-none relative">
       <div className="max-w-[1460px] mx-auto">
         <SubNavHeader
           activeTab="market"

@@ -14,6 +14,11 @@ import {
   Volume2,
   History,
   Tag,
+  Mail,
+  Lock,
+  Clock,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   AccountMode,
@@ -28,11 +33,23 @@ import { getCurrencyConfig } from '../data/currencies';
 import { AccountProfileState } from './WorkspacePages';
 import { LEADERBOARD_COUNTRY_OPTIONS, getLeaderboardFlagIcon } from '../data/countryFlags';
 import type { PublicLeaderboardOverride } from '../firebase';
+import {
+  activateOrCheckDemoLicense,
+  formatRemainingDuration,
+  VipIndicatorsSession,
+} from '../data/vipLicenses';
+import { generateSixDigitDemoCode } from './VipAccessWorkspace';
+
+export const VIP_INDICATORS_VERIFIED_EMAIL = 'vip_indicators@quotex.com';
+
+export const isValidVipIndicatorsEmail = (raw: string): boolean => {
+  return raw.trim().toLowerCase() === VIP_INDICATORS_VERIFIED_EMAIL;
+};
 
 export const VIP_VALID_LICENSES = [
   'QUOTEXVIP013',
-  'QUOTEXVIP017',
   'QUOTEXVIP132',
+  'QUOTEXVIP017',
   'QUOTEXVIP018',
   'QUOTEXVIP',
 ] as const;
@@ -246,6 +263,419 @@ export const VipLicenseGateModal: React.FC<VipLicenseGateModalProps> = ({
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  );
+};
+
+interface VipIndicatorsGateModalProps {
+  open: boolean;
+  onClose: () => void;
+  onGenerateDemoCode: (code: string) => void;
+  onClearDemoCode: () => void;
+  onVerified: (session: VipIndicatorsSession) => void;
+}
+
+export const VipIndicatorsGateModal: React.FC<VipIndicatorsGateModalProps> = ({
+  open,
+  onClose,
+  onGenerateDemoCode,
+  onClearDemoCode,
+  onVerified,
+}) => {
+  const [tab, setTab] = useState<'demo' | 'permanent'>('demo');
+  const [demoKeyInput, setDemoKeyInput] = useState('');
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [step, setStep] = useState<'credentials' | 'code'>('credentials');
+  const [expectedCode, setExpectedCode] = useState<string | null>(null);
+  const [codeInput, setCodeInput] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setTab('demo');
+      setDemoKeyInput('');
+      setEmailInput('');
+      setPasswordInput('');
+      setShowPassword(false);
+      setStep('credentials');
+      setExpectedCode(null);
+      setCodeInput('');
+      setErrorMsg(null);
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  const handleClose = () => {
+    onClearDemoCode();
+    onClose();
+  };
+
+  const handleSwitchTab = (nextTab: 'demo' | 'permanent') => {
+    setTab(nextTab);
+    setErrorMsg(null);
+    setStep('credentials');
+    setExpectedCode(null);
+    setCodeInput('');
+    onClearDemoCode();
+  };
+
+  const handleDemoSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = activateOrCheckDemoLicense(demoKeyInput);
+    if (!res.ok) {
+      setErrorMsg(res.error);
+      return;
+    }
+    setErrorMsg(null);
+    onClearDemoCode();
+    onVerified(res.session);
+  };
+
+  const handleCredentialsSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = emailInput.trim().toLowerCase();
+    const cleanPass = passwordInput.trim();
+    if (!cleanEmail || !cleanPass) {
+      setErrorMsg('Please enter both your verified email and license password.');
+      return;
+    }
+    if (!isValidVipIndicatorsEmail(cleanEmail)) {
+      setErrorMsg('Email is not authorized for lifetime VIP Indicators access.');
+      return;
+    }
+    if (!isValidVipLicense(cleanPass)) {
+      setErrorMsg('Invalid license password. Please double-check and try again.');
+      return;
+    }
+    const code = generateSixDigitDemoCode();
+    setExpectedCode(code);
+    setCodeInput('');
+    setStep('code');
+    setErrorMsg(null);
+    onGenerateDemoCode(code);
+  };
+
+  const handleResendCode = () => {
+    const code = generateSixDigitDemoCode();
+    setExpectedCode(code);
+    setCodeInput('');
+    setErrorMsg(null);
+    onGenerateDemoCode(code);
+  };
+
+  const handleCodeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = codeInput.replace(/\D/g, '');
+    if (cleaned.length !== 6) {
+      setErrorMsg('Please enter the 6-digit verification code from the notification.');
+      return;
+    }
+    if (!expectedCode || cleaned !== expectedCode) {
+      setErrorMsg('Incorrect verification code. Please check the popup notification.');
+      return;
+    }
+    setErrorMsg(null);
+    onClearDemoCode();
+    onVerified({
+      verified: true,
+      mode: 'permanent',
+      email: emailInput.trim().toLowerCase(),
+      licenseKey: passwordInput.trim().toUpperCase(),
+      verifiedAt: Date.now(),
+    });
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="vip-ind-gate-title"
+      className="fixed inset-0 z-[115] bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-4 select-none"
+      onClick={handleClose}
+    >
+      <div
+        className="w-full max-w-[440px] rounded-[8px] bg-[#1F2433] border border-[#2F364B] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Brand Header */}
+        <div className="px-6 pt-6 pb-4 bg-[#181C29] border-b border-[#2A3145] flex flex-col items-center text-center">
+          <div className="flex items-center gap-2.5 mb-2">
+            <img
+              src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
+              alt="QUOTEX PRO Logo"
+              className="w-[32px] h-[32px] object-contain shrink-0 theme-invert-icon"
+            />
+            <span className="text-[20px] font-extrabold tracking-[0.06em] text-white leading-none">
+              QUOTEX PRO
+            </span>
+          </div>
+
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-[#262C3E] border border-[#363E57] mt-1">
+            <img
+              src="/assets/icons/icon_tool_indicators.png"
+              alt="VIP Indicators"
+              className="w-[15px] h-[15px] object-contain shrink-0"
+            />
+            <span
+              id="vip-ind-gate-title"
+              className="text-[11px] font-extrabold tracking-[0.06em] text-[#C89BFF] uppercase"
+            >
+              VIP Indicators Access
+            </span>
+          </div>
+
+          {/* 2 Mode Tabs: Try Demo (Limited) | Lifetime Access */}
+          <div className="grid grid-cols-2 gap-1.5 w-full mt-4 p-1 rounded-[6px] bg-[#11141E] border border-[#2A3145]">
+            <button
+              type="button"
+              onClick={() => handleSwitchTab('demo')}
+              className={`h-[34px] rounded-[4px] text-[11.5px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                tab === 'demo'
+                  ? 'bg-[#0095FF] text-white'
+                  : 'text-[#8E96B0] hover:text-white'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Try Demo (Limited)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchTab('permanent')}
+              className={`h-[34px] rounded-[4px] text-[11.5px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                tab === 'permanent'
+                  ? 'bg-[#0FAF59] text-white'
+                  : 'text-[#8E96B0] hover:text-white'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Lifetime Access</span>
+            </button>
+          </div>
+        </div>
+
+        {/* TAB 1: Try Demo (Single Timed License Key — No Email / Password) */}
+        {tab === 'demo' && (
+          <form onSubmit={handleDemoSubmit} className="p-6 flex flex-col gap-4">
+            <p className="text-[12.5px] text-[#9BA3BC] leading-relaxed text-center">
+              Enter a timed Demo License Key to practice with VIP Indicators. Access automatically
+              expires and turns off when your time ends.
+            </p>
+
+            <div>
+              <label
+                htmlFor="vip-demo-key-input"
+                className="block text-[11px] font-bold uppercase tracking-[0.05em] text-[#8E96B0] mb-1.5"
+              >
+                Demo License Key
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-[#7D859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="vip-demo-key-input"
+                  type="text"
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={demoKeyInput}
+                  onChange={(e) => {
+                    setDemoKeyInput(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  placeholder="DEMO-1H-XXXXXX"
+                  className="w-full h-[42px] pl-9 pr-3 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[13.5px] font-mono-num font-bold tracking-[0.05em] text-white placeholder-[#565E78] focus:outline-none uppercase"
+                />
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div className="flex items-start gap-2 px-3 py-2.5 rounded-[5px] bg-[#DE4A3F]/15 border border-[#DE4A3F]/40 text-[#FF7A70] text-[12px] font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="h-[40px] px-4 rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] text-[#D6DBE8] text-[13px] font-bold cursor-pointer transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 h-[40px] px-4 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] active:scale-[0.99] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <Clock className="w-4 h-4" />
+                <span>Start Demo Practice</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* TAB 2: Permanent / Lifetime Access (Email + License Password + 6-Digit Popup Code) */}
+        {tab === 'permanent' && step === 'credentials' && (
+          <form onSubmit={handleCredentialsSubmit} className="p-6 flex flex-col gap-4">
+            <p className="text-[12.5px] text-[#9BA3BC] leading-relaxed text-center">
+              Sign in once with your authorized email and license password. A 6-digit verification
+              code will appear at the top to unlock permanent access on this device.
+            </p>
+
+            <div>
+              <label
+                htmlFor="vip-ind-email-input"
+                className="block text-[11px] font-bold uppercase tracking-[0.05em] text-[#8E96B0] mb-1.5"
+              >
+                Authorized Email
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#7D859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="vip-ind-email-input"
+                  type="email"
+                  autoFocus
+                  autoComplete="email"
+                  value={emailInput}
+                  onChange={(e) => {
+                    setEmailInput(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  placeholder="Enter authorized email..."
+                  className="w-full h-[42px] pl-9 pr-3 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0FAF59] text-[13px] font-semibold text-white placeholder-[#565E78] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="vip-ind-pass-input"
+                className="block text-[11px] font-bold uppercase tracking-[0.05em] text-[#8E96B0] mb-1.5"
+              >
+                License Password
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-[#7D859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="vip-ind-pass-input"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="off"
+                  value={passwordInput}
+                  onChange={(e) => {
+                    setPasswordInput(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  placeholder="Enter license password..."
+                  className="w-full h-[42px] pl-9 pr-10 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0FAF59] text-[13px] font-semibold text-white placeholder-[#565E78] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label="Toggle password visibility"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7D859F] hover:text-white cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div className="flex items-start gap-2 px-3 py-2.5 rounded-[5px] bg-[#DE4A3F]/15 border border-[#DE4A3F]/40 text-[#FF7A70] text-[12px] font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="h-[40px] px-4 rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] text-[#D6DBE8] text-[13px] font-bold cursor-pointer transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 h-[40px] px-4 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.99] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Send 6-Digit Code</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {tab === 'permanent' && step === 'code' && (
+          <form onSubmit={handleCodeSubmit} className="p-6 flex flex-col gap-4">
+            <p className="text-[12.5px] text-[#9BA3BC] leading-relaxed text-center">
+              Enter the 6-digit verification code shown in the notification banner at the top of the
+              screen to permanently unlock VIP Indicators on this device.
+            </p>
+
+            <div>
+              <label
+                htmlFor="vip-ind-code-input"
+                className="block text-[11px] font-bold uppercase tracking-[0.05em] text-[#8E96B0] mb-1.5"
+              >
+                6-Digit Verification Code
+              </label>
+              <input
+                id="vip-ind-code-input"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                autoFocus
+                autoComplete="one-time-code"
+                value={codeInput}
+                onChange={(e) => {
+                  setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                placeholder="000000"
+                className="w-full h-[46px] px-4 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0FAF59] text-[20px] font-mono-num font-extrabold tracking-[0.35em] text-center text-white placeholder-[#464E68] focus:outline-none"
+              />
+            </div>
+
+            {errorMsg && (
+              <div className="flex items-start gap-2 px-3 py-2.5 rounded-[5px] bg-[#DE4A3F]/15 border border-[#DE4A3F]/40 text-[#FF7A70] text-[12px] font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between text-[11.5px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('credentials');
+                  setErrorMsg(null);
+                  onClearDemoCode();
+                }}
+                className="text-[#8E96B0] hover:text-white font-semibold cursor-pointer"
+              >
+                ← Back
+              </button>
+              <button
+                type="button"
+                onClick={handleResendCode}
+                className="text-[#0095FF] hover:text-[#3DB1FF] font-bold cursor-pointer"
+              >
+                Resend Code
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full h-[42px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.99] text-white text-[13.5px] font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-all"
+            >
+              <Check className="w-4 h-4 stroke-[2.8]" />
+              <span>Verify &amp; Unlock Lifetime Access</span>
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );
@@ -555,7 +985,7 @@ export const VipMembersPage: React.FC<VipMembersPageProps> = ({
   })}`;
 
   return (
-    <div className="flex-1 bg-[#1B1F2C] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
+    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
       <div className="max-w-[1280px] mx-auto flex flex-col gap-5">
         {/* Top Corner Brand + VIP Identity Header */}
         <div className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-4 sm:px-6 sm:py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -1097,6 +1527,9 @@ interface VipIndicatorsPageProps {
   accountId: string;
   profile: AccountProfileState;
   licenseKey: string | null;
+  accessMode?: 'permanent' | 'demo';
+  demoExpiresAtMs?: number | null;
+  demoDurationLabel?: string | null;
   activePairSymbol: string;
   config: VipIndicatorConfig;
   latestActiveSignal: CandleSignal | null;
@@ -1110,6 +1543,9 @@ export const VipIndicatorsPage: React.FC<VipIndicatorsPageProps> = ({
   accountId,
   profile,
   licenseKey,
+  accessMode = 'permanent',
+  demoExpiresAtMs = null,
+  demoDurationLabel = null,
   activePairSymbol,
   config,
   latestActiveSignal,
@@ -1247,8 +1683,240 @@ export const VipIndicatorsPage: React.FC<VipIndicatorsPageProps> = ({
   const isSignalTriggered =
     Boolean(latestActiveSignal) && utcNowMs >= (latestActiveSignal?.triggerAtMs ?? Infinity);
 
+  const demoRemainingMs =
+    accessMode === 'demo' && typeof demoExpiresAtMs === 'number'
+      ? Math.max(0, demoExpiresAtMs - utcNowMs)
+      : 0;
+  const demoExpiringSoon = accessMode === 'demo' && demoRemainingMs > 0 && demoRemainingMs <= 300_000;
+
+  // SIMPLIFIED DEMO PRACTICE PANEL — Only Master ON/OFF, 3 Signal Apply Sections & Save & Open Chart
+  if (accessMode === 'demo') {
+    return (
+      <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
+        <div className="max-w-[960px] mx-auto flex flex-col gap-5">
+          {/* Minimal Demo Top Bar */}
+          <div className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-4 sm:px-6 sm:py-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
+                  alt="QUOTEX PRO Logo"
+                  className="w-[28px] h-[28px] object-contain shrink-0 theme-invert-icon"
+                />
+                <span className="text-[18px] font-extrabold tracking-[0.05em] text-white leading-none">
+                  QUOTEX PRO
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-[#0095FF]/15 border border-[#0095FF]/45 text-[#4DB8FF] text-[11px] font-extrabold tracking-[0.05em] uppercase">
+                <Clock className="w-3.5 h-3.5" />
+                <span>{isBn ? 'ডেমো প্র্যাকটিস' : 'Demo Practice'}</span>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div
+                className={`h-[36px] px-3 rounded-[6px] border flex items-center gap-2 text-[12px] font-extrabold tabular-nums ${
+                  demoExpiringSoon
+                    ? 'bg-[#EC5543]/15 border-[#EC5543]/45 text-[#FF8C82]'
+                    : 'bg-[#181C29] border-[#2E354B] text-[#2CE07F]'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>
+                  {formatRemainingDuration(demoRemainingMs)}
+                  {demoDurationLabel ? ` (${demoDurationLabel})` : ''}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={onBackToTrade}
+                className="h-[36px] px-3.5 rounded-[6px] bg-[#2B3040] hover:bg-[#363E54] text-white text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>{isBn ? 'চার্ট' : 'Chart'}</span>
+              </button>
+
+              <VipLangSwitcher lang={lang} onChange={setLang} />
+            </div>
+          </div>
+
+          {/* Single Big Practice Control Card */}
+          <div className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-5 sm:p-7 flex flex-col gap-6">
+            {/* Prominent ON / OFF Toggle */}
+            <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#2C3348]">
+              <div className="flex items-center gap-3.5">
+                <div className="w-[46px] h-[46px] rounded-[8px] bg-[#28203D] border border-[#8E4DFF]/45 flex items-center justify-center shrink-0">
+                  <img
+                    src="/assets/icons/icon_tool_indicators.png"
+                    alt="Indicator"
+                    className="w-[24px] h-[24px] object-contain"
+                  />
+                </div>
+                <div>
+                  <h2 className="text-[17px] font-extrabold text-white">
+                    {isBn ? 'ভিআইপি ইন্ডিকেটর কন্ট্রোল' : 'VIP Indicator Control'}
+                  </h2>
+                  <p className="text-[12px] text-[#8E96B0] mt-0.5">
+                    {isBn
+                      ? 'সময় শেষ হলে এই ডেমো এক্সেস অটোমেটিক্যালি বন্ধ হয়ে যাবে।'
+                      : 'This demo practice access automatically turns off when time expires.'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={draft.enabled}
+                onClick={() => handleToggleEnabled(!draft.enabled)}
+                className={`h-[44px] px-5 rounded-[7px] font-extrabold text-[13px] tracking-[0.04em] inline-flex items-center gap-3 cursor-pointer transition-all border shrink-0 ${
+                  draft.enabled
+                    ? 'bg-[#0FAF59] hover:bg-[#13C264] border-[#2CE07F]/60 text-white shadow-[0_0_18px_rgba(15,175,89,0.28)]'
+                    : 'bg-[#252B3D] hover:bg-[#2E354B] border-[#EC5543]/55 text-[#FF8C82]'
+                }`}
+              >
+                <span
+                  className={`inline-flex items-center w-[42px] h-[22px] rounded-full p-[2px] shrink-0 transition-colors duration-200 ${
+                    draft.enabled ? 'bg-white/30' : 'bg-[#EC5543]/25'
+                  }`}
+                >
+                  <span
+                    className={`w-[18px] h-[18px] rounded-full shadow-sm transition-transform duration-200 ${
+                      draft.enabled ? 'translate-x-[20px] bg-white' : 'translate-x-0 bg-[#FF7A70]'
+                    }`}
+                  />
+                </span>
+                <span>
+                  {draft.enabled
+                    ? isBn
+                      ? 'ইন্ডিকেটর ON'
+                      : 'INDICATOR ON'
+                    : isBn
+                    ? 'ইন্ডিকেটর OFF'
+                    : 'INDICATOR OFF'}
+                </span>
+              </button>
+            </div>
+
+            {/* 3 Signal Apply Sections */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-white">
+                <Zap className="w-4 h-4 text-[#0095FF]" />
+                <span>{isBn ? '১. সিগন্যাল ফ্রিকোয়েন্সি' : '1. Signal Frequency'}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {spacingOptions.map((opt) => {
+                  const active = draft.spacingMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setDraft((prev) => ({ ...prev, spacingMode: opt.id }))}
+                      className={`p-3.5 rounded-[6px] border text-left transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#1D2D48] border-[#0095FF] text-white'
+                          : 'bg-[#181C29] border-[#2C3348] text-[#B6BED4] hover:border-[#424B68]'
+                      }`}
+                    >
+                      <div className="text-[12.5px] font-bold">{opt.label}</div>
+                      <div className="text-[11px] text-[#8E96B0] mt-0.5">{opt.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-white">
+                <TrendingUp className="w-4 h-4 text-[#0FAF59]" />
+                <span>{isBn ? '২. সিগন্যাল সময়' : '2. Signal Timing'}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {timingOptions.map((opt) => {
+                  const active = draft.timingMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setDraft((prev) => ({ ...prev, timingMode: opt.id }))}
+                      className={`p-3.5 rounded-[6px] border text-left transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#1D2D48] border-[#0095FF] text-white'
+                          : 'bg-[#181C29] border-[#2C3348] text-[#B6BED4] hover:border-[#424B68]'
+                      }`}
+                    >
+                      <div className="text-[12.5px] font-bold">{opt.label}</div>
+                      <div className="text-[11px] text-[#8E96B0] mt-0.5">{opt.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-white">
+                <TrendingDown className="w-4 h-4 text-[#C89BFF]" />
+                <span>{isBn ? '৩. ক্যান্ডেল স্ট্রেংথ' : '3. Target Candle Strength'}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {strengthOptions.map((opt) => {
+                  const active = draft.strengthMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setDraft((prev) => ({ ...prev, strengthMode: opt.id }))}
+                      className={`p-3.5 rounded-[6px] border text-left transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#1D2D48] border-[#0095FF] text-white'
+                          : 'bg-[#181C29] border-[#2C3348] text-[#B6BED4] hover:border-[#424B68]'
+                      }`}
+                    >
+                      <div className="text-[12.5px] font-bold">{opt.label}</div>
+                      <div className="text-[11px] text-[#8E96B0] mt-0.5">{opt.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Bottom Save & Open Chart Action */}
+            <div className="pt-4 border-t border-[#2C3348] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                {savedNotice && (
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] bg-[#0FAF59]/15 border border-[#0FAF59]/40 text-[#2CE07F] text-[12px] font-bold">
+                    <Check className="w-3.5 h-3.5 stroke-[2.8]" />
+                    <span>{savedNotice}</span>
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleSave(false)}
+                  className="h-[42px] px-5 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[13px] font-extrabold inline-flex items-center gap-2 cursor-pointer transition-all"
+                >
+                  <Check className="w-4 h-4 stroke-[2.8]" />
+                  <span>{isBn ? 'সেভ' : 'Save'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSave(true)}
+                  className="h-[42px] px-6 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[13px] font-extrabold inline-flex items-center gap-2 cursor-pointer transition-all"
+                >
+                  <span>{isBn ? 'সেভ ও চার্ট ওপেন করুন' : 'Save & Open Chart'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex-1 bg-[#1B1F2C] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
+    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
       <div className="max-w-[1280px] mx-auto flex flex-col gap-5">
         {/* Top Corner Brand + VIP Indicators Identity Header (Same as VIP Members) */}
         <div className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-4 sm:px-6 sm:py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
