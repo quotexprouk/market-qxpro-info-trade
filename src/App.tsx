@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { ASSET_PAIRS, INITIAL_OPEN_TAB_IDS, generateInitialCandles } from './data/pairs';
+import { ASSET_PAIRS, INITIAL_OPEN_TAB_IDS } from './data/pairs';
+import {
+  getDeterministicCandlesAtTime,
+  getDeterministicLiveSnapshot,
+} from './utils/deterministicMarket';
 import { getCurrencyConfig, getExchangeRate } from './data/currencies';
 import {
   AccountMode,
@@ -98,6 +102,7 @@ import {
   auth,
   checkIsCloudAdmin,
   CLOUD_ADMIN_EMAIL,
+  CloudTradeRecord,
   CloudUserProfile,
   CloudWalletAccount,
   deletePublicLeaderboardOverride,
@@ -106,12 +111,14 @@ import {
   PublicLeaderboardOverride,
   publishGlobalLeaderboardRefreshSignal,
   removeVipAdminEmail,
+  saveMyCloudTradeState,
   savePublicLeaderboardOverride,
   signInWithGooglePopup,
   signOutFirebaseAuth,
   subscribeAdminCloudProfiles,
   subscribeAdminCloudWallets,
   subscribeAuthUser,
+  subscribeMyCloudTradeState,
   subscribeMyCloudWallet,
   subscribeMyVipAdminStatus,
   subscribePublicLeaderboardOverrides,
@@ -651,6 +658,47 @@ const INITIAL_SEEDED_TRADES: TradeOrder[] = [
   },
 ];
 
+const INITIAL_SEEDED_TRADE_IDS = new Set<string>(INITIAL_SEEDED_TRADES.map((t) => t.id));
+
+function buildTradeSyncSignature(list: TradeOrder[]): string {
+  return list
+    .slice(0, 250)
+    .map((t) => `${t.id}:${t.status}:${Number(t.profit ?? 0).toFixed(2)}:${t.closePrice ?? ''}`)
+    .join('|');
+}
+
+function mergeCloudAndLocalTrades(
+  cloudTrades: CloudTradeRecord[],
+  localTrades: TradeOrder[]
+): TradeOrder[] {
+  const realLocal = localTrades.filter((t) => !INITIAL_SEEDED_TRADE_IDS.has(t.id));
+  const byId = new Map<string, TradeOrder>();
+
+  const scoreStatus = (status: TradeOrder['status']): number => {
+    if (status === 'won' || status === 'lost') return 3;
+    if (status === 'open') return 2;
+    return 1;
+  };
+
+  for (const ct of cloudTrades) {
+    byId.set(ct.id, { ...ct });
+  }
+  for (const lt of realLocal) {
+    const existing = byId.get(lt.id);
+    if (!existing) {
+      byId.set(lt.id, lt);
+    } else if (scoreStatus(lt.status) > scoreStatus(existing.status)) {
+      byId.set(lt.id, lt);
+    } else if (lt.priceHistory && lt.priceHistory.length > 0 && !existing.priceHistory) {
+      byId.set(lt.id, { ...existing, priceHistory: lt.priceHistory });
+    }
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => b.openTime - a.openTime)
+    .slice(0, 250);
+}
+
 function AppWorkspace() {
   const { settings } = useSettings();
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -1153,8 +1201,19 @@ function AppWorkspace() {
   const syncedManagedUsersRef = useRef<ManagedUserRecord[]>([]);
   const lastSyncedWalletKeyRef = useRef<string>('');
   const didInitialWalletSyncUidRef = useRef<string | null>(null);
+  const didHydrateWalletUidRef = useRef<string | null>(null);
+  const didHydrateTradesUidRef = useRef<string | null>(null);
+  const lastCloudTradeStateSigRef = useRef<string>('');
+  const [cloudTradesHydratedForUid, setCloudTradesHydratedForUid] = useState<string | null>(null);
+  const [cloudWalletHydratedForUid, setCloudWalletHydratedForUid] = useState<string | null>(null);
   const accountCurrencyRef = useRef<CurrencyCode>(accountCurrency);
   accountCurrencyRef.current = accountCurrency;
+  const accountModeRef = useRef<AccountMode>(accountMode);
+  accountModeRef.current = accountMode;
+  const liveBalanceRef = useRef<number>(liveBalance);
+  liveBalanceRef.current = liveBalance;
+  const demoBalanceRef = useRef<number>(demoBalance);
+  demoBalanceRef.current = demoBalance;
   const settledTradeIdsRef = useRef<Set<string>>(new Set());
 
   const syncedManagedUsers = useMemo(() => {
@@ -1799,6 +1858,12 @@ function AppWorkspace() {
         setCloudWallets([]);
         setCloudProfiles([]);
         didInitialWalletSyncUidRef.current = null;
+        didHydrateWalletUidRef.current = null;
+        didHydrateTradesUidRef.current = null;
+        lastSyncedWalletKeyRef.current = '';
+        lastCloudTradeStateSigRef.current = '';
+        setCloudTradesHydratedForUid(null);
+        setCloudWalletHydratedForUid(null);
         return;
       }
       const superFlag = isVerifiedSuperAdmin(u);
@@ -1902,9 +1967,90 @@ function AppWorkspace() {
     const unsubWallet = subscribeMyCloudWallet(
       authUid,
       (wallet) => {
-        if (!wallet) return;
+        const isFirstHydration = didHydrateWalletUidRef.current !== authUid;
+        if (!wallet) {
+          if (isFirstHydration) {
+            didHydrateWalletUidRef.current = authUid;
+            setCloudWalletHydratedForUid(authUid);
+            // Truly new cloud user: create their initial wallet & profile once
+            if (didInitialWalletSyncUidRef.current !== authUid && auth.currentUser?.emailVerified) {
+              didInitialWalletSyncUidRef.current = authUid;
+              const snap = initialWalletSyncPayloadRef.current;
+              void syncMyCloudWalletAndProfile({
+                accountUid: snap.accountUid,
+                email: auth.currentUser.email || snap.email,
+                nickname: snap.nickname.trim() || `#${snap.accountUid}`,
+                country: snap.country || 'Bangladesh',
+                currency: snap.currency,
+                liveBalance: snap.liveBalance,
+                demoBalance: snap.demoBalance,
+                isOnline: true,
+                syncBalance: false,
+              }).catch((err) => {
+                console.error('Initial wallet sync warning:', err);
+              });
+            }
+          }
+          return;
+        }
+
         const setAt = wallet.lastAdminBalanceSetAtMs || 0;
-        if (setAt > 0 && setAt > lastAppliedAdminBalanceSetAtMsRef.current) {
+        const adminUpdatedBalance = setAt > 0 && setAt > lastAppliedAdminBalanceSetAtMsRef.current;
+        if (isFirstHydration) {
+          didHydrateWalletUidRef.current = authUid;
+          didInitialWalletSyncUidRef.current = authUid;
+          setCloudWalletHydratedForUid(authUid);
+          const restoredCur = wallet.currency as CurrencyCode;
+          const validCur = restoredCur && getCurrencyConfig(restoredCur).code === restoredCur
+            ? restoredCur
+            : accountCurrencyRef.current;
+
+          if (wallet.currency && validCur !== accountCurrencyRef.current) {
+            setAccountCurrency(validCur);
+            try {
+              localStorage.setItem('qx_account_currency_v1', validCur);
+            } catch {
+              // Ignore storage error
+            }
+          }
+          setLiveBalance((prev) => (prev === wallet.liveBalance ? prev : wallet.liveBalance));
+          setDemoBalance((prev) => (prev === wallet.demoBalance ? prev : wallet.demoBalance));
+          try {
+            localStorage.setItem('qx_live_balance_v1', String(wallet.liveBalance));
+            localStorage.setItem('qx_demo_balance_v1', String(wallet.demoBalance));
+          } catch {
+            // Ignore storage error
+          }
+          lastSyncedWalletKeyRef.current = `${wallet.accountUid}|${wallet.liveBalance.toFixed(2)}|${wallet.demoBalance.toFixed(2)}|${validCur}`;
+          if (wallet.nickname || wallet.country) {
+            setAccountProfile((prev) => {
+              const nextNick =
+                wallet.nickname && wallet.nickname !== `#${wallet.accountUid}`
+                  ? wallet.nickname
+                  : prev.nickname;
+              const nextCountry = wallet.country || prev.country;
+              if (nextNick === prev.nickname && nextCountry === prev.country) return prev;
+              const updated = { ...prev, nickname: nextNick, country: nextCountry };
+              try {
+                localStorage.setItem('qx_account_profile_v1', JSON.stringify(updated));
+              } catch {
+                // Ignore storage error
+              }
+              return updated;
+            });
+          }
+          if (adminUpdatedBalance) {
+            lastAppliedAdminBalanceSetAtMsRef.current = setAt;
+            try {
+              localStorage.setItem(`qx_last_admin_bal_set_at_${authUid}`, String(setAt));
+            } catch {
+              // Ignore storage error
+            }
+            if (wallet.liveBalance > 0) {
+              setAccountMode((cur) => (cur === 'live' ? cur : 'live'));
+            }
+          }
+        } else if (adminUpdatedBalance) {
           lastAppliedAdminBalanceSetAtMsRef.current = setAt;
           const curCode = accountCurrencyRef.current;
           try {
@@ -1915,7 +2061,7 @@ function AppWorkspace() {
           setLiveBalance((prev) =>
             prev === wallet.liveBalance ? prev : wallet.liveBalance
           );
-          lastSyncedWalletKeyRef.current = `${wallet.accountUid}|${wallet.liveBalance.toFixed(2)}|${curCode}`;
+          lastSyncedWalletKeyRef.current = `${wallet.accountUid}|${wallet.liveBalance.toFixed(2)}|${demoBalanceRef.current.toFixed(2)}|${curCode}`;
           try {
             localStorage.setItem('qx_live_balance_v1', String(wallet.liveBalance));
           } catch {
@@ -2116,25 +2262,108 @@ function AppWorkspace() {
     };
   }, [authUid, activeManagedUserId, disableVipIndicatorCompletely, showAdminVipNotice]);
 
-  // Initial registration / metadata sync of the current Google user's wallet & profile
+  // Real-time private Trade History, Analytics source data, Demo/Live Balance & Mode sync
   useEffect(() => {
     if (!authUid || !auth.currentUser?.emailVerified) return;
-    if (didInitialWalletSyncUidRef.current === authUid) return;
-    didInitialWalletSyncUidRef.current = authUid;
-    const snap = initialWalletSyncPayloadRef.current;
-    void syncMyCloudWalletAndProfile({
-      accountUid: snap.accountUid,
-      email: auth.currentUser.email || snap.email,
-      nickname: snap.nickname.trim() || `#${snap.accountUid}`,
-      country: snap.country || 'Bangladesh',
-      currency: snap.currency,
-      liveBalance: snap.liveBalance,
-      demoBalance: snap.demoBalance,
-      isOnline: true,
-      syncBalance: false,
-    }).catch((err) => {
-      console.error('Initial wallet sync warning:', err);
-    });
+
+    const unsubTradeState = subscribeMyCloudTradeState(
+      authUid,
+      (cloudState) => {
+        const isFirstHydration = didHydrateTradesUidRef.current !== authUid;
+
+        if (!cloudState) {
+          if (isFirstHydration) {
+            didHydrateTradesUidRef.current = authUid;
+            setCloudTradesHydratedForUid(authUid);
+            const realLocal = latestTradesRef.current.filter(
+              (t) => !INITIAL_SEEDED_TRADE_IDS.has(t.id)
+            );
+            const initSig = `${buildTradeSyncSignature(realLocal)}|${liveBalanceRef.current.toFixed(
+              2
+            )}|${demoBalanceRef.current.toFixed(2)}|${accountCurrencyRef.current}|${accountModeRef.current}`;
+            lastCloudTradeStateSigRef.current = initSig;
+            void saveMyCloudTradeState({
+              accountUid: initialWalletSyncPayloadRef.current.accountUid,
+              trades: realLocal,
+              liveBalance: liveBalanceRef.current,
+              demoBalance: demoBalanceRef.current,
+              currency: accountCurrencyRef.current,
+              accountMode: accountModeRef.current,
+            }).catch((err) => {
+              console.error('Initial trade state sync warning:', err);
+              if (lastCloudTradeStateSigRef.current === initSig) {
+                lastCloudTradeStateSigRef.current = '';
+              }
+            });
+          }
+          return;
+        }
+
+        const merged = mergeCloudAndLocalTrades(cloudState.trades, latestTradesRef.current);
+        const cloudOnlySig = buildTradeSyncSignature(cloudState.trades);
+        const mergedSig = buildTradeSyncSignature(merged);
+        const currentLocalSig = buildTradeSyncSignature(latestTradesRef.current);
+
+        if (isFirstHydration) {
+          didHydrateTradesUidRef.current = authUid;
+          setCloudTradesHydratedForUid(authUid);
+
+          if (mergedSig !== currentLocalSig || merged.length !== latestTradesRef.current.length) {
+            setTrades(merged);
+            try {
+              localStorage.setItem('qx_user_trades_v1', JSON.stringify(merged.slice(0, 250)));
+            } catch {
+              // Ignore storage error
+            }
+          }
+
+          // Hydrate Demo balance & Account mode if not overridden by an already-hydrated wallet
+          if (didHydrateWalletUidRef.current !== authUid) {
+            setDemoBalance((prev) =>
+              prev === cloudState.demoBalance ? prev : cloudState.demoBalance
+            );
+            try {
+              localStorage.setItem('qx_demo_balance_v1', String(cloudState.demoBalance));
+            } catch {
+              // Ignore storage error
+            }
+          }
+          setAccountMode((cur) => (cur === cloudState.accountMode ? cur : cloudState.accountMode));
+          try {
+            localStorage.setItem('qx_account_mode_v1', cloudState.accountMode);
+          } catch {
+            // Ignore storage error
+          }
+
+          const hydratedSig = `${cloudOnlySig}|${liveBalanceRef.current.toFixed(
+            2
+          )}|${cloudState.demoBalance.toFixed(2)}|${cloudState.currency}|${cloudState.accountMode}`;
+          lastCloudTradeStateSigRef.current =
+            mergedSig === cloudOnlySig ? hydratedSig : '';
+          return;
+        }
+
+        // Subsequent live cross-device update from another active device
+        if (mergedSig !== currentLocalSig && cloudOnlySig !== currentLocalSig) {
+          setTrades(merged);
+          try {
+            localStorage.setItem('qx_user_trades_v1', JSON.stringify(merged.slice(0, 250)));
+          } catch {
+            // Ignore storage error
+          }
+          lastCloudTradeStateSigRef.current = `${mergedSig}|${cloudState.liveBalance.toFixed(
+            2
+          )}|${cloudState.demoBalance.toFixed(2)}|${cloudState.currency}|${cloudState.accountMode}`;
+        }
+      },
+      (err) => {
+        console.error('Cloud trade state listener warning:', err);
+      }
+    );
+
+    return () => {
+      unsubTradeState();
+    };
   }, [authUid]);
 
   // Admin real-time subscriptions for all cloud wallets & private user profiles (cross-device control)
@@ -2846,17 +3075,15 @@ function AppWorkspace() {
   const currentCandleOpenMs = Math.floor(utcNowMs / intervalMs) * intervalMs;
 
   const [candlesMap, setCandlesMap] = useState<Record<string, Candle[]>>(() => {
-    const initialOpen = Math.floor(INITIAL_BOOT_UTC_MS / 60_000) * 60_000;
     const initialPair = ASSET_PAIRS.find((p) => p.id === 'usd-pkr') ?? ASSET_PAIRS[18];
     return {
-      [initialPair.id]: generateInitialCandles(initialPair, initialOpen, 4320),
+      [initialPair.id]: getDeterministicCandlesAtTime(initialPair, '1m', INITIAL_BOOT_UTC_MS, 4320),
     };
   });
 
   const [candleSignalsMap, setCandleSignalsMap] = useState<Record<string, CandleSignal[]>>(() => {
-    const initialOpen = Math.floor(INITIAL_BOOT_UTC_MS / 60_000) * 60_000;
     const initialPair = ASSET_PAIRS.find((p) => p.id === 'usd-pkr') ?? ASSET_PAIRS[18];
-    const seedCandles = generateInitialCandles(initialPair, initialOpen, 4320);
+    const seedCandles = getDeterministicCandlesAtTime(initialPair, '1m', INITIAL_BOOT_UTC_MS, 4320);
     return {
       [initialPair.id]: deriveHistoricalSignalsForPair(initialPair, seedCandles, 60_000),
     };
@@ -2864,17 +3091,14 @@ function AppWorkspace() {
   const candleSignalsMapRef = useRef(candleSignalsMap);
   candleSignalsMapRef.current = candleSignalsMap;
 
-  // Lazily ensure any selected pair has full 3-day (4,320 candles) history cached for the active timeframe
+  // Lazily ensure any selected pair has full 3-day (4,320 candles) globally-synced history cached
   const ensurePairCandles = (pair: AssetPair, tf: TimeframeKey = timeframe) => {
     const existing = candlesMapRef.current[pair.id];
     if (existing && existing.length > 0) return;
 
     const step = TIMEFRAME_MS[tf];
     const simNow = getOfficialUtcNow();
-    const curOpen = Math.floor(simNow / step) * step;
-    const randomSeed =
-      tf === '1m' ? undefined : (Math.floor(Math.random() * 1_000_000_000) ^ curOpen) >>> 0;
-    const gen = generateInitialCandles(pair, curOpen, 4320, tf, randomSeed);
+    const gen = getDeterministicCandlesAtTime(pair, tf, simNow, 4320);
     const derivedSignals = deriveHistoricalSignalsForPair(pair, gen, step);
 
     setCandlesMap((prev) => {
@@ -3039,6 +3263,8 @@ function AppWorkspace() {
   };
 
   const pairSimRef = useRef<Record<string, PairLiveSim>>({});
+  const hiddenAtMsRef = useRef<number | null>(null);
+  const lastVisibleTickMsRef = useRef<number>(getOfficialUtcNow());
   const signalGuidesRef = useRef<
     Record<
       string,
@@ -3084,24 +3310,23 @@ function AppWorkspace() {
     setDisplayPrice(Number(sim.displayPrice.toFixed(activePair.decimals)));
   }, [activePair.id, timeframe]);
 
-  // Regenerate fresh randomized candle series whenever timeframe changes (never copies 1m structure)
+  // Switch timeframe using globally UTC-synchronized deterministic candle history
   const handleTimeframeChange = (tf: TimeframeKey) => {
     setTimeframe(tf);
     const step = TIMEFRAME_MS[tf];
     const simNow = getOfficialUtcNow();
     const curOpen = Math.floor(simNow / step) * step;
-    const randomSeed = (Date.now() ^ Math.floor(Math.random() * 1_000_000_000)) >>> 0;
-    const gen = generateInitialCandles(activePair, curOpen, 4320, tf, randomSeed);
-    const lastClose = gen[gen.length - 1]?.close ?? activePair.basePrice;
-    const legDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+    const gen = getDeterministicCandlesAtTime(activePair, tf, simNow, 4320);
+    const liveSnap = getDeterministicLiveSnapshot(activePair, tf, simNow);
+    const legDir: 1 | -1 = liveSnap.candle.close >= liveSnap.candle.open ? 1 : -1;
 
     pairSimRef.current = {
       [activePair.id]: {
-        targetPrice: lastClose,
-        displayPrice: lastClose,
-        currentCandleOpenPrice: lastClose,
-        prevClosedCandleTime: 0,
-        prevClosedTargetPrice: lastClose,
+        targetPrice: liveSnap.livePrice,
+        displayPrice: liveSnap.displayPrice,
+        currentCandleOpenPrice: liveSnap.candle.open,
+        prevClosedCandleTime: liveSnap.prevClosedCandle.time,
+        prevClosedTargetPrice: liveSnap.prevClosedCandle.close,
         legDir,
         legCandlesLeft: pickLiveLegLength(),
         candleDir: legDir,
@@ -3125,8 +3350,8 @@ function AppWorkspace() {
         checkedSignalCandleMs: 0,
       },
     };
-    liveTargetPriceRef.current = lastClose;
-    setDisplayPrice(Number(lastClose.toFixed(activePair.decimals)));
+    liveTargetPriceRef.current = liveSnap.livePrice;
+    setDisplayPrice(liveSnap.displayPrice);
     setCandlesMap({
       [activePair.id]: gen,
     });
@@ -3571,120 +3796,122 @@ function AppWorkspace() {
       const now = getOfficialUtcNow();
       setUtcNowMs(now);
 
-      const curSignals = getAutoSignalsAtTime(now, ASSET_PAIRS);
-      const activeSignalByPair = new Map<string, AutoSignalItem>();
-      for (const s of curSignals) {
-        if (now >= s.startTimeMs && now < s.endTimeMs) {
-          activeSignalByPair.set(s.pair.id, s);
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        if (hiddenAtMsRef.current === null) {
+          hiddenAtMsRef.current = now;
         }
+        return;
       }
+      lastVisibleTickMsRef.current = now;
 
       const curPair = activePairRef.current;
       const curCandleOpen = Math.floor(now / stepMs) * stepMs;
-      // Tick active pair + all other cached pairs independently
-      advancePairTick(
+      const activeSnap = getDeterministicLiveSnapshot(curPair, timeframe, now);
+      const activeSim = getOrInitPairSim(
         curPair,
+        activeSnap.displayPrice,
         curCandleOpen,
-        true,
-        now,
-        activeSignalByPair.get(curPair.id)
+        activeSnap.candle.open
       );
+      activeSim.targetPrice = activeSnap.livePrice;
+      activeSim.displayPrice = activeSnap.displayPrice;
+      activeSim.currentCandleOpenPrice = activeSnap.candle.open;
+      activeSim.prevClosedCandleTime = activeSnap.prevClosedCandle.time;
+      activeSim.prevClosedTargetPrice = activeSnap.prevClosedCandle.close;
+      activeSim.lastCandleOpenMs = curCandleOpen;
+      liveTargetPriceRef.current = activeSnap.livePrice;
+
+      // Sync all cached background pairs identically to the global UTC clock
       const cachedIds = Object.keys(candlesMapRef.current);
-      const bgUpdates: Record<string, number> = {};
-      for (const pid of cachedIds) {
-        if (pid === curPair.id) continue;
-        const pObj = ASSET_PAIRS.find((x) => x.id === pid);
-        if (pObj) {
-          advancePairTick(pObj, curCandleOpen, false, now, activeSignalByPair.get(pid));
-          const sim = pairSimRef.current[pid];
-          if (sim) {
-            bgUpdates[pid] = Number(sim.displayPrice.toFixed(pObj.decimals));
-          }
-        }
-      }
-
-      const activeSim = pairSimRef.current[curPair.id];
-      if (activeSim) {
-        liveTargetPriceRef.current = activeSim.targetPrice;
-      }
-
-      // Sync background pairs into candlesMap at ~4Hz instead of 60Hz for zero lag
-      if (Object.keys(bgUpdates).length > 0) {
+      const bgIds = cachedIds.filter((pid) => pid !== curPair.id);
+      if (bgIds.length > 0) {
         setCandlesMap((prev) => {
           let changed = false;
           const next = { ...prev };
-          for (const pid of Object.keys(bgUpdates)) {
+          for (const pid of bgIds) {
             const list = prev[pid];
             if (!list || list.length === 0) continue;
-            const pVal = bgUpdates[pid];
+            const pObj = ASSET_PAIRS.find((x) => x.id === pid);
+            if (!pObj) continue;
+
+            const bgSnap = getDeterministicLiveSnapshot(pObj, timeframe, now);
+            const bSim = getOrInitPairSim(
+              pObj,
+              bgSnap.displayPrice,
+              curCandleOpen,
+              bgSnap.candle.open
+            );
+            bSim.targetPrice = bgSnap.livePrice;
+            bSim.displayPrice = bgSnap.displayPrice;
+            bSim.currentCandleOpenPrice = bgSnap.candle.open;
+            bSim.prevClosedCandleTime = bgSnap.prevClosedCandle.time;
+            bSim.prevClosedTargetPrice = bgSnap.prevClosedCandle.close;
+            bSim.lastCandleOpenMs = curCandleOpen;
+
             const last = list[list.length - 1];
             if (curCandleOpen > last.time) {
               changed = true;
-              const bSim = pairSimRef.current[pid];
-              const closedPrice =
-                bSim && bSim.prevClosedCandleTime === last.time
-                  ? bSim.prevClosedTargetPrice
-                  : pVal;
-              const closed: Candle = {
-                ...last,
-                close: closedPrice,
-                high: Math.max(last.high, closedPrice),
-                low: Math.min(last.low, closedPrice),
-              };
-              const updated = [...list.slice(0, -1), closed];
-              let t = last.time + stepMs;
-              while (t <= curCandleOpen) {
-                updated.push({
-                  time: t,
-                  open: closed.close,
-                  high: closed.close,
-                  low: closed.close,
-                  close: closed.close,
-                });
-                t += stepMs;
+              const gapCount = Math.floor((curCandleOpen - last.time) / stepMs);
+              if (gapCount > 1) {
+                next[pid] = getDeterministicCandlesAtTime(pObj, timeframe, now, 4320);
+              } else {
+                next[pid] = [
+                  ...list.slice(0, -1),
+                  bgSnap.prevClosedCandle,
+                  bgSnap.candle,
+                ].slice(-5500);
               }
-              next[pid] = updated.slice(-5500);
             } else if (
-              pVal !== last.close ||
-              pVal > last.high ||
-              pVal < last.low
+              bgSnap.candle.close !== last.close ||
+              bgSnap.candle.high !== last.high ||
+              bgSnap.candle.low !== last.low ||
+              bgSnap.candle.open !== last.open
             ) {
               changed = true;
-              next[pid] = [
-                ...list.slice(0, -1),
-                {
-                  ...last,
-                  close: pVal,
-                  high: Math.max(last.high, pVal),
-                  low: Math.min(last.low, pVal),
-                },
-              ];
+              next[pid] = [...list.slice(0, -1), bgSnap.candle];
             }
           }
           return changed ? next : prev;
         });
       }
-    }, motionProfile.loopIntervalMs);
+    }, Math.max(100, motionProfile.loopIntervalMs));
 
     return () => clearInterval(tickInterval);
   }, [activePair.id, timeframe]);
 
-  // Smooth active candle state sync (20Hz React state + 120fps direct target ref to canvas)
+  // Smooth globally-synced active candle state sync (20Hz React state + 120fps direct target ref to canvas)
   useEffect(() => {
     let lastStateSync = 0;
     let lastHistorySample = 0;
 
     const syncInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        if (hiddenAtMsRef.current === null) {
+          hiddenAtMsRef.current = getOfficialUtcNow();
+        }
+        return;
+      }
       const now = getOfficialUtcNow();
+      lastVisibleTickMsRef.current = now;
       const ivMs = TIMEFRAME_MS[timeframe];
       const expectedOpen = Math.floor(now / ivMs) * ivMs;
       const curPair = activePairRef.current;
 
-      const activeSim = getOrInitPairSim(curPair, curPair.basePrice, expectedOpen);
-      activeSim.displayPrice += (activeSim.targetPrice - activeSim.displayPrice) * 0.28;
-      liveTargetPriceRef.current = activeSim.targetPrice;
-      const smoothActiveP = Number(activeSim.displayPrice.toFixed(curPair.decimals));
-      setDisplayPrice(smoothActiveP);
+      const snap = getDeterministicLiveSnapshot(curPair, timeframe, now);
+      const activeSim = getOrInitPairSim(
+        curPair,
+        snap.displayPrice,
+        expectedOpen,
+        snap.candle.open
+      );
+      activeSim.targetPrice = snap.livePrice;
+      activeSim.displayPrice = snap.displayPrice;
+      activeSim.currentCandleOpenPrice = snap.candle.open;
+      activeSim.prevClosedCandleTime = snap.prevClosedCandle.time;
+      activeSim.prevClosedTargetPrice = snap.prevClosedCandle.close;
+      activeSim.lastCandleOpenMs = expectedOpen;
+      liveTargetPriceRef.current = snap.livePrice;
+      setDisplayPrice(snap.displayPrice);
 
       const perfNow = performance.now();
       if (perfNow - lastHistorySample >= 500) {
@@ -3694,12 +3921,11 @@ function AppWorkspace() {
           if (!hasOpen) return prev;
           return prev.map((t) => {
             if (t.status !== 'open') return t;
-            const tSim = pairSimRef.current[t.pairId];
             const pObj = ASSET_PAIRS.find((x) => x.id === t.pairId) ?? curPair;
             const sample =
               t.pairId === curPair.id
-                ? smoothActiveP
-                : Number((tSim?.displayPrice ?? t.entryPrice).toFixed(pObj.decimals));
+                ? snap.displayPrice
+                : getDeterministicLiveSnapshot(pObj, timeframe, now).displayPrice;
             const hist = t.priceHistory ? [...t.priceHistory, sample] : [t.entryPrice, sample];
             return {
               ...t,
@@ -3718,91 +3944,35 @@ function AppWorkspace() {
           const last = pairList[pairList.length - 1];
 
           if (expectedOpen > last.time) {
-            let finalClose =
-              activeSim.prevClosedCandleTime === last.time
-                ? activeSim.prevClosedTargetPrice
-                : smoothActiveP;
-
-            if (
-              activeSim.prevClosedCandleTime !== last.time &&
-              activeSim.activeTargetSignal &&
-              activeSim.activeTargetSignal.targetCandleTime === last.time
-            ) {
-              const tSig = activeSim.activeTargetSignal;
-              const sigDir: 1 | -1 = tSig.direction === 'buy' ? 1 : -1;
-              const tfScaleSync = Math.max(0.55, Math.min(2.6, Math.pow(ivMs / 60_000, 0.25)));
-              const { minBody, maxBody } = getSignalBodyBounds(
-                curPair.volatility * tfScaleSync,
-                tSig.strength
-              );
-              const signedBody = (finalClose - last.open) * sigDir;
-              if (signedBody < minBody) {
-                finalClose = Number(
-                  Math.max(
-                    curPair.priceStep * 4,
-                    last.open + sigDir * minBody * 1.06
-                  ).toFixed(curPair.decimals)
-                );
-                activeSim.targetPrice = finalClose;
-                activeSim.displayPrice = finalClose;
-                activeSim.prevClosedCandleTime = last.time;
-                activeSim.prevClosedTargetPrice = finalClose;
-              } else if (signedBody > maxBody) {
-                finalClose = Number(
-                  Math.max(
-                    curPair.priceStep * 4,
-                    last.open + sigDir * maxBody * 0.95
-                  ).toFixed(curPair.decimals)
-                );
-                activeSim.targetPrice = finalClose;
-                activeSim.displayPrice = finalClose;
-                activeSim.prevClosedCandleTime = last.time;
-                activeSim.prevClosedTargetPrice = finalClose;
-              }
+            const gapCount = Math.floor((expectedOpen - last.time) / ivMs);
+            if (gapCount > 1) {
+              return {
+                ...prev,
+                [curPair.id]: getDeterministicCandlesAtTime(curPair, timeframe, now, 4320),
+              };
             }
-
-            const closedCandle: Candle = {
-              ...last,
-              close: finalClose,
-              high: Math.max(last.high, finalClose),
-              low: Math.min(last.low, finalClose),
-            };
-            const updated = [...pairList.slice(0, -1), closedCandle];
-
-            let t = last.time + ivMs;
-            const openP = closedCandle.close;
-            while (t <= expectedOpen) {
-              updated.push({
-                time: t,
-                open: openP,
-                high: openP,
-                low: openP,
-                close: openP,
-              });
-              t += ivMs;
-            }
+            const updated = [
+              ...pairList.slice(0, -1),
+              snap.prevClosedCandle,
+              snap.candle,
+            ];
             return {
               ...prev,
               [curPair.id]: updated.slice(-5500),
             };
           }
 
-          const updatedLive: Candle = {
-            ...last,
-            close: smoothActiveP,
-            high: Math.max(last.high, smoothActiveP),
-            low: Math.min(last.low, smoothActiveP),
-          };
           if (
-            updatedLive.close === last.close &&
-            updatedLive.high === last.high &&
-            updatedLive.low === last.low
+            snap.candle.close === last.close &&
+            snap.candle.high === last.high &&
+            snap.candle.low === last.low &&
+            snap.candle.open === last.open
           ) {
             return prev;
           }
           return {
             ...prev,
-            [curPair.id]: [...pairList.slice(0, -1), updatedLive],
+            [curPair.id]: [...pairList.slice(0, -1), snap.candle],
           };
         });
       }
@@ -3810,6 +3980,74 @@ function AppWorkspace() {
 
     return () => clearInterval(syncInterval);
   }, [activePair.id, timeframe]);
+
+  // Instant exact UTC reconciliation whenever returning from minimized tab or screen lock
+  useEffect(() => {
+    const reconcileAfterBackground = () => {
+      const now = getOfficialUtcNow();
+      setUtcNowMs(now);
+      hiddenAtMsRef.current = null;
+      lastVisibleTickMsRef.current = now;
+      const stepMs = TIMEFRAME_MS[timeframe] ?? 60_000;
+      const expectedOpen = Math.floor(now / stepMs) * stepMs;
+
+      setCandlesMap((prev) => {
+        const next: Record<string, Candle[]> = {};
+        let anyChanged = false;
+        for (const pid of Object.keys(prev)) {
+          const pairObj = ASSET_PAIRS.find((x) => x.id === pid);
+          if (!pairObj) {
+            next[pid] = prev[pid];
+            continue;
+          }
+          const rebuilt = getDeterministicCandlesAtTime(pairObj, timeframe, now, 4320);
+          next[pid] = rebuilt;
+          anyChanged = true;
+
+          const snap = getDeterministicLiveSnapshot(pairObj, timeframe, now);
+          const sim = getOrInitPairSim(pairObj, snap.displayPrice, expectedOpen, snap.candle.open);
+          sim.targetPrice = snap.livePrice;
+          sim.displayPrice = snap.displayPrice;
+          sim.currentCandleOpenPrice = snap.candle.open;
+          sim.prevClosedCandleTime = snap.prevClosedCandle.time;
+          sim.prevClosedTargetPrice = snap.prevClosedCandle.close;
+          sim.lastCandleOpenMs = expectedOpen;
+          sim.ticksInCandle = 0;
+          if (pid === activePairRef.current.id) {
+            liveTargetPriceRef.current = snap.livePrice;
+            setDisplayPrice(snap.displayPrice);
+          }
+        }
+        return anyChanged ? next : prev;
+      });
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (hiddenAtMsRef.current === null) {
+          hiddenAtMsRef.current = getOfficialUtcNow();
+        }
+      } else if (document.visibilityState === 'visible') {
+        reconcileAfterBackground();
+      }
+    };
+
+    const onFocusOrPageShow = () => {
+      if (document.visibilityState === 'visible') {
+        reconcileAfterBackground();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocusOrPageShow);
+    window.addEventListener('pageshow', onFocusOrPageShow);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocusOrPageShow);
+      window.removeEventListener('pageshow', onFocusOrPageShow);
+    };
+  }, [timeframe]);
 
   const computeClockExpiryMs = (nowMs: number, durationSec: number) => {
     const curMinOpen = Math.floor(nowMs / 60_000) * 60_000;
@@ -4437,7 +4675,7 @@ function AppWorkspace() {
       if (!auth.currentUser || hasManualVipOverride) return;
       lastAutoSyncedLbKeyRef.current = syncKey;
       void savePublicLeaderboardOverride({
-        accountUid: '91973015',
+        accountUid: activeAccountId,
         displayName,
         country,
         profitBalance: currentCycleLiveTradeStats.profitBalance,
@@ -4469,12 +4707,13 @@ function AppWorkspace() {
     [trades]
   );
 
-  // Debounced sync of settled liveBalance back to cloud wallet when signed in with Google
+  // Debounced sync of settled liveBalance & demoBalance back to cloud wallet when signed in with Google
   useEffect(() => {
     if (!authUid || !auth.currentUser?.emailVerified) return;
+    if (cloudWalletHydratedForUid !== authUid) return;
     if (hasOpenLiveTrade) return;
 
-    const syncKey = `${activeAccountId}|${liveBalance.toFixed(2)}|${accountCurrency}`;
+    const syncKey = `${activeAccountId}|${liveBalance.toFixed(2)}|${demoBalance.toFixed(2)}|${accountCurrency}`;
     if (lastSyncedWalletKeyRef.current === syncKey) return;
 
     const timer = window.setTimeout(() => {
@@ -4495,11 +4734,12 @@ function AppWorkspace() {
           lastSyncedWalletKeyRef.current = '';
         }
       });
-    }, 1800);
+    }, 1500);
 
     return () => window.clearTimeout(timer);
   }, [
     authUid,
+    cloudWalletHydratedForUid,
     hasOpenLiveTrade,
     activeAccountId,
     activeAccountEmail,
@@ -4510,9 +4750,53 @@ function AppWorkspace() {
     accountProfile.country,
   ]);
 
+  // Debounced cross-device sync of Trade History (Analytics & Leaderboard source), Demo/Live Balance, Currency & Mode
+  useEffect(() => {
+    if (!authUid || !auth.currentUser?.emailVerified) return;
+    if (cloudTradesHydratedForUid !== authUid) return;
+
+    const realTrades = trades.filter((t) => !INITIAL_SEEDED_TRADE_IDS.has(t.id));
+    const tradeSig = buildTradeSyncSignature(realTrades);
+    const stateSig = `${tradeSig}|${liveBalance.toFixed(2)}|${demoBalance.toFixed(
+      2
+    )}|${accountCurrency}|${accountMode}`;
+    if (lastCloudTradeStateSigRef.current === stateSig) return;
+
+    const timer = window.setTimeout(() => {
+      if (!auth.currentUser?.emailVerified) return;
+      lastCloudTradeStateSigRef.current = stateSig;
+      void saveMyCloudTradeState({
+        accountUid: activeAccountId,
+        trades: realTrades,
+        liveBalance,
+        demoBalance,
+        currency: accountCurrency,
+        accountMode,
+      }).catch(() => {
+        if (lastCloudTradeStateSigRef.current === stateSig) {
+          lastCloudTradeStateSigRef.current = '';
+        }
+      });
+    }, 1000);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authUid,
+    cloudTradesHydratedForUid,
+    activeAccountId,
+    trades,
+    liveBalance,
+    demoBalance,
+    accountCurrency,
+    accountMode,
+  ]);
+
   const handleConnectCloudAdmin = useCallback(async (): Promise<boolean> => {
     try {
-      const user = auth.currentUser ?? (await signInWithGooglePopup());
+      let user = auth.currentUser;
+      if (!user || !(await checkIsCloudAdmin(user))) {
+        user = await signInWithGooglePopup();
+      }
       setAuthUid(user.uid);
       setAuthEmail(user.email ?? null);
       const superFlag = isVerifiedSuperAdmin(user);
@@ -4564,7 +4848,7 @@ function AppWorkspace() {
           return { ok: false, msg: 'Please enter a valid Gmail address.' };
         }
         if (raw.includes('SUPER_ADMIN_ONLY')) {
-          return { ok: false, msg: 'Only the Main Owner Gmail can add admins.' };
+          return { ok: false, msg: 'Only an authorized Super Admin Gmail can add admins.' };
         }
         return { ok: false, msg: 'Could not add admin Gmail. Please check connection and try again.' };
       }

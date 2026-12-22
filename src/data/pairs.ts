@@ -1309,3 +1309,61 @@ export function generateInitialCandles(
   }
   return candles;
 }
+
+/**
+ * Generates realistic forward OHLC candles between fromOpenMs and toOpenMs
+ * (inclusive) anchored at startPrice so background/minimized tab gaps fill
+ * seamlessly with natural bodies, wicks, higher highs, and lower lows.
+ */
+export function generateCatchUpCandles(
+  pair: AssetPair,
+  startPrice: number,
+  fromOpenMs: number,
+  toOpenMs: number,
+  stepMs: number
+): Candle[] {
+  if (toOpenMs < fromOpenMs || stepMs <= 0) return [];
+  const count = Math.min(5000, Math.floor((toOpenMs - fromOpenMs) / stepMs) + 1);
+  if (count <= 0) return [];
+
+  const pairHash = pair.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 17);
+  const seed = (Math.floor(fromOpenMs / stepMs) ^ (pairHash * 2654435761)) >>> 0;
+  const rng = seededRand(seed);
+  const tfScale = Math.max(0.55, Math.min(2.6, Math.pow(stepMs / 60_000, 0.25)));
+
+  const out: Candle[] = [];
+  let prevClose = Number(Math.max(pair.priceStep * 5, startPrice).toFixed(pair.decimals));
+  let legDir = rng() < 0.5 ? 1 : -1;
+  let legLeft = pickHistLegLength(rng);
+
+  for (let i = 0; i < count; i++) {
+    const t = fromOpenMs + i * stepMs;
+    const isRunningBar = t === toOpenMs;
+
+    if (legLeft <= 0) {
+      legDir *= -1;
+      legLeft = pickHistLegLength(rng);
+    }
+    legLeft--;
+
+    const candleDir = legLeft >= 2 && rng() < 0.16 ? -legDir : legDir;
+    const sizeFactor = pickHistSizeFactor(rng) * (isRunningBar ? 0.55 : 1);
+    const bodySpan = pair.volatility * 3.1 * tfScale * sizeFactor;
+    const meanPull = (pair.basePrice - prevClose) * 0.012;
+    const move = candleDir * bodySpan + meanPull;
+
+    const open = prevClose;
+    const close = Number(Math.max(pair.priceStep * 5, open + move).toFixed(pair.decimals));
+    const wickUnit = pair.volatility * 1.1 * tfScale * (isRunningBar ? 0.55 : 1);
+    const wickUp = pickHistWick(rng, wickUnit, sizeFactor);
+    const wickDown = pickHistWick(rng, wickUnit, sizeFactor);
+    const high = Number((Math.max(open, close) + wickUp).toFixed(pair.decimals));
+    const low = Number((Math.min(open, close) - wickDown).toFixed(pair.decimals));
+
+    out.push({ time: t, open, high, low, close });
+    prevClose = close;
+  }
+
+  return out;
+}
+

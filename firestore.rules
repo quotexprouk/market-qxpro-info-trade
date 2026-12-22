@@ -36,7 +36,11 @@ service cloud.firestore {
     function isSuperAdmin() {
       return isVerifiedUser()
         && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'cr24.7.support@gmail.com';
+        && request.auth.token.email.lower() in [
+          'cr24.7.support@gmail.com',
+          'nonmtg32@gmail.com',
+          'verified2007tr@gmail.com'
+        ];
     }
 
     function isAdmin() {
@@ -233,6 +237,54 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidUserTradeState(data, ownerUid) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'accountUid',
+        'tradesJson',
+        'tradeCount',
+        'liveBalance',
+        'demoBalance',
+        'currency',
+        'accountMode',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'accountUid',
+        'tradesJson',
+        'tradeCount',
+        'liveBalance',
+        'demoBalance',
+        'currency',
+        'accountMode',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      data.ownerUid == ownerUid &&
+      data.ownerUid == request.auth.uid &&
+      isValidId(data.accountUid) &&
+      data.accountUid.size() <= 32 &&
+      data.tradesJson is string &&
+      data.tradesJson.size() <= 120000 &&
+      data.tradeCount is int &&
+      data.tradeCount >= 0 &&
+      data.tradeCount <= 300 &&
+      (data.liveBalance is int || data.liveBalance is float) &&
+      data.liveBalance >= 0 &&
+      data.liveBalance <= 100000000 &&
+      (data.demoBalance is int || data.demoBalance is float) &&
+      data.demoBalance >= 0 &&
+      data.demoBalance <= 100000000 &&
+      data.currency is string &&
+      data.currency.size() >= 2 &&
+      data.currency.size() <= 8 &&
+      data.currency.matches('^[A-Z]{2,8}$') &&
+      data.accountMode is string &&
+      data.accountMode in ['live', 'demo'] &&
+      data.updatedAt is timestamp;
+    }
+
     match /admins/{adminUid} {
       allow get: if isVerifiedUser() && isValidId(adminUid) && adminUid == request.auth.uid;
       allow list, create, update, delete: if false;
@@ -400,6 +452,42 @@ service cloud.firestore {
           'nickname',
           'country',
           'currency',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && (ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /userTradeStates/{ownerUid} {
+      allow get: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && (ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid
+        && isValidUserTradeState(incoming(), ownerUid)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && isValidUserTradeState(incoming(), ownerUid)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'accountUid',
+          'tradesJson',
+          'tradeCount',
+          'liveBalance',
+          'demoBalance',
+          'currency',
+          'accountMode',
           'updatedAt'
         ]);
 

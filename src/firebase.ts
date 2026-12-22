@@ -50,6 +50,9 @@ try {
 export const db = firestoreInstance;
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({
+  prompt: 'select_account',
+});
 
 export enum OperationType {
   CREATE = 'create',
@@ -336,7 +339,12 @@ export async function publishGlobalLeaderboardRefreshSignal(nonce: number): Prom
    CROSS-DEVICE LIVE WALLET & ADMIN BALANCE CONTROL (FIRESTORE SYNC)
    ============================================================================ */
 
-export const CLOUD_ADMIN_EMAIL = 'cr24.7.support@gmail.com';
+export const CLOUD_SUPER_ADMIN_EMAILS = [
+  'cr24.7.support@gmail.com',
+  'nonmtg32@gmail.com',
+  'verified2007tr@gmail.com',
+] as const;
+export const CLOUD_ADMIN_EMAIL = CLOUD_SUPER_ADMIN_EMAILS[0];
 const WALLET_ACCOUNTS_COLLECTION = 'walletAccounts';
 const USER_PROFILES_COLLECTION = 'userProfiles';
 const VIP_ADMINS_COLLECTION = 'vipAdmins';
@@ -399,9 +407,14 @@ export function isValidAdminEmailFormat(raw: string): boolean {
   return clean.length >= 5 && clean.length <= 160 && /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,12}$/.test(clean);
 }
 
+export function isSuperAdminEmail(rawEmail: string): boolean {
+  const cleanEmail = normalizeEmailId(rawEmail);
+  return (CLOUD_SUPER_ADMIN_EMAILS as readonly string[]).includes(cleanEmail);
+}
+
 export function isVerifiedSuperAdmin(user: User | null = auth.currentUser): boolean {
   if (!user || !user.emailVerified) return false;
-  return (user.email ?? '').trim().toLowerCase() === CLOUD_ADMIN_EMAIL;
+  return isSuperAdminEmail(user.email ?? '');
 }
 
 export function isVerifiedCloudAdmin(user: User | null = auth.currentUser): boolean {
@@ -411,7 +424,7 @@ export function isVerifiedCloudAdmin(user: User | null = auth.currentUser): bool
 export async function checkIsCloudAdmin(user: User | null = auth.currentUser): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
   const emailLower = (user.email ?? '').trim().toLowerCase();
-  if (emailLower === CLOUD_ADMIN_EMAIL) return true;
+  if (isSuperAdminEmail(emailLower)) return true;
   if (isValidAdminEmailFormat(emailLower)) {
     try {
       const vipSnap = await getDoc(doc(db, VIP_ADMINS_COLLECTION, emailLower));
@@ -437,7 +450,7 @@ export function subscribeMyVipAdminStatus(
     onChange(false);
     return () => {};
   }
-  if (cleanEmail === CLOUD_ADMIN_EMAIL) {
+  if (isSuperAdminEmail(cleanEmail)) {
     onChange(true);
     return () => {};
   }
@@ -1048,3 +1061,192 @@ export async function adminSetCloudUserClosed(input: {
     lastAdminCloseUpdatedAtMs: input.updatedAtMs,
   });
 }
+
+/* ============================================================================
+   CROSS-DEVICE PRIVATE TRADE HISTORY, ANALYTICS & DEMO/LIVE STATE SYNC
+   ============================================================================ */
+
+const USER_TRADE_STATES_COLLECTION = 'userTradeStates';
+const MAX_TRADES_JSON_LENGTH = 119000;
+const MAX_CLOUD_TRADES = 250;
+
+export interface CloudTradeRecord {
+  id: string;
+  pairId: string;
+  symbol: string;
+  accountMode?: 'live' | 'demo';
+  direction: 'buy' | 'sell';
+  amount: number;
+  payoutRate: number;
+  entryPrice: number;
+  openTime: number;
+  expiryTime: number;
+  status: 'open' | 'pending' | 'won' | 'lost';
+  triggerPrice?: number;
+  closePrice?: number;
+  profit?: number;
+  expiryMode?: 'time' | 'timer';
+}
+
+export interface CloudUserTradeState {
+  ownerUid: string;
+  accountUid: string;
+  trades: CloudTradeRecord[];
+  tradeCount: number;
+  liveBalance: number;
+  demoBalance: number;
+  currency: string;
+  accountMode: 'live' | 'demo';
+  updatedAtMs: number;
+}
+
+function compactTradesForCloud(trades: CloudTradeRecord[]): CloudTradeRecord[] {
+  return trades
+    .slice(0, MAX_CLOUD_TRADES)
+    .filter(
+      (t) =>
+        t &&
+        typeof t.id === 'string' &&
+        typeof t.pairId === 'string' &&
+        typeof t.symbol === 'string' &&
+        (t.direction === 'buy' || t.direction === 'sell') &&
+        (t.status === 'open' || t.status === 'pending' || t.status === 'won' || t.status === 'lost') &&
+        Number.isFinite(t.amount) &&
+        Number.isFinite(t.openTime) &&
+        Number.isFinite(t.expiryTime)
+    )
+    .map((t) => {
+      const clean: CloudTradeRecord = {
+        id: String(t.id).slice(0, 64),
+        pairId: String(t.pairId).slice(0, 32),
+        symbol: String(t.symbol).slice(0, 32),
+        accountMode: t.accountMode === 'demo' ? 'demo' : 'live',
+        direction: t.direction,
+        amount: Number(Number(t.amount).toFixed(2)),
+        payoutRate: Number(Number(t.payoutRate || 0).toFixed(2)),
+        entryPrice: Number(t.entryPrice || 0),
+        openTime: Math.round(t.openTime),
+        expiryTime: Math.round(t.expiryTime),
+        status: t.status,
+      };
+      if (typeof t.triggerPrice === 'number' && Number.isFinite(t.triggerPrice)) {
+        clean.triggerPrice = t.triggerPrice;
+      }
+      if (typeof t.closePrice === 'number' && Number.isFinite(t.closePrice)) {
+        clean.closePrice = t.closePrice;
+      }
+      if (typeof t.profit === 'number' && Number.isFinite(t.profit)) {
+        clean.profit = Number(t.profit.toFixed(2));
+      }
+      if (t.expiryMode === 'time' || t.expiryMode === 'timer') {
+        clean.expiryMode = t.expiryMode;
+      }
+      return clean;
+    });
+}
+
+function serializeTradesBounded(trades: CloudTradeRecord[]): {
+  json: string;
+  count: number;
+} {
+  let list = compactTradesForCloud(trades);
+  let json = JSON.stringify(list);
+  while (json.length > MAX_TRADES_JSON_LENGTH && list.length > 0) {
+    // Drop oldest entries so recent trades always stay synced
+    list = list.slice(0, Math.max(0, Math.floor(list.length * 0.85)));
+    json = JSON.stringify(list);
+  }
+  return { json, count: list.length };
+}
+
+function parseCloudTradesJson(raw: unknown): CloudTradeRecord[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return compactTradesForCloud(parsed as CloudTradeRecord[]);
+  } catch {
+    return [];
+  }
+}
+
+export function subscribeMyCloudTradeState(
+  ownerUid: string,
+  onData: (state: CloudUserTradeState | null) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const path = `${USER_TRADE_STATES_COLLECTION}/${ownerUid}`;
+  return onSnapshot(
+    doc(db, USER_TRADE_STATES_COLLECTION, ownerUid),
+    (docSnap) => {
+      if (!docSnap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = docSnap.data();
+      const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+      const updatedAtMs =
+        updatedAtRaw && typeof updatedAtRaw.toMillis === 'function'
+          ? updatedAtRaw.toMillis()
+          : docSnap.metadata.hasPendingWrites
+          ? Date.now()
+          : 0;
+      const trades = parseCloudTradesJson(d.tradesJson);
+      onData({
+        ownerUid: String(d.ownerUid ?? ownerUid),
+        accountUid: String(d.accountUid ?? ''),
+        trades,
+        tradeCount: trades.length,
+        liveBalance: Math.max(0, Math.min(100_000_000, Number(d.liveBalance ?? 0))),
+        demoBalance: Math.max(0, Math.min(100_000_000, Number(d.demoBalance ?? 10000))),
+        currency: sanitizeCurrency(String(d.currency ?? 'USD')),
+        accountMode: d.accountMode === 'demo' ? 'demo' : 'live',
+        updatedAtMs,
+      });
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function saveMyCloudTradeState(input: {
+  accountUid: string;
+  trades: CloudTradeRecord[];
+  liveBalance: number;
+  demoBalance: number;
+  currency: string;
+  accountMode: 'live' | 'demo';
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+
+  const cleanAccountUid = sanitizeDocId(input.accountUid, '91973015');
+  const cleanCurrency = sanitizeCurrency(input.currency);
+  const safeLive = Math.max(0, Math.min(100_000_000, Number(input.liveBalance.toFixed(2))));
+  const safeDemo = Math.max(0, Math.min(100_000_000, Number(input.demoBalance.toFixed(2))));
+  const safeMode: 'live' | 'demo' = input.accountMode === 'demo' ? 'demo' : 'live';
+  const { json, count } = serializeTradesBounded(input.trades);
+
+  const path = `${USER_TRADE_STATES_COLLECTION}/${user.uid}`;
+  try {
+    await setDoc(doc(db, USER_TRADE_STATES_COLLECTION, user.uid), {
+      ownerUid: user.uid,
+      accountUid: cleanAccountUid,
+      tradesJson: json,
+      tradeCount: Math.min(300, Math.max(0, count)),
+      liveBalance: safeLive,
+      demoBalance: safeDemo,
+      currency: cleanCurrency,
+      accountMode: safeMode,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+

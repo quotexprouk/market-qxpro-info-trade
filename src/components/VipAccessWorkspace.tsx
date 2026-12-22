@@ -56,6 +56,8 @@ import {
 
 export const VIP_ACCESS_ADMIN_EMAILS = [
   'cr24.7.support@gmail.com',
+  'nonmtg32@gmail.com',
+  'verified2007tr@gmail.com',
 ] as const;
 
 export const VIP_ACCESS_VALID_PASSWORDS = [
@@ -710,7 +712,7 @@ export const VipAccessGateModal: React.FC<VipAccessGateModalProps> = ({
         {onConnectGoogleAdmin ? (
           <div className="p-6 flex flex-col gap-4">
             <p className="text-[12.5px] text-[#9BA3BC] leading-relaxed text-center">
-              Sign in with the Main Owner Gmail (<span className="text-white font-semibold">cr24.7.support@gmail.com</span>) or an authorized Sub-Admin Gmail added in Admin Permissions.
+              Sign in with an authorized <span className="text-white font-semibold">Super Admin</span> Gmail or a Sub-Admin Gmail added in Admin Permissions.
             </p>
 
             {errorMsg && (
@@ -2334,8 +2336,8 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                 </div>
               </div>
               <div className="px-3 py-1.5 rounded-[5px] bg-[#141824] border border-[#0FAF59]/45 text-[#2CE07F] text-[11px] font-bold">
-                {isBn ? 'মেইন মালিক: ' : 'Main Owner: '}
-                <span className="font-mono-num">{superAdminEmail}</span>
+                {isBn ? 'সুপার অ্যাডমিন: ' : 'Super Admin: '}
+                <span className="font-mono-num">{cloudAuthEmail || superAdminEmail}</span>
               </div>
             </div>
 

@@ -281,6 +281,72 @@
         "addedByEmail",
         "addedAt"
       ]
+    },
+    "UserTradeState": {
+      "title": "UserTradeState",
+      "description": "Private cross-device synced trading history (powering Analytics and Leaderboard profit/loss), Demo/Live balances, currency, and mode.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountUid": {
+          "type": "string",
+          "description": "Trading account UID.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tradesJson": {
+          "type": "string",
+          "description": "Compact JSON array of user TradeOrder records (without bloated priceHistory arrays).",
+          "maxLength": 120000
+        },
+        "tradeCount": {
+          "type": "integer",
+          "description": "Number of trades stored in tradesJson."
+        },
+        "liveBalance": {
+          "type": "number",
+          "description": "Mirrored Live balance for fast cross-device restoration."
+        },
+        "demoBalance": {
+          "type": "number",
+          "description": "Authoritative cross-device Demo balance."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Selected account currency code.",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[A-Z]{2,8}$"
+        },
+        "accountMode": {
+          "type": "string",
+          "description": "Active trading account mode ('live' or 'demo').",
+          "enum": ["live", "demo"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last trade state sync."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "accountUid",
+        "tradesJson",
+        "tradeCount",
+        "liveBalance",
+        "demoBalance",
+        "currency",
+        "accountMode",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -307,6 +373,12 @@
         "$ref": "#/entities/VipAdminRecord"
       },
       "description": "Delegated sub-admin allowlist managed exclusively by the Super Admin."
+    },
+    "/userTradeStates/{ownerUid}": {
+      "schema": {
+        "$ref": "#/entities/UserTradeState"
+      },
+      "description": "Private per-user cross-device trade history, analytics source data, demo/live balances, currency, and account mode."
     }
   }
 }
