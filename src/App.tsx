@@ -96,7 +96,9 @@ import {
   loadDepositHistory,
   loadLocalWithdrawals,
   mergeFinancialHistory,
+  parseTransactionTimestamp,
   saveDepositHistory,
+  saveLocalWithdrawals,
 } from './utils/financialHistory';
 import {
   AutoSignalItem,
@@ -5867,9 +5869,14 @@ function AppWorkspace() {
                   profile={accountProfile}
                   cloudRequests={myCloudWithdrawals}
                   depositHistory={depositHistory}
+                  historyVersion={paymentsListTick}
                   onSubmitCloudWithdrawal={handleSubmitCloudWithdrawal}
                   onWithdraw={(amt) => {
                     setLiveBalance((b) => Math.max(0, Number((b - amt).toFixed(2))));
+                    setPaymentsListTick((n) => n + 1);
+                  }}
+                  onRefundWithdrawal={(amt) => {
+                    setLiveBalance((b) => Math.max(0, Number((b + amt).toFixed(2))));
                     setPaymentsListTick((n) => n + 1);
                   }}
                   onNavigateTab={handleSubNavTab}
@@ -5892,6 +5899,45 @@ function AppWorkspace() {
                   transactions={allFinancialTransactions}
                   onNavigateTab={handleSubNavTab}
                   onOpenExchangeCurrency={() => setModal({ type: 'exchangeCurrency' })}
+                  onCancelPendingWithdrawal={(tx) => {
+                    if (tx.type !== 'withdrawal' || tx.status !== 'pending') return;
+                    const localWds = loadLocalWithdrawals(activeAccountId);
+                    let found = false;
+                    let shouldRefund = false;
+                    const nextWds = localWds.map((w) => {
+                      if (w.id !== tx.id) return w;
+                      found = true;
+                      if (w.status !== 'pending') return w;
+                      shouldRefund = !w.refunded;
+                      return {
+                        ...w,
+                        status: 'failed' as const,
+                        canceledByUser: true,
+                        refunded: true,
+                      };
+                    });
+                    if (!found) {
+                      shouldRefund = !tx.refunded;
+                      nextWds.unshift({
+                        id: tx.id,
+                        dateStr: tx.dateStr,
+                        timeStr: tx.timeStr,
+                        createdAtMs: tx.createdAtMs,
+                        status: 'failed',
+                        method: tx.method,
+                        amount: tx.amount,
+                        receiveType: tx.receiveType,
+                        accountDetails: tx.accountDetails,
+                        canceledByUser: true,
+                        refunded: true,
+                      });
+                    }
+                    saveLocalWithdrawals(activeAccountId, nextWds);
+                    if (shouldRefund) {
+                      setLiveBalance((b) => Math.max(0, Number((b + tx.amount).toFixed(2))));
+                    }
+                    setPaymentsListTick((n) => n + 1);
+                  }}
                 />
               )}
 
@@ -6085,6 +6131,272 @@ function AppWorkspace() {
                           'Could not save review in Firestore. Ensure updated firestore.rules are deployed.',
                       };
                     }
+                  }}
+                  ownLiveBalance={liveBalance}
+                  ownTransactions={allFinancialTransactions}
+                  onCreateOwnTransaction={(input) => {
+                    if (!isSuperAdmin) {
+                      return {
+                        ok: false,
+                        message: 'Only Super Admin accounts can use Admin Financial Access.',
+                      };
+                    }
+                    const createdAtMs =
+                      parseTransactionTimestamp(input.dateStr, input.timeStr) || Date.now();
+                    const existingIds = [
+                      ...depositHistory.map((p) => p.id),
+                      ...loadLocalWithdrawals(activeAccountId).map((w) => w.id),
+                      ...myCloudWithdrawals.map((w) => w.requestId),
+                    ];
+                    const newId = generateUniqueTransactionId(existingIds);
+                    if (input.type === 'deposit') {
+                      const record: FinancialTransactionRecord = {
+                        id: newId,
+                        type: 'deposit',
+                        status: 'pending',
+                        method: input.method,
+                        amount: Number(input.amount.toFixed(2)),
+                        createdAtMs,
+                        dateStr: input.dateStr,
+                        timeStr: input.timeStr,
+                        balanceApplied: false,
+                        refunded: false,
+                        source: 'admin',
+                        isLocalAdminEdit: true,
+                        editedAtMs: Date.now(),
+                      };
+                      setDepositHistory((prev) => {
+                        const next = [record, ...prev].sort(
+                          (a, b) => b.createdAtMs - a.createdAtMs || Number(b.id) - Number(a.id)
+                        );
+                        saveDepositHistory(activeAccountId, next);
+                        return next;
+                      });
+                      setPaymentsListTick((n) => n + 1);
+                      return {
+                        ok: true,
+                        message: `Admin Deposit #${newId} created (Pending). Verify it below.`,
+                      };
+                    }
+
+                    const localWds = loadLocalWithdrawals(activeAccountId);
+                    const nextWds = [
+                      {
+                        id: newId,
+                        dateStr: input.dateStr,
+                        timeStr: input.timeStr,
+                        createdAtMs,
+                        status: 'pending' as const,
+                        method: input.method,
+                        amount: Number(input.amount.toFixed(2)),
+                        receiveType: input.receiveType,
+                        accountDetails: input.accountDetails,
+                        refunded: false,
+                        balanceApplied: false,
+                        source: 'admin' as const,
+                        isLocalAdminEdit: true,
+                        editedAtMs: Date.now(),
+                      },
+                      ...localWds,
+                    ].sort(
+                      (a, b) =>
+                        (b.createdAtMs || 0) - (a.createdAtMs || 0) ||
+                        Number(b.id) - Number(a.id)
+                    );
+                    saveLocalWithdrawals(activeAccountId, nextWds);
+                    setPaymentsListTick((n) => n + 1);
+                    return {
+                      ok: true,
+                      message: `Admin Withdrawal #${newId} created (Pending). Verify it below.`,
+                    };
+                  }}
+                  onReviewOwnTransaction={(tx, nextStatus, options) => {
+                    if (!isSuperAdmin) {
+                      return {
+                        ok: false,
+                        message: 'Only Super Admin accounts can review own transactions.',
+                      };
+                    }
+                    const nowEditMs = Date.now();
+                    if (tx.type === 'deposit') {
+                      const prevCredited = Boolean(tx.balanceApplied);
+                      let nextCredited = prevCredited;
+                      let nextRefunded = Boolean(tx.refunded);
+                      let delta = 0;
+
+                      if (nextStatus === 'succeeded' && !prevCredited) {
+                        delta = tx.amount;
+                        nextCredited = true;
+                        nextRefunded = false;
+                      } else if (
+                        nextStatus === 'failed' &&
+                        options?.refundLiveBalance &&
+                        prevCredited
+                      ) {
+                        delta = -tx.amount;
+                        nextCredited = false;
+                        nextRefunded = true;
+                      }
+
+                      if (delta !== 0) {
+                        setLiveBalance((b) => Math.max(0, Number((b + delta).toFixed(2))));
+                      }
+                      if (nextStatus === 'succeeded') {
+                        const nextInfo = { amount: tx.amount, dateMs: tx.createdAtMs || nowEditMs };
+                        setLastDepositInfo(nextInfo);
+                        try {
+                          localStorage.setItem('qx_last_deposit_v1', JSON.stringify(nextInfo));
+                        } catch {
+                          // Ignore storage error
+                        }
+                      }
+
+                      setDepositHistory((prev) => {
+                        const next = prev.map((item) =>
+                          item.id === tx.id
+                            ? {
+                                ...item,
+                                status: nextStatus,
+                                balanceApplied: nextCredited,
+                                refunded: nextRefunded,
+                                isLocalAdminEdit: true,
+                                editedAtMs: nowEditMs,
+                              }
+                            : item
+                        );
+                        saveDepositHistory(activeAccountId, next);
+                        return next;
+                      });
+                      setPaymentsListTick((n) => n + 1);
+                      return {
+                        ok: true,
+                        message:
+                          delta > 0
+                            ? `Deposit #${tx.id} Approved (+${tx.amount.toFixed(2)} added to Live Balance).`
+                            : delta < 0
+                            ? `Deposit #${tx.id} Rejected & balance reverted.`
+                            : `Deposit #${tx.id} marked ${nextStatus}.`,
+                      };
+                    }
+
+                    // Withdrawal
+                    const alreadyRefunded = Boolean(tx.refunded);
+                    const willRefund = Boolean(
+                      nextStatus === 'failed' && options?.refundLiveBalance && !alreadyRefunded
+                    );
+                    if (willRefund) {
+                      setLiveBalance((b) => Number((b + tx.amount).toFixed(2)));
+                    }
+
+                    const localWds = loadLocalWithdrawals(activeAccountId);
+                    const exists = localWds.some((w) => w.id === tx.id);
+                    const nextWds = exists
+                      ? localWds.map((w) =>
+                          w.id === tx.id
+                            ? {
+                                ...w,
+                                status: nextStatus,
+                                refunded: willRefund ? true : Boolean(w.refunded),
+                                isLocalAdminEdit: true,
+                                editedAtMs: nowEditMs,
+                              }
+                            : w
+                        )
+                      : [
+                          {
+                            id: tx.id,
+                            dateStr: tx.dateStr,
+                            timeStr: tx.timeStr,
+                            createdAtMs: tx.createdAtMs,
+                            status: nextStatus,
+                            method: tx.method,
+                            amount: tx.amount,
+                            receiveType: tx.receiveType,
+                            accountDetails: tx.accountDetails,
+                            refunded: willRefund ? true : alreadyRefunded,
+                            isLocalAdminEdit: true,
+                            editedAtMs: nowEditMs,
+                          },
+                          ...localWds,
+                        ];
+                    saveLocalWithdrawals(activeAccountId, nextWds);
+                    setPaymentsListTick((n) => n + 1);
+                    return {
+                      ok: true,
+                      message: willRefund
+                        ? `Withdrawal #${tx.id} marked Failed & refunded (+${tx.amount.toFixed(2)}).`
+                        : `Withdrawal #${tx.id} marked ${nextStatus}.`,
+                    };
+                  }}
+                  onEditOwnTransaction={(input) => {
+                    if (!isSuperAdmin) {
+                      return {
+                        ok: false,
+                        message: 'Only Super Admin accounts can edit own transactions.',
+                      };
+                    }
+                    const nowEditMs = Date.now();
+                    const updatedAtMs =
+                      parseTransactionTimestamp(input.dateStr, input.timeStr, input.id) || nowEditMs;
+                    if (input.type === 'deposit') {
+                      setDepositHistory((prev) => {
+                        const next = prev
+                          .map((item) =>
+                            item.id === input.originalId
+                              ? {
+                                  ...item,
+                                  id: input.id,
+                                  method: input.method,
+                                  amount: input.amount,
+                                  dateStr: input.dateStr,
+                                  timeStr: input.timeStr,
+                                  status: input.status,
+                                  createdAtMs: updatedAtMs,
+                                  isLocalAdminEdit: true,
+                                  editedAtMs: nowEditMs,
+                                }
+                              : item
+                          )
+                          .sort(
+                            (a, b) => b.createdAtMs - a.createdAtMs || Number(b.id) - Number(a.id)
+                          );
+                        saveDepositHistory(activeAccountId, next);
+                        return next;
+                      });
+                    } else {
+                      const localWds = loadLocalWithdrawals(activeAccountId);
+                      const exists = localWds.some((w) => w.id === input.originalId);
+                      const updatedEntry = {
+                        id: input.id,
+                        method: input.method,
+                        amount: input.amount,
+                        dateStr: input.dateStr,
+                        timeStr: input.timeStr,
+                        status: input.status,
+                        createdAtMs: updatedAtMs,
+                        receiveType: input.receiveType,
+                        accountDetails: input.accountDetails,
+                        isLocalAdminEdit: true,
+                        editedAtMs: nowEditMs,
+                      };
+                      const nextWds = (
+                        exists
+                          ? localWds.map((w) =>
+                              w.id === input.originalId ? { ...w, ...updatedEntry } : w
+                            )
+                          : [updatedEntry, ...localWds]
+                      ).sort(
+                        (a, b) =>
+                          (b.createdAtMs || 0) - (a.createdAtMs || 0) ||
+                          Number(b.id) - Number(a.id)
+                      );
+                      saveLocalWithdrawals(activeAccountId, nextWds);
+                    }
+                    setPaymentsListTick((n) => n + 1);
+                    return {
+                      ok: true,
+                      message: `Transaction #${input.id} updated and saved.`,
+                    };
                   }}
                   onRevokeDemoLicense={(revokedKey) => {
                     if (

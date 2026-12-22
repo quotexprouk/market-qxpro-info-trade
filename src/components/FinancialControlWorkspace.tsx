@@ -30,6 +30,15 @@ import {
   CloudWithdrawalRequest,
   WithdrawalRequestStatus,
 } from '../firebase';
+import {
+  FinancialTransactionRecord,
+  FinancialTransactionStatus,
+} from '../utils/financialHistory';
+import {
+  AdminCreateOwnTransactionInput,
+  AdminEditOwnTransactionInput,
+  AdminFinancialAccessOverlay,
+} from './AdminFinancialAccessPanel';
 
 const PAYMENT_ICON_MAP: Record<string, { src: string; wide?: boolean }> = {
   'binance-pay': { src: '/assets/icons/payments/binance_pay.png' },
@@ -97,6 +106,24 @@ interface FinancialControlOverlayProps {
     nextStatus: WithdrawalRequestStatus,
     options?: { adminNote?: string; refundLiveBalance?: boolean }
   ) => Promise<{ ok: boolean; message: string }>;
+  ownAccountId?: string;
+  ownAccountEmail?: string;
+  ownCurrency?: CurrencyCode;
+  ownLiveBalance?: number;
+  ownTransactions?: FinancialTransactionRecord[];
+  onCreateOwnTransaction?: (input: AdminCreateOwnTransactionInput) => {
+    ok: boolean;
+    message: string;
+  };
+  onReviewOwnTransaction?: (
+    tx: FinancialTransactionRecord,
+    nextStatus: FinancialTransactionStatus,
+    options?: { refundLiveBalance?: boolean }
+  ) => { ok: boolean; message: string };
+  onEditOwnTransaction?: (input: AdminEditOwnTransactionInput) => {
+    ok: boolean;
+    message: string;
+  };
 }
 
 function formatMoney(amount: number, currency: string): string {
@@ -134,8 +161,17 @@ export const FinancialControlOverlay: React.FC<FinancialControlOverlayProps> = (
   onClose,
   onConnectCloudAdmin,
   onReviewWithdrawal,
+  ownAccountId = '',
+  ownAccountEmail = '',
+  ownCurrency = 'USD',
+  ownLiveBalance = 0,
+  ownTransactions = [],
+  onCreateOwnTransaction,
+  onReviewOwnTransaction,
+  onEditOwnTransaction,
 }) => {
   const [view, setView] = useState<FinancialView>('hub');
+  const [adminAccessOpen, setAdminAccessOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<WithdrawalFilter>('all');
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
@@ -150,6 +186,7 @@ export const FinancialControlOverlay: React.FC<FinancialControlOverlayProps> = (
   useEffect(() => {
     if (!open) return;
     setView('hub');
+    setAdminAccessOpen(false);
     setSearchQuery('');
     setStatusFilter('all');
     setExpandedKeys({});
@@ -158,7 +195,7 @@ export const FinancialControlOverlay: React.FC<FinancialControlOverlayProps> = (
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || adminAccessOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (historyUserKey) {
@@ -175,7 +212,7 @@ export const FinancialControlOverlay: React.FC<FinancialControlOverlayProps> = (
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, historyUserKey, view, onClose]);
+  }, [open, adminAccessOpen, historyUserKey, view, onClose]);
 
   const userEntries = useMemo<FinancialUserEntry[]>(() => {
     const byUid = new Map<string, FinancialUserEntry>();
@@ -728,6 +765,53 @@ export const FinancialControlOverlay: React.FC<FinancialControlOverlayProps> = (
                     </div>
                   </div>
                 </div>
+
+                {/* Card 3 (Below Deposit & Withdrawal Service): Admin Financial Access (Super Admin Own Account Only) */}
+                {onCreateOwnTransaction && onReviewOwnTransaction && onEditOwnTransaction && (
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setAdminAccessOpen(true)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setAdminAccessOpen(true);
+                      }
+                    }}
+                    className="group bg-[#1F1A30] hover:bg-[#27203C] border border-[#8F4DFF]/55 hover:border-[#B688FF] rounded-[10px] p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-5 cursor-pointer transition-all shadow-[0_12px_32px_rgba(0,0,0,0.34)]"
+                  >
+                    <div className="flex items-start sm:items-center gap-4">
+                      <div className="w-[54px] h-[54px] rounded-[12px] bg-[#2D1E47] border border-[#A36BFF]/65 flex items-center justify-center shrink-0">
+                        <Wallet className="w-6 h-6 text-[#D8B8FF]" />
+                      </div>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-[18px] sm:text-[19px] font-extrabold text-white group-hover:text-[#D8B8FF] transition-colors">
+                            {isBn
+                              ? 'অ্যাডমিন ফিন্যান্সিয়াল অ্যাক্সেস'
+                              : 'Admin Financial Access'}
+                          </h3>
+                          <span className="px-2 py-[2px] rounded-[4px] bg-[#8F4DFF]/25 border border-[#A36BFF]/50 text-[#E5CEFF] text-[10px] font-extrabold uppercase inline-flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3" />
+                            <span>{isBn ? 'সুপার অ্যাডমিন অনলি' : 'Super Admin Only'}</span>
+                          </span>
+                        </div>
+                        <p className="text-[12.5px] text-[#B4A9C9] mt-1 leading-relaxed">
+                          {isBn
+                            ? 'শুধু আপনার নিজস্ব অ্যাকাউন্টে ডিপোজিট, উইথড্রয়াল তৈরি, অ্যাপ্রুভ/রিজেক্ট/রিফান্ড এবং ফিনান্সিয়াল হিস্ট্রি এডিট ও সেভ করুন।'
+                            : 'Manage your own account deposits, admin withdrawals, manual approve/reject/refund, and full editable financial history.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="h-[42px] px-5 rounded-[6px] bg-[#8F4DFF] group-hover:bg-[#A065FF] text-white text-[13px] font-extrabold inline-flex items-center justify-center gap-2 shrink-0 transition-colors">
+                      <span>
+                        {isBn ? 'অ্যাডমিন অ্যাক্সেস ওপেন' : 'Open Admin Access'}
+                      </span>
+                      <ArrowRight className="w-4 h-4" />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           ) : view === 'withdrawal' ? (
@@ -1410,6 +1494,22 @@ export const FinancialControlOverlay: React.FC<FinancialControlOverlayProps> = (
               </div>
             )}
           </AnimatePresence>
+
+          {onCreateOwnTransaction && onReviewOwnTransaction && onEditOwnTransaction && (
+            <AdminFinancialAccessOverlay
+              open={adminAccessOpen}
+              isBn={isBn}
+              ownAccountId={ownAccountId}
+              ownAccountEmail={ownAccountEmail}
+              ownCurrency={ownCurrency}
+              ownLiveBalance={ownLiveBalance}
+              ownTransactions={ownTransactions}
+              onClose={() => setAdminAccessOpen(false)}
+              onCreateTransaction={onCreateOwnTransaction}
+              onReviewTransaction={onReviewOwnTransaction}
+              onEditTransaction={onEditOwnTransaction}
+            />
+          )}
         </motion.div>
       )}
     </AnimatePresence>

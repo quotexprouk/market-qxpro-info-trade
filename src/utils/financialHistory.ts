@@ -14,6 +14,12 @@ export interface FinancialTransactionRecord {
   timeStr: string;
   receiveType?: string;
   accountDetails?: string;
+  isLocalAdminEdit?: boolean;
+  editedAtMs?: number;
+  refunded?: boolean;
+  balanceApplied?: boolean;
+  canceledByUser?: boolean;
+  source?: 'admin' | 'user';
 }
 
 export interface RawWithdrawalStorageItem {
@@ -26,6 +32,12 @@ export interface RawWithdrawalStorageItem {
   createdAtMs?: number;
   receiveType?: string;
   accountDetails?: string;
+  isLocalAdminEdit?: boolean;
+  editedAtMs?: number;
+  refunded?: boolean;
+  balanceApplied?: boolean;
+  canceledByUser?: boolean;
+  source?: 'admin' | 'user';
 }
 
 export const PENDING_NAV_TAB_KEY = 'qx_pending_nav_tab_v1';
@@ -134,6 +146,16 @@ export function loadDepositHistory(accountId: string): FinancialTransactionRecor
           typeof item.createdAtMs === 'number' && Number.isFinite(item.createdAtMs)
             ? item.createdAtMs
             : parseTransactionTimestamp(item.dateStr, item.timeStr, item.id),
+        receiveType: typeof item.receiveType === 'string' ? item.receiveType : undefined,
+        accountDetails: typeof item.accountDetails === 'string' ? item.accountDetails : undefined,
+        isLocalAdminEdit: Boolean(item.isLocalAdminEdit),
+        editedAtMs: typeof item.editedAtMs === 'number' ? item.editedAtMs : undefined,
+        refunded: Boolean(item.refunded),
+        balanceApplied:
+          typeof item.balanceApplied === 'boolean'
+            ? item.balanceApplied
+            : item.status === 'succeeded',
+        source: (item.source === 'admin' ? 'admin' : 'user') as 'admin' | 'user',
       }))
       .sort((a, b) => b.createdAtMs - a.createdAtMs || Number(b.id) - Number(a.id));
   } catch {
@@ -215,12 +237,22 @@ export function mergeFinancialHistory(params: {
       createdAtMs,
       receiveType: lw.receiveType,
       accountDetails: lw.accountDetails,
+      isLocalAdminEdit: lw.isLocalAdminEdit,
+      editedAtMs: lw.editedAtMs,
+      refunded: lw.refunded,
+      balanceApplied: lw.balanceApplied,
+      canceledByUser: lw.canceledByUser,
+      source: lw.source,
     });
   }
 
   if (cloudWithdrawals && cloudWithdrawals.length > 0) {
     for (const cw of cloudWithdrawals) {
       if (!cw?.requestId) continue;
+      const existingLocal = map.get(`wd:${cw.requestId}`);
+      // Preserve explicit Super Admin local edits and user-initiated cancellations on pending items
+      if (existingLocal?.isLocalAdminEdit) continue;
+      if (existingLocal?.canceledByUser && cw.status === 'pending') continue;
       const createdAtMs =
         typeof cw.createdAtMs === 'number' && Number.isFinite(cw.createdAtMs) && cw.createdAtMs > 0
           ? cw.createdAtMs
@@ -236,6 +268,7 @@ export function mergeFinancialHistory(params: {
         createdAtMs,
         receiveType: cw.receiveType,
         accountDetails: cw.accountDetails || undefined,
+        refunded: Boolean(cw.refunded),
       });
     }
   }

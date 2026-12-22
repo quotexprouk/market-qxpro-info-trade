@@ -34,6 +34,7 @@ import {
 } from '../data/depositMethods';
 import { LoadingOverlay } from './LoadingOverlay';
 import {
+  WithdrawalOtpEmailDetailsPage,
   WithdrawalOtpModal,
   WithdrawalOtpNotificationBanner,
 } from './WithdrawalOtpVerification';
@@ -287,6 +288,7 @@ interface WithdrawalPageProps {
   profile: AccountProfileState;
   cloudRequests?: CloudWithdrawalRequest[];
   depositHistory?: FinancialTransactionRecord[];
+  historyVersion?: number;
   onSubmitCloudWithdrawal?: (req: {
     requestId: string;
     dateStr: string;
@@ -301,6 +303,7 @@ interface WithdrawalPageProps {
     accountDetails: string;
   }) => Promise<boolean>;
   onWithdraw: (amount: number) => void;
+  onRefundWithdrawal?: (amount: number) => void;
   onNavigateTab: (tab: WorkspaceSubTab) => void;
   onOpenAllFinancialHistory?: () => void;
   onOpenExchangeCurrency: () => void;
@@ -308,8 +311,8 @@ interface WithdrawalPageProps {
   onPlayNotificationSound?: () => void;
 }
 
-function formatOtpTimestamp(): string {
-  const now = new Date();
+function formatOtpTimestamp(timestampMs: number = Date.now()): string {
+  const now = new Date(timestampMs);
   let h = now.getHours();
   const m = String(now.getMinutes()).padStart(2, '0');
   const suffix = h >= 12 ? 'PM' : 'AM';
@@ -326,8 +329,10 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   profile,
   cloudRequests,
   depositHistory = [],
+  historyVersion = 0,
   onSubmitCloudWithdrawal,
   onWithdraw,
+  onRefundWithdrawal,
   onNavigateTab,
   onOpenAllFinancialHistory,
   onOpenExchangeCurrency,
@@ -353,8 +358,11 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   const [pendingDraft, setPendingDraft] = useState<PendingWithdrawalDraft | null>(null);
   const [otpCode, setOtpCode] = useState<string | null>(null);
   const [otpTimeLabel, setOtpTimeLabel] = useState<string>('');
+  const [otpCreatedAtMs, setOtpCreatedAtMs] = useState<number | null>(null);
   const [otpModalOpen, setOtpModalOpen] = useState<boolean>(false);
   const [otpNotifVisible, setOtpNotifVisible] = useState<boolean>(false);
+  const [otpEmailDetailsOpen, setOtpEmailDetailsOpen] = useState<boolean>(false);
+  const [withdrawalSuccessVisible, setWithdrawalSuccessVisible] = useState<boolean>(false);
 
   const methodMenuRef = useRef<HTMLDivElement>(null);
   const receiveMenuRef = useRef<HTMLDivElement>(null);
@@ -369,9 +377,38 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
     };
   }, []);
 
+  // Keep the green confirmation banner visible until the user clicks or scrolls/moves the page
+  useEffect(() => {
+    if (!withdrawalSuccessVisible) return;
+    let armed = false;
+    const armTimer = window.setTimeout(() => {
+      armed = true;
+    }, 250);
+
+    const dismiss = () => {
+      if (!armed) return;
+      setWithdrawalSuccessVisible(false);
+    };
+
+    window.addEventListener('pointerdown', dismiss, true);
+    window.addEventListener('wheel', dismiss, { passive: true, capture: true });
+    window.addEventListener('touchmove', dismiss, { passive: true, capture: true });
+    window.addEventListener('scroll', dismiss, { passive: true, capture: true });
+    window.addEventListener('keydown', dismiss, true);
+
+    return () => {
+      window.clearTimeout(armTimer);
+      window.removeEventListener('pointerdown', dismiss, true);
+      window.removeEventListener('wheel', dismiss, true);
+      window.removeEventListener('touchmove', dismiss, true);
+      window.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('keydown', dismiss, true);
+    };
+  }, [withdrawalSuccessVisible]);
+
   useEffect(() => {
     setRequests(loadLocalWithdrawals(accountId));
-  }, [accountId]);
+  }, [accountId, historyVersion]);
 
   useEffect(() => {
     if (!cloudRequests || cloudRequests.length === 0) return;
@@ -381,6 +418,9 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
         merged.set(local.id, local);
       }
       for (const cr of cloudRequests) {
+        const existingLocal = merged.get(cr.requestId);
+        if (existingLocal?.isLocalAdminEdit) continue;
+        if (existingLocal?.canceledByUser && cr.status === 'pending') continue;
         merged.set(cr.requestId, {
           id: cr.requestId,
           dateStr: cr.dateStr,
@@ -391,6 +431,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
           amount: cr.amount,
           receiveType: cr.receiveType,
           accountDetails: cr.accountDetails || undefined,
+          refunded: Boolean(cr.refunded),
         });
       }
       const next = Array.from(merged.values())
@@ -413,6 +454,57 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
       }),
     [depositHistory, requests, cloudRequests]
   );
+
+  const activePendingWithdrawal = useMemo(
+    () =>
+      combinedHistory.find(
+        (item) => item.type === 'withdrawal' && item.status === 'pending'
+      ) ?? null,
+    [combinedHistory]
+  );
+
+  const handleCancelPendingWithdrawal = (item: FinancialTransactionRecord) => {
+    if (item.type !== 'withdrawal' || item.status !== 'pending') return;
+    let shouldRefund = false;
+    setRequests((prev) => {
+      let found = false;
+      const next = prev.map((req) => {
+        if (req.id !== item.id) return req;
+        found = true;
+        if (req.status !== 'pending') return req;
+        shouldRefund = !req.refunded;
+        return {
+          ...req,
+          status: 'failed' as const,
+          canceledByUser: true,
+          refunded: true,
+        };
+      });
+      if (!found) {
+        shouldRefund = !item.refunded;
+        next.unshift({
+          id: item.id,
+          dateStr: item.dateStr,
+          timeStr: item.timeStr,
+          createdAtMs: item.createdAtMs,
+          status: 'failed',
+          method: item.method,
+          amount: item.amount,
+          receiveType: item.receiveType,
+          accountDetails: item.accountDetails,
+          canceledByUser: true,
+          refunded: true,
+        });
+      }
+      saveLocalWithdrawals(accountId, next);
+      return next;
+    });
+    if (shouldRefund && onRefundWithdrawal) {
+      onRefundWithdrawal(item.amount);
+    }
+    setWithdrawalSuccessVisible(false);
+    setFeedback(null);
+  };
 
   useEffect(() => {
     if (!firstName && profile.firstName) setFirstName(profile.firstName);
@@ -546,10 +638,13 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
     // Show smooth ~1.15s loading before dropping down 2-step verification notification + sound
     otpTimerRef.current = window.setTimeout(() => {
       otpTimerRef.current = null;
+      const nowMs = Date.now();
       const freshCode = String(100000 + Math.floor(Math.random() * 900000));
       setIsPreparingOtp(false);
       setOtpCode(freshCode);
-      setOtpTimeLabel(formatOtpTimestamp());
+      setOtpCreatedAtMs(nowMs);
+      setOtpTimeLabel(formatOtpTimestamp(nowMs));
+      setOtpEmailDetailsOpen(false);
       setOtpModalOpen(true);
       setOtpNotifVisible(true);
       onPlayNotificationSound?.();
@@ -557,9 +652,11 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   };
 
   const handleResendOtpCode = () => {
+    const nowMs = Date.now();
     const freshCode = String(100000 + Math.floor(Math.random() * 900000));
     setOtpCode(freshCode);
-    setOtpTimeLabel(formatOtpTimestamp());
+    setOtpCreatedAtMs(nowMs);
+    setOtpTimeLabel(formatOtpTimestamp(nowMs));
     setOtpNotifVisible(true);
     onPlayNotificationSound?.();
   };
@@ -572,16 +669,20 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
     setIsPreparingOtp(false);
     setOtpModalOpen(false);
     setOtpNotifVisible(false);
+    setOtpEmailDetailsOpen(false);
     setPendingDraft(null);
     setOtpCode(null);
+    setOtpCreatedAtMs(null);
   };
 
   const handleOtpVerifySuccess = () => {
     const draft = pendingDraft;
     setOtpModalOpen(false);
     setOtpNotifVisible(false);
+    setOtpEmailDetailsOpen(false);
     setPendingDraft(null);
     setOtpCode(null);
+    setOtpCreatedAtMs(null);
     if (!draft) return;
 
     const now = new Date();
@@ -622,10 +723,8 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
         console.error('Cloud withdrawal submit warning:', err);
       });
     }
-    setFeedback({
-      kind: 'success',
-      text: `Withdrawal request #${requestId} for ${draft.amount.toFixed(2)} ${currencySymbol} submitted.`,
-    });
+    setFeedback(null);
+    setWithdrawalSuccessVisible(true);
   };
 
   const renderFaqColumn = (items: FaqItem[]) => (
@@ -705,17 +804,54 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                 </div>
               </div>
 
-              {/* Withdrawal Form */}
-              <form
-                onSubmit={handleSubmit}
-                className="px-[12px] sm:px-[20px] lg:pl-[20px] xl:pl-[24px] lg:pr-[4px] py-[10px] lg:py-[4px] mt-[20px] lg:mt-0 flex flex-col"
-              >
-                <h2 className="text-[15.5px] font-bold text-white mb-[14px] lg:mb-[10px] xl:mb-[16px] leading-tight">
-                  Withdrawal:
-                </h2>
+              {/* Withdrawal Form / Post-OTP Confirmation Banner / Active Pending Alert */}
+              {withdrawalSuccessVisible ? (
+                <div className="px-[12px] sm:px-[20px] lg:pl-[20px] xl:pl-[24px] lg:pr-[4px] py-[10px] lg:py-[4px] mt-[20px] lg:mt-0 flex flex-col">
+                  <h2 className="text-[15.5px] font-bold text-white mb-[14px] lg:mb-[18px] xl:mb-[22px] leading-tight">
+                    Withdrawal:
+                  </h2>
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="w-full min-h-[87px] px-[24px] py-[28px] rounded-[5px] border border-[#1B5A42] bg-[#203438] flex items-center gap-[12px] animate-in fade-in duration-200"
+                  >
+                    <span className="w-[27px] h-[27px] rounded-full bg-[#0FAF59] text-white flex items-center justify-center shrink-0">
+                      <Check className="w-[14px] h-[14px] stroke-[2.7]" />
+                    </span>
+                    <span className="text-[14.5px] sm:text-[15px] font-medium text-[#0FAF59] leading-[1.35]">
+                      Your request successfully sent.
+                    </span>
+                  </div>
+                </div>
+              ) : activePendingWithdrawal ? (
+                <div className="px-[12px] sm:px-[20px] lg:pl-[20px] xl:pl-[24px] lg:pr-[4px] py-[10px] lg:py-[4px] mt-[20px] lg:mt-0 flex flex-col">
+                  <h2 className="text-[15.5px] font-bold text-white mb-[14px] lg:mb-[18px] xl:mb-[22px] leading-tight">
+                    Withdrawal:
+                  </h2>
+                  <div
+                    role="alert"
+                    className="w-full min-h-[96px] px-[22px] py-[22px] rounded-[5px] border border-[#743D3F] bg-[#382C37] flex items-center gap-[14px]"
+                  >
+                    <span className="w-[28px] h-[28px] rounded-full bg-[#FF6251] text-white flex items-center justify-center shrink-0 text-[16px] font-extrabold leading-none select-none">
+                      !
+                    </span>
+                    <span className="text-[13.5px] sm:text-[14.5px] font-medium text-white leading-[1.45]">
+                      Please kindly wait until your current withdrawal is completed. After that you
+                      can make another withdrawal request.
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleSubmit}
+                  className="px-[12px] sm:px-[20px] lg:pl-[20px] xl:pl-[24px] lg:pr-[4px] py-[10px] lg:py-[4px] mt-[20px] lg:mt-0 flex flex-col"
+                >
+                  <h2 className="text-[15.5px] font-bold text-white mb-[14px] lg:mb-[10px] xl:mb-[16px] leading-tight">
+                    Withdrawal:
+                  </h2>
 
-                {/* Amount + Payment Method Row */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-[14px] xl:gap-[16px]">
+                  {/* Amount + Payment Method Row */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-[14px] xl:gap-[16px]">
                   {/* Amount Input */}
                   <div className="relative pt-[7px]">
                     <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
@@ -942,6 +1078,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                   )}
                 </div>
               </form>
+              )}
             </div>
 
             {/* Row 2 (Under Account + Withdrawal): Some of your latest requests */}
@@ -966,7 +1103,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                 </button>
               </div>
 
-              <div className="w-full overflow-x-auto lg:overflow-y-auto lg:max-h-[168px] xl:max-h-[210px] dark-scroll">
+              <div className="w-full overflow-x-auto lg:overflow-y-auto lg:max-h-[260px] xl:max-h-[300px] dark-scroll">
                 {combinedHistory.length === 0 ? (
                   <div className="min-h-[76px] xl:min-h-[92px] flex items-center justify-center text-[12.5px] font-normal text-[#7F88A3] border-b border-[#2A3042]">
                     No financial transactions yet.
@@ -974,43 +1111,86 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                 ) : (
                   <div className="min-w-[540px] lg:min-w-0 text-[12px] font-normal">
                     {combinedHistory.map((item) => {
+                      const isDeposit = item.type === 'deposit';
+                      const isPendingWithdrawal = !isDeposit && item.status === 'pending';
+                      const isCanceledWithdrawal =
+                        !isDeposit && item.status === 'failed' && Boolean(item.canceledByUser);
+                      const formattedAmount = item.amount.toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      });
                       return (
                         <div
                           key={`${item.type}-${item.id}`}
-                          className="h-[46px] lg:h-[42px] xl:h-[48px] grid grid-cols-[90px_146px_132px_minmax(0,1fr)_104px] items-center border-b border-[#2A3042] last:border-b-0"
+                          className={`${
+                            isPendingWithdrawal ? 'py-[12px] items-start' : 'h-[46px] lg:h-[42px] xl:h-[48px] items-center'
+                          } grid grid-cols-[90px_146px_minmax(170px,1.2fr)_minmax(0,1fr)_96px] border-b border-[#2A3042] last:border-b-0`}
                         >
-                          <span className="font-normal text-[#DCE1EE] tabular-nums">{item.id}</span>
-                          <span className="font-normal text-[#DCE1EE] tabular-nums">
+                          <span className={`font-normal text-[#DCE1EE] tabular-nums ${isPendingWithdrawal ? 'pt-[2px]' : ''}`}>
+                            {item.id}
+                          </span>
+                          <span className={`font-normal text-[#DCE1EE] tabular-nums ${isPendingWithdrawal ? 'pt-[2px]' : ''}`}>
                             {item.dateStr}{' '}
                             <span className="ml-1 font-normal text-[#7E869E]">{item.timeStr}</span>
                           </span>
-                          <span className="flex items-center gap-[8px]">
-                            {item.status === 'succeeded' ? (
-                              <span className="w-[16px] h-[16px] rounded-full bg-[#0FAF59] text-white flex items-center justify-center shrink-0">
-                                <Check className="w-[10px] h-[10px] stroke-[2.8]" />
+                          <span className="flex flex-col items-start gap-[8px] pr-3 min-w-0">
+                            <span className="flex items-center gap-[8px]">
+                              {item.status === 'succeeded' ? (
+                                <span className="w-[16px] h-[16px] rounded-full bg-[#0FAF59] text-white flex items-center justify-center shrink-0">
+                                  <Check className="w-[10px] h-[10px] stroke-[2.8]" />
+                                </span>
+                              ) : item.status === 'failed' ? (
+                                <span
+                                  className={`w-[16px] h-[16px] rounded-full text-white flex items-center justify-center shrink-0 ${
+                                    isCanceledWithdrawal ? 'bg-[#DB4635]' : 'bg-[#EC5543]'
+                                  }`}
+                                >
+                                  <X className="w-[10px] h-[10px] stroke-[2.8]" />
+                                </span>
+                              ) : (
+                                <span className="w-[16px] h-[16px] rounded-full bg-[#687082] text-white flex items-center justify-center shrink-0">
+                                  <Clock className="w-[10px] h-[10px] stroke-[2.4]" />
+                                </span>
+                              )}
+                              <span className="font-normal text-[#DCE1EE]">
+                                {item.status === 'succeeded'
+                                  ? 'Succeeded'
+                                  : item.status === 'failed'
+                                  ? isCanceledWithdrawal
+                                    ? 'Canceled'
+                                    : 'Failed'
+                                  : 'Waiting confirmation'}
                               </span>
-                            ) : item.status === 'failed' ? (
-                              <span className="w-[16px] h-[16px] rounded-full bg-[#EC5543] text-white flex items-center justify-center shrink-0">
-                                <X className="w-[10px] h-[10px] stroke-[2.8]" />
-                              </span>
-                            ) : (
-                              <span className="w-[16px] h-[16px] rounded-full bg-[#F5A623] text-white flex items-center justify-center shrink-0">
-                                <Clock className="w-[10px] h-[10px] stroke-[2.5]" />
-                              </span>
-                            )}
-                            <span className="font-normal text-[#DCE1EE]">
-                              {item.status === 'succeeded'
-                                ? 'Succeeded'
-                                : item.status === 'failed'
-                                ? 'Failed'
-                                : 'Pending'}
                             </span>
+
+                            {isPendingWithdrawal && (
+                              <>
+                                <div className="w-full max-w-[205px] px-[12px] py-[10px] rounded-[7px] bg-[#2C313E] text-[11.5px] leading-[1.45] text-[#DCE1EE]">
+                                  The withdrawal is currently being processed on the side of the
+                                  financial operator. Please wait - the funds should be received
+                                  within 48 hours.
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCancelPendingWithdrawal(item)}
+                                  className="h-[30px] px-[14px] rounded-[5px] bg-[#33394A] hover:bg-[#41485D] border border-[#454C61] text-white text-[12px] font-medium cursor-pointer transition-colors"
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            )}
                           </span>
-                          <span className="font-normal text-[#DCE1EE] truncate pr-2">
+                          <span className={`font-normal text-[#DCE1EE] truncate pr-2 ${isPendingWithdrawal ? 'pt-[2px]' : ''}`}>
                             {item.method}
                           </span>
-                          <span className="text-right font-medium text-[#0FAF59] tabular-nums">
-                            +{item.amount.toFixed(2)} {currencySymbol}
+                          <span
+                            className={`text-right font-medium tabular-nums ${
+                              isPendingWithdrawal ? 'pt-[2px]' : ''
+                            } ${isDeposit ? 'text-[#0FAF59]' : 'text-[#FF6251]'}`}
+                          >
+                            {isDeposit ? '+' : '-'}
+                            {currencySymbol}
+                            {formattedAmount}
                           </span>
                         </div>
                       );
@@ -1104,6 +1284,8 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
         visible={otpNotifVisible}
         code={otpCode}
         timeLabel={otpTimeLabel}
+        createdAtMs={otpCreatedAtMs ?? undefined}
+        onOpenDetails={() => setOtpEmailDetailsOpen(true)}
         onDismissAfterCopy={() => setOtpNotifVisible(false)}
       />
 
@@ -1118,6 +1300,15 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
         onVerifySuccess={handleOtpVerifySuccess}
         onResendCode={handleResendOtpCode}
         onClose={handleCancelOtp}
+      />
+
+      {/* Full Verification Email Details Tab Page (fades in when notification is clicked) */}
+      <WithdrawalOtpEmailDetailsPage
+        open={otpEmailDetailsOpen && Boolean(otpCode)}
+        code={otpCode}
+        recipientEmail={accountEmail || 'me'}
+        createdAtMs={otpCreatedAtMs ?? Date.now()}
+        onClose={() => setOtpEmailDetailsOpen(false)}
       />
     </div>
   );

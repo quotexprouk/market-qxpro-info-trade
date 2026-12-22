@@ -49,6 +49,14 @@ import {
   WithdrawalRequestStatus,
 } from '../firebase';
 import { FinancialControlOverlay } from './FinancialControlWorkspace';
+import {
+  AdminCreateOwnTransactionInput,
+  AdminEditOwnTransactionInput,
+} from './AdminFinancialAccessPanel';
+import {
+  FinancialTransactionRecord,
+  FinancialTransactionStatus,
+} from '../utils/financialHistory';
 import { AccountProfileState } from './WorkspacePages';
 import {
   createDemoIndicatorLicense,
@@ -1434,6 +1442,21 @@ interface VipAccessPageProps {
     nextStatus: WithdrawalRequestStatus,
     options?: { adminNote?: string; refundLiveBalance?: boolean }
   ) => Promise<{ ok: boolean; message: string }>;
+  ownLiveBalance?: number;
+  ownTransactions?: FinancialTransactionRecord[];
+  onCreateOwnTransaction?: (input: AdminCreateOwnTransactionInput) => {
+    ok: boolean;
+    message: string;
+  };
+  onReviewOwnTransaction?: (
+    tx: FinancialTransactionRecord,
+    nextStatus: FinancialTransactionStatus,
+    options?: { refundLiveBalance?: boolean }
+  ) => { ok: boolean; message: string };
+  onEditOwnTransaction?: (input: AdminEditOwnTransactionInput) => {
+    ok: boolean;
+    message: string;
+  };
   onBackToTrade: () => void;
 }
 
@@ -1463,6 +1486,11 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   withdrawalRequests = [],
   withdrawalRulesPending = false,
   onReviewWithdrawal,
+  ownLiveBalance = 0,
+  ownTransactions = [],
+  onCreateOwnTransaction,
+  onReviewOwnTransaction,
+  onEditOwnTransaction,
   onBackToTrade,
 }) => {
   const [lang, setLang] = useVipAccessLang();
@@ -2582,6 +2610,14 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
               message: isBn ? 'ক্লাউড কানেকশন পাওয়া যায়নি।' : 'Cloud connection not ready.',
             }))
           }
+          ownAccountId={accountId}
+          ownAccountEmail={accountEmail}
+          ownCurrency={accountCurrency}
+          ownLiveBalance={ownLiveBalance}
+          ownTransactions={ownTransactions}
+          onCreateOwnTransaction={onCreateOwnTransaction}
+          onReviewOwnTransaction={onReviewOwnTransaction}
+          onEditOwnTransaction={onEditOwnTransaction}
         />
       )}
 

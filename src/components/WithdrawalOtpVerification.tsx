@@ -1,9 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, ClipboardPaste, RotateCcw, ShieldCheck, Star, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  MoreVertical,
+  Printer,
+  Reply,
+  Smile,
+  Star,
+  ThumbsDown,
+  ThumbsUp,
+  X,
+} from 'lucide-react';
 
 const QUOTEX_OFFICIAL_LOGO =
   '/assets/aistudio/quotex-io-logo-png_seeklogo-431725_172db27a.png';
+const OTP_SECURITY_SHIELD_ICON = '/assets/icons/otp_security_shield.png';
 
 function formatLiveTimeLabel(date: Date = new Date()): string {
   let hours = date.getHours();
@@ -11,6 +24,30 @@ function formatLiveTimeLabel(date: Date = new Date()): string {
   const suffix = hours >= 12 ? 'PM' : 'AM';
   hours = hours % 12 || 12;
   return `${hours}:${minutes} ${suffix}`;
+}
+
+function formatEmailHeaderClock(date: Date = new Date()): string {
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+function formatRelativeAgo(createdAtMs: number, nowMs: number): string {
+  const diffMinutes = Math.max(0, Math.floor((nowMs - createdAtMs) / 60000));
+  if (diffMinutes === 0) return '0 minutes ago';
+  if (diffMinutes === 1) return '1 minute ago';
+  return `${diffMinutes} minutes ago`;
+}
+
+function formatEmailFullDate(date: Date): string {
+  return date.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
 }
 
 function copyTextSafe(text: string): void {
@@ -43,15 +80,30 @@ interface WithdrawalOtpNotificationBannerProps {
   visible: boolean;
   code: string | null;
   timeLabel?: string;
+  createdAtMs?: number;
+  onOpenDetails?: () => void;
   onDismissAfterCopy: () => void;
 }
 
 export const WithdrawalOtpNotificationBanner: React.FC<
   WithdrawalOtpNotificationBannerProps
-> = ({ visible, code, timeLabel, onDismissAfterCopy }) => {
+> = ({ visible, code, timeLabel, createdAtMs, onOpenDetails, onDismissAfterCopy }) => {
   const [copied, setCopied] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const dismissTimerRef = useRef<number | null>(null);
-  const displayTime = timeLabel || formatLiveTimeLabel();
+
+  useEffect(() => {
+    if (!visible) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [visible, createdAtMs]);
+
+  const displayTime = createdAtMs
+    ? formatLiveTimeLabel(new Date(createdAtMs))
+    : timeLabel || formatLiveTimeLabel(new Date(nowMs));
 
   useEffect(() => {
     setCopied(false);
@@ -67,7 +119,8 @@ export const WithdrawalOtpNotificationBanner: React.FC<
     };
   }, [code, visible]);
 
-  const handleCopyClick = () => {
+  const handleCopyClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
     if (!code) return;
     copyTextSafe(code);
     setCopied(true);
@@ -79,6 +132,11 @@ export const WithdrawalOtpNotificationBanner: React.FC<
       dismissTimerRef.current = null;
       onDismissAfterCopy();
     }, 2500);
+  };
+
+  const handleOpenDetails = () => {
+    if (!onOpenDetails) return;
+    onOpenDetails();
   };
 
   return (
@@ -97,7 +155,19 @@ export const WithdrawalOtpNotificationBanner: React.FC<
             transition={{ type: 'spring', stiffness: 320, damping: 28, mass: 0.85 }}
             className="w-full max-w-[450px] pointer-events-auto"
           >
-            <div className="w-full rounded-[22px] bg-[#191B1F] border border-[#2F333B] px-[16px] sm:px-[18px] py-[14px] sm:py-[16px] shadow-[0_22px_58px_rgba(0,0,0,0.72)] flex items-start gap-[14px]">
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={handleOpenDetails}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  handleOpenDetails();
+                }
+              }}
+              aria-label="Open verification email details"
+              className="w-full rounded-[22px] bg-[#191B1F] hover:bg-[#1E2126] border border-[#2F333B] hover:border-[#424856] px-[16px] sm:px-[18px] py-[14px] sm:py-[16px] shadow-[0_22px_58px_rgba(0,0,0,0.72)] flex items-start gap-[14px] cursor-pointer transition-colors"
+            >
               {/* Official Quotex Round Logo (larger, replacing plain red "Q") */}
               <div className="w-[54px] h-[54px] sm:w-[58px] sm:h-[58px] rounded-full bg-white p-[7px] flex items-center justify-center shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.35)]">
                 <img
@@ -163,6 +233,426 @@ export const WithdrawalOtpNotificationBanner: React.FC<
   );
 };
 
+interface WithdrawalOtpEmailDetailsPageProps {
+  open: boolean;
+  code: string | null;
+  recipientEmail: string;
+  createdAtMs: number;
+  onClose: () => void;
+}
+
+export const WithdrawalOtpEmailDetailsPage: React.FC<WithdrawalOtpEmailDetailsPageProps> = ({
+  open,
+  code,
+  recipientEmail,
+  createdAtMs,
+  onClose,
+}) => {
+  const [copiedCard, setCopiedCard] = useState(false);
+  const [copiedBody, setCopiedBody] = useState(false);
+  const [starred, setStarred] = useState(false);
+  const [senderInfoOpen, setSenderInfoOpen] = useState(false);
+  const [feedbackVote, setFeedbackVote] = useState<'up' | 'down' | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const copyTimerRef = useRef<number | null>(null);
+  const bodyCopyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setCopiedCard(false);
+    setCopiedBody(false);
+    setSenderInfoOpen(false);
+    setNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15000);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, code, onClose]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (bodyCopyTimerRef.current !== null) window.clearTimeout(bodyCopyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyCard = () => {
+    if (!code) return;
+    copyTextSafe(code);
+    setCopiedCard(true);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedCard(false);
+    }, 2200);
+  };
+
+  const handleCopyBody = () => {
+    if (!code) return;
+    copyTextSafe(code);
+    setCopiedBody(true);
+    if (bodyCopyTimerRef.current !== null) window.clearTimeout(bodyCopyTimerRef.current);
+    bodyCopyTimerRef.current = window.setTimeout(() => {
+      bodyCopyTimerRef.current = null;
+      setCopiedBody(false);
+    }, 2200);
+  };
+
+  const digits = (code ?? '000000').slice(0, 6).split('');
+  const safeDate = new Date(createdAtMs || nowMs);
+  const exactClock = formatEmailHeaderClock(safeDate);
+  const relativeAgo = formatRelativeAgo(safeDate.getTime(), nowMs);
+  const fullDateLabel = formatEmailFullDate(safeDate);
+
+  return (
+    <AnimatePresence>
+      {open && code && (
+        <motion.div
+          key="otp-email-details-overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.22, ease: 'easeOut' }}
+          className="fixed inset-0 z-[185] bg-white text-[#1F1F1F] overflow-y-auto dark-scroll flex flex-col font-['Roboto',Arial,Helvetica,sans-serif]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Authentication pincode email details"
+        >
+          <motion.div
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
+            className="w-full min-h-full flex flex-col bg-white"
+          >
+            {/* Top Subject Header + Code Card Container */}
+            <div className="w-full bg-white px-4 sm:px-8 pt-4 sm:pt-6 pb-4">
+              <div className="max-w-[1320px] mx-auto">
+                {/* Subject Line Row */}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      aria-label="Back to verification"
+                      className="w-[34px] h-[34px] -ml-1.5 rounded-full flex items-center justify-center text-[#444746] hover:bg-[#F1F3F4] transition-colors cursor-pointer shrink-0"
+                    >
+                      <ArrowLeft className="w-[19px] h-[19px]" />
+                    </button>
+                    <h1 className="text-[20px] sm:text-[23px] font-normal text-[#1F1F1F] leading-[1.25] tracking-[-0.01em] truncate">
+                      Authentication pincode
+                    </h1>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      title="Close Inbox view"
+                      className="inline-flex items-center gap-1 h-[21px] px-[7px] rounded-[4px] bg-[#E8EAED] hover:bg-[#DADCE0] text-[#444746] text-[11.5px] font-normal leading-none cursor-pointer transition-colors shrink-0"
+                    >
+                      <span>Inbox</span>
+                      <X className="w-[11px] h-[11px] stroke-[2]" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1 sm:gap-2 shrink-0 text-[#444746]">
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      aria-label="Print email"
+                      className="w-[34px] h-[34px] rounded-full flex items-center justify-center hover:bg-[#F1F3F4] transition-colors cursor-pointer"
+                    >
+                      <Printer className="w-[18px] h-[18px] stroke-[1.8]" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      aria-label="Close email details"
+                      className="w-[34px] h-[34px] rounded-full flex items-center justify-center hover:bg-[#F1F3F4] text-[#444746] transition-colors cursor-pointer"
+                    >
+                      <X className="w-[20px] h-[20px] stroke-[2]" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Gmail "Code requested" Card */}
+                <div className="mt-4 sm:ml-[38px] max-w-[960px]">
+                  <div className="rounded-[14px] bg-[#EFF4FA] px-5 sm:px-6 pt-4 pb-5">
+                    <div className="text-[13px] sm:text-[13.5px] font-medium text-[#1F1F1F]">
+                      Code requested
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-[8px] sm:gap-[10px]">
+                      {digits.map((digit, index) => (
+                        <div
+                          key={`${index}-${digit}`}
+                          className="w-[34px] h-[39px] sm:w-[36px] sm:h-[42px] rounded-[7px] bg-white border border-[#E3E7ED] flex items-center justify-center text-[19px] sm:text-[21px] font-medium text-[#1F1F1F] tabular-nums shadow-[0_1px_1px_rgba(0,0,0,0.03)] select-all"
+                        >
+                          {digit}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mt-5">
+                      <button
+                        type="button"
+                        onClick={handleCopyCard}
+                        className={`h-[38px] px-[22px] rounded-full text-[13.5px] sm:text-[14px] font-medium inline-flex items-center gap-2 transition-all active:scale-[0.97] cursor-pointer ${
+                          copiedCard
+                            ? 'bg-[#0E6E43] text-white'
+                            : 'bg-[#005B8E] hover:bg-[#004A75] text-white'
+                        }`}
+                      >
+                        {copiedCard ? (
+                          <>
+                            <Check className="w-[15px] h-[15px] stroke-[2.5]" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <span>Copy code</span>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Feedback Line */}
+                  <div className="mt-2.5 flex items-center justify-between gap-3 px-0.5 text-[12px] text-[#5F6368]">
+                    <span>Based on this email</span>
+                    <div className="flex items-center gap-2.5">
+                      <span>Correct?</span>
+                      <button
+                        type="button"
+                        onClick={() => setFeedbackVote('up')}
+                        aria-label="Helpful"
+                        className={`p-1 rounded-full hover:bg-[#F1F3F4] cursor-pointer transition-colors ${
+                          feedbackVote === 'up' ? 'text-[#005B8E]' : 'text-[#5F6368]'
+                        }`}
+                      >
+                        <ThumbsUp className="w-[15px] h-[15px] stroke-[1.8]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFeedbackVote('down')}
+                        aria-label="Not helpful"
+                        className={`p-1 rounded-full hover:bg-[#F1F3F4] cursor-pointer transition-colors ${
+                          feedbackVote === 'down' ? 'text-[#B3261E]' : 'text-[#5F6368]'
+                        }`}
+                      >
+                        <ThumbsDown className="w-[15px] h-[15px] stroke-[1.8]" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Email Sender Info Row */}
+                <div className="mt-5 sm:mt-6 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 sm:gap-3.5 min-w-0">
+                    {/* Default Blue Avatar Circle matching screenshot */}
+                    <div className="w-[40px] h-[40px] rounded-full bg-[#92B8F8] flex items-center justify-center shrink-0 overflow-hidden mt-0.5">
+                      <svg
+                        viewBox="0 0 40 40"
+                        className="w-full h-full"
+                        aria-hidden="true"
+                      >
+                        <circle cx="20" cy="15.5" r="6.5" fill="#5D8CE0" />
+                        <path
+                          d="M7 36c0-6.8 5.8-11.5 13-11.5S33 29.2 33 36"
+                          fill="#5D8CE0"
+                        />
+                      </svg>
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex items-baseline gap-1.5 flex-wrap leading-tight">
+                        <span className="text-[14px] font-bold text-[#1F1F1F]">Quotex</span>
+                        <span className="text-[12.5px] font-normal text-[#5F6368] break-all">
+                          &lt;noreply@quotex.com&gt;
+                        </span>
+                      </div>
+
+                      <div className="relative mt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setSenderInfoOpen((prev) => !prev)}
+                          className="inline-flex items-center gap-0.5 text-[12px] text-[#5F6368] hover:text-[#1F1F1F] cursor-pointer"
+                        >
+                          <span>to me</span>
+                          <ChevronDown className="w-[13px] h-[13px]" />
+                        </button>
+
+                        {senderInfoOpen && (
+                          <div className="mt-1.5 z-10 w-[290px] sm:w-[340px] rounded-[8px] bg-white border border-[#DADCE0] shadow-[0_6px_20px_rgba(0,0,0,0.12)] px-4 py-3 text-[12px] text-[#444746] space-y-1.5">
+                            <div className="flex gap-2">
+                              <span className="w-[54px] text-right text-[#5F6368] shrink-0">
+                                from:
+                              </span>
+                              <span className="text-[#1F1F1F] break-all">
+                                Quotex &lt;noreply@quotex.com&gt;
+                              </span>
+                            </div>
+                            <div className="flex gap-2">
+                              <span className="w-[54px] text-right text-[#5F6368] shrink-0">
+                                to:
+                              </span>
+                              <span className="text-[#1F1F1F] break-all">{recipientEmail}</span>
+                            </div>
+                            <div className="flex gap-2">
+                              <span className="w-[54px] text-right text-[#5F6368] shrink-0">
+                                date:
+                              </span>
+                              <span className="text-[#1F1F1F]">{fullDateLabel}</span>
+                            </div>
+                            <div className="flex gap-2">
+                              <span className="w-[54px] text-right text-[#5F6368] shrink-0">
+                                subject:
+                              </span>
+                              <span className="text-[#1F1F1F]">Authentication pincode</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Time & Email Action Icons */}
+                  <div className="flex items-center gap-1 sm:gap-2 shrink-0 text-[#5F6368] pt-0.5">
+                    <span className="text-[12px] font-normal text-[#5F6368] tabular-nums mr-1 whitespace-nowrap">
+                      {exactClock} ({relativeAgo})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStarred((prev) => !prev)}
+                      aria-label="Star email"
+                      className="hidden sm:flex w-[30px] h-[30px] rounded-full items-center justify-center hover:bg-[#F1F3F4] cursor-pointer transition-colors"
+                    >
+                      <Star
+                        className={`w-[16px] h-[16px] stroke-[1.8] ${
+                          starred ? 'fill-[#F4B400] text-[#F4B400]' : ''
+                        }`}
+                      />
+                    </button>
+                    <span className="hidden sm:flex w-[30px] h-[30px] rounded-full items-center justify-center">
+                      <Smile className="w-[16px] h-[16px] stroke-[1.8]" />
+                    </span>
+                    <span className="hidden sm:flex w-[30px] h-[30px] rounded-full items-center justify-center">
+                      <Reply className="w-[16px] h-[16px] stroke-[1.8]" />
+                    </span>
+                    <span className="hidden sm:flex w-[30px] h-[30px] rounded-full items-center justify-center">
+                      <MoreVertical className="w-[16px] h-[16px] stroke-[1.8]" />
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Combined Email Body Canvas (Screenshot 1 + Screenshot 2) */}
+            <div className="flex-1 w-full bg-[#F3F3F3] px-4 sm:px-8 pt-9 sm:pt-10 pb-14 sm:pb-20">
+              <div className="max-w-[580px] mx-auto">
+                {/* Centered Brand Header with Red Official Logo */}
+                <div className="flex items-center justify-center gap-2.5 sm:gap-3">
+                  <img
+                    src={QUOTEX_OFFICIAL_LOGO}
+                    alt="Quotex"
+                    draggable={false}
+                    className="w-[38px] h-[40px] sm:w-[42px] sm:h-[44px] object-contain select-none"
+                  />
+                  <span className="text-[26px] sm:text-[29px] font-extrabold tracking-[0.02em] text-[#2C313D] leading-none">
+                    QUOTEX
+                  </span>
+                </div>
+
+                {/* Centered White PIN-Code Card */}
+                <div className="mt-7 sm:mt-8 bg-white px-7 sm:px-14 py-9 sm:py-11">
+                  <h2 className="text-[18px] sm:text-[19px] font-bold text-[#1F2329] leading-[1.3]">
+                    Hello!
+                  </h2>
+
+                  <p className="mt-4 text-[15.5px] sm:text-[16px] font-normal text-[#3B3F46] leading-[1.45]">
+                    Your authentication PIN-code:
+                  </p>
+
+                  <div className="mt-4 flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleCopyBody}
+                      title="Click to copy PIN-code"
+                      className="text-[20px] sm:text-[22px] font-bold text-[#1F2329] tracking-[0.02em] tabular-nums select-all hover:text-[#005B8E] transition-colors cursor-pointer text-left"
+                    >
+                      {code}
+                    </button>
+                    {copiedBody && (
+                      <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[#0E6E43]">
+                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                        <span>Copied</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="mt-5 text-[15px] sm:text-[15.5px] font-normal text-[#3B3F46] leading-[1.45]">
+                    Please do not reply to this email.
+                  </p>
+
+                  <p className="mt-4 text-[11px] font-normal text-[#8E939D] leading-[1.55]">
+                    You received this email because your email address was specified during on the
+                    Quotex website during the signup process. If you did not sign up, please ignore
+                    this email.
+                  </p>
+                </div>
+
+                {/* Footer Brand + Social Row (Screenshot 2) */}
+                <div className="mt-10 sm:mt-14 pb-5 border-b border-[#3D424D] flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-2 opacity-60">
+                    <img
+                      src={QUOTEX_OFFICIAL_LOGO}
+                      alt="Quotex"
+                      draggable={false}
+                      className="w-[24px] h-[25px] object-contain grayscale select-none"
+                    />
+                    <span className="text-[17px] sm:text-[18px] font-extrabold tracking-[0.02em] text-[#5C6372] leading-none">
+                      QUOTEX
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3.5 text-[#383D47]">
+                    {/* Facebook Icon */}
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="w-[21px] h-[21px] fill-current"
+                      aria-hidden="true"
+                    >
+                      <path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7v-7h-2v-3h2V9.5C12 7.57 13.57 6 15.5 6H18v3h-2c-.55 0-1 .45-1 1v1h3v3h-3v7h4a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z" />
+                    </svg>
+                    {/* Instagram Icon */}
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="w-[21px] h-[21px] fill-current"
+                      aria-hidden="true"
+                    >
+                      <path d="M7.75 2h8.5A5.75 5.75 0 0 1 22 7.75v8.5A5.75 5.75 0 0 1 16.25 22h-8.5A5.75 5.75 0 0 1 2 16.25v-8.5A5.75 5.75 0 0 1 7.75 2zm0 2A3.75 3.75 0 0 0 4 7.75v8.5A3.75 3.75 0 0 0 7.75 20h8.5A3.75 3.75 0 0 0 20 16.25v-8.5A3.75 3.75 0 0 0 16.25 4h-8.5zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm5.25-3.25a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5z" />
+                    </svg>
+                  </div>
+                </div>
+
+                {/* Risk Warning Footer Text */}
+                <p className="mt-5 text-[11px] font-normal text-[#7D8597] leading-[1.55]">
+                  General warning: financial transactions offered on this website are very risky
+                  and may result in the loss of all your capital. You should not invest such amount
+                  of money that you are not ready to lose.
+                </p>
+              </div>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
 interface WithdrawalOtpModalProps {
   open: boolean;
   email: string;
@@ -177,13 +667,8 @@ interface WithdrawalOtpModalProps {
 
 export const WithdrawalOtpModal: React.FC<WithdrawalOtpModalProps> = ({
   open,
-  email,
-  amount,
-  currencySymbol,
-  methodName,
   expectedCode,
   onVerifySuccess,
-  onResendCode,
   onClose,
 }) => {
   const [inputCode, setInputCode] = useState('');
@@ -199,19 +684,6 @@ export const WithdrawalOtpModal: React.FC<WithdrawalOtpModalProps> = ({
     }, 120);
     return () => window.clearTimeout(t);
   }, [open, expectedCode]);
-
-  const handlePasteButton = async () => {
-    try {
-      const txt = await navigator.clipboard.readText();
-      const digits = txt.replace(/\D/g, '').slice(0, 6);
-      if (digits) {
-        setInputCode(digits);
-        setError(null);
-      }
-    } catch {
-      inputRef.current?.focus();
-    }
-  };
 
   const handleVerifySubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -236,118 +708,95 @@ export const WithdrawalOtpModal: React.FC<WithdrawalOtpModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          className="keep-light-text fixed inset-0 z-[150] bg-[#0E111B]/72 backdrop-blur-[4px] flex items-center justify-center p-4 pt-28 sm:pt-24 font-['Roboto',Arial,Helvetica,sans-serif]"
+          className="keep-light-text fixed inset-0 z-[150] bg-[#161A26]/78 backdrop-blur-[2px] flex items-start justify-center px-4 pt-[174px] sm:pt-[184px] pb-6 overflow-y-auto font-['Roboto',Arial,Helvetica,sans-serif]"
           onClick={onClose}
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            initial={{ opacity: 0, scale: 0.96, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[420px] rounded-[10px] bg-[#24293A] border border-[#38405A] shadow-[0_24px_64px_rgba(0,0,0,0.68)] p-5 sm:p-6 text-white relative"
+            className="w-full max-w-[448px] rounded-[8px] bg-[#2B3040] shadow-[0_24px_64px_rgba(0,0,0,0.62)] text-white relative overflow-hidden"
           >
             <button
               type="button"
               onClick={onClose}
               aria-label="Close verification"
-              className="absolute top-4 right-4 p-1.5 text-[#8E96B0] hover:text-white rounded-[6px] hover:bg-[#32394E] transition-colors cursor-pointer"
+              className="absolute top-[18px] right-[18px] p-1 text-[#7D859A] hover:text-white transition-colors cursor-pointer"
             >
-              <X className="w-[18px] h-[18px]" />
+              <X className="w-[18px] h-[18px] stroke-[1.8]" />
             </button>
 
-            <div className="flex items-center gap-3 pr-8">
-              <div className="w-[44px] h-[44px] rounded-full bg-[#0088F0]/18 border border-[#0088F0]/45 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-[22px] h-[22px] text-[#3AA8FF]" />
-              </div>
-              <div>
-                <h3 className="text-[16.5px] font-bold text-white leading-tight">
-                  2-Step Verification
-                </h3>
-                <p className="text-[12px] text-[#9BA3BC] mt-0.5 leading-snug">
-                  Enter the 6-digit code sent for your withdrawal.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-4 px-3.5 py-2.5 rounded-[7px] bg-[#1B1F2D] border border-[#32394E] flex items-center justify-between gap-2 text-[12px]">
-              <div className="min-w-0">
-                <div className="text-[#848CA6] truncate">{email}</div>
-                <div className="text-[#DCE1EE] font-medium mt-0.5 truncate">{methodName}</div>
-              </div>
-              <div className="text-right shrink-0">
-                <div className="text-[10.5px] text-[#848CA6]">Amount</div>
-                <div className="text-[14px] font-medium text-[#0FAF59] tabular-nums">
-                  {currencySymbol}
-                  {amount.toFixed(2)}
+            <form onSubmit={handleVerifySubmit}>
+              <div className="px-[28px] sm:px-[32px] pt-[28px] sm:pt-[32px] pb-[26px]">
+                <div className="flex items-center gap-[18px] sm:gap-[20px] pr-6">
+                  <img
+                    src={OTP_SECURITY_SHIELD_ICON}
+                    alt="Security"
+                    draggable={false}
+                    className="w-[62px] h-[62px] sm:w-[66px] sm:h-[66px] rounded-[11px] object-cover shrink-0 select-none"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[14.5px] sm:text-[15.5px] font-medium text-[#7C8396] leading-[1.2]">
+                      Security
+                    </div>
+                    <h3 className="text-[21px] sm:text-[23.5px] font-bold text-white leading-[1.22] tracking-[-0.01em] mt-[3px]">
+                      2-step verification
+                    </h3>
+                  </div>
                 </div>
-              </div>
-            </div>
 
-            <form onSubmit={handleVerifySubmit} className="mt-4 flex flex-col gap-3">
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
+                <p className="mt-[22px] text-[14.5px] sm:text-[15.5px] font-normal text-[#8E95A8] leading-[1.45]">
+                  Please enter the PIN-code we&apos;ve just sent to your email
+                </p>
+
+                <div className="relative mt-[24px]">
                   <label
                     htmlFor="withdrawal-otp-input"
-                    className="text-[11.5px] text-[#9BA3BC] font-medium"
+                    className="absolute -top-[7px] left-[13px] bg-[#2B3040] px-[5px] text-[12px] font-bold text-white leading-none pointer-events-none z-[1]"
                   >
-                    6-Digit Verification Code
+                    Code:
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => void handlePasteButton()}
-                    className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#3AA8FF] hover:text-[#66C0FF] cursor-pointer"
-                  >
-                    <ClipboardPaste className="w-3.5 h-3.5" />
-                    <span>Paste</span>
-                  </button>
+                  <input
+                    id="withdrawal-otp-input"
+                    ref={inputRef}
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={inputCode}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                      setInputCode(digits);
+                      if (error) setError(null);
+                    }}
+                    placeholder="Enter 6-digit code..."
+                    className={`w-full h-[50px] px-[14px] rounded-[5px] bg-[#2B3040] border text-[15px] font-medium text-white placeholder:text-[#72788A] placeholder:font-normal tabular-nums tracking-[0.04em] focus:outline-none transition-colors ${
+                      error ? 'border-[#FF6251]' : 'border-[#6B6E7A] focus:border-[#8D95AA]'
+                    }`}
+                  />
                 </div>
 
-                <input
-                  id="withdrawal-otp-input"
-                  ref={inputRef}
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  value={inputCode}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
-                    setInputCode(digits);
-                    if (error) setError(null);
-                  }}
-                  placeholder="• • • • • •"
-                  className={`w-full h-[52px] px-4 rounded-[6px] bg-[#181C29] border text-center text-[22px] font-semibold tracking-[0.42em] text-white placeholder:text-[#4D556E] placeholder:tracking-[0.3em] tabular-nums focus:outline-none transition-colors ${
-                    error ? 'border-[#FF6251]' : 'border-[#3E455C] focus:border-[#0088F0]'
-                  }`}
-                />
+                {error && (
+                  <p className="mt-2 text-[12px] font-medium text-[#FF7A70] leading-snug">
+                    {error}
+                  </p>
+                )}
               </div>
 
-              {error && (
-                <p className="text-[12px] font-medium text-[#FF7A70] leading-snug">{error}</p>
-              )}
-
-              <button
-                type="submit"
-                disabled={inputCode.length !== 6}
-                className="w-full h-[44px] mt-1 rounded-[6px] bg-gradient-to-r from-[#0082EE] to-[#0094FF] hover:from-[#0E8FF6] hover:to-[#1DA1FF] disabled:opacity-50 disabled:cursor-not-allowed text-white text-[14px] font-bold transition-all cursor-pointer shadow-[0_6px_18px_rgba(0,130,238,0.28)]"
-              >
-                Verify &amp; Confirm Withdrawal
-              </button>
-
-              <div className="flex items-center justify-between pt-1 text-[12px]">
+              <div className="grid grid-cols-2 gap-[8px] px-[6px] pb-[6px]">
                 <button
-                  type="button"
-                  onClick={onResendCode}
-                  className="inline-flex items-center gap-1.5 text-[#3AA8FF] hover:text-[#6BC2FF] font-semibold cursor-pointer"
+                  type="submit"
+                  className="h-[42px] rounded-[4px] bg-[#0FAF59] hover:bg-[#13BF63] active:scale-[0.99] text-white text-[14.5px] font-bold inline-flex items-center justify-center gap-[8px] transition-all cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Resend code</span>
+                  <Check className="w-[15px] h-[15px] stroke-[3]" />
+                  <span>Confirm</span>
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="text-[#8E96B0] hover:text-white font-medium cursor-pointer"
+                  className="h-[42px] rounded-[4px] bg-[#414553] hover:bg-[#4E5363] active:scale-[0.99] text-white text-[14.5px] font-bold inline-flex items-center justify-center transition-all cursor-pointer"
                 >
                   Cancel
                 </button>

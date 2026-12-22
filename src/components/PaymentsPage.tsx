@@ -14,6 +14,7 @@ interface PaymentsPageProps {
   transactions: FinancialTransactionRecord[];
   onNavigateTab: (tab: WorkspaceSubTab) => void;
   onOpenExchangeCurrency: () => void;
+  onCancelPendingWithdrawal?: (tx: FinancialTransactionRecord) => void;
 }
 
 const ITEMS_PER_PAGE = 12;
@@ -25,6 +26,7 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
   transactions,
   onNavigateTab,
   onOpenExchangeCurrency,
+  onCancelPendingWithdrawal,
 }) => {
   const [page, setPage] = useState<number>(1);
 
@@ -117,7 +119,7 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
         <div className="w-full overflow-x-auto dark-scroll">
           <div className="min-w-[780px] w-full">
             {/* Table Header */}
-            <div className="grid grid-cols-[minmax(130px,1.05fr)_minmax(175px,1.25fr)_minmax(145px,1.05fr)_minmax(140px,1.05fr)_minmax(160px,1.75fr)_minmax(120px,0.85fr)] items-center pb-[14px] border-b border-[#2C3346] text-[12px] font-normal text-[#848CA6]">
+            <div className="grid grid-cols-[minmax(130px,1.05fr)_minmax(175px,1.25fr)_minmax(220px,1.35fr)_minmax(120px,0.95fr)_minmax(150px,1.55fr)_minmax(115px,0.85fr)] items-center pb-[14px] border-b border-[#2C3346] text-[12px] font-normal text-[#848CA6]">
               <span className="text-left">Transaction ID</span>
               <span className="text-left">Date and time</span>
               <span className="text-left">Status</span>
@@ -135,6 +137,9 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
               <div>
                 {pageItems.map((tx) => {
                   const isDeposit = tx.type === 'deposit';
+                  const isPendingWithdrawal = !isDeposit && tx.status === 'pending';
+                  const isCanceledWithdrawal =
+                    !isDeposit && tx.status === 'failed' && Boolean(tx.canceledByUser);
                   const formattedAmount = tx.amount.toLocaleString('en-US', {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
@@ -143,53 +148,102 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
                   return (
                     <div
                       key={`${tx.type}-${tx.id}`}
-                      className="h-[54px] grid grid-cols-[minmax(130px,1.05fr)_minmax(175px,1.25fr)_minmax(145px,1.05fr)_minmax(140px,1.05fr)_minmax(160px,1.75fr)_minmax(120px,0.85fr)] items-center border-b border-[#2C3346] hover:bg-[#232838]/65 transition-colors text-[13px] font-normal"
+                      className={`${
+                        isPendingWithdrawal ? 'py-[14px] items-start' : 'h-[54px] items-center'
+                      } grid grid-cols-[minmax(130px,1.05fr)_minmax(175px,1.25fr)_minmax(220px,1.35fr)_minmax(120px,0.95fr)_minmax(150px,1.55fr)_minmax(115px,0.85fr)] border-b border-[#2C3346] hover:bg-[#232838]/65 transition-colors text-[13px] font-normal`}
                     >
-                      <span className="font-normal text-[#DCE1EE] tabular-nums truncate pr-2">
+                      <span
+                        className={`font-normal text-[#DCE1EE] tabular-nums truncate pr-2 ${
+                          isPendingWithdrawal ? 'pt-[4px]' : ''
+                        }`}
+                      >
                         {tx.id}
                       </span>
 
-                      <span className="font-normal text-[#DCE1EE] tabular-nums truncate pr-2">
+                      <span
+                        className={`font-normal text-[#DCE1EE] tabular-nums truncate pr-2 ${
+                          isPendingWithdrawal ? 'pt-[4px]' : ''
+                        }`}
+                      >
                         {formatPaymentsDateTime(tx)}
                       </span>
 
-                      <span className="flex items-center gap-[8px] min-w-0 pr-2">
-                        {tx.status === 'succeeded' ? (
-                          <>
-                            <span className="w-[17px] h-[17px] rounded-full bg-[#0FAF59] text-white flex items-center justify-center shrink-0">
-                              <Check className="w-[10.5px] h-[10.5px] stroke-[2.8]" />
-                            </span>
-                            <span className="font-normal text-[#0FAF59]">Succeeded</span>
-                          </>
-                        ) : tx.status === 'failed' ? (
-                          <>
-                            <span className="w-[17px] h-[17px] rounded-full bg-[#FF6251] text-white flex items-center justify-center shrink-0">
-                              <X className="w-[10.5px] h-[10.5px] stroke-[2.8]" />
-                            </span>
-                            <span className="font-normal text-[#FF6251]">Failed</span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="w-[17px] h-[17px] rounded-full bg-[#F5A623] text-white flex items-center justify-center shrink-0">
-                              <Clock className="w-[10.5px] h-[10.5px] stroke-[2.5]" />
-                            </span>
-                            <span className="font-normal text-[#F5A623]">Pending</span>
-                          </>
+                      <span className="flex flex-col items-start gap-[8px] min-w-0 pr-3">
+                        <span className="flex items-center gap-[8px] flex-wrap">
+                          {tx.status === 'succeeded' ? (
+                            <>
+                              <span className="w-[17px] h-[17px] rounded-full bg-[#0FAF59] text-white flex items-center justify-center shrink-0">
+                                <Check className="w-[10.5px] h-[10.5px] stroke-[2.8]" />
+                              </span>
+                              <span className="font-normal text-[#0FAF59]">Succeeded</span>
+                            </>
+                          ) : tx.status === 'failed' ? (
+                            <>
+                              <span
+                                className={`w-[17px] h-[17px] rounded-full text-white flex items-center justify-center shrink-0 ${
+                                  isCanceledWithdrawal ? 'bg-[#DB4635]' : 'bg-[#FF6251]'
+                                }`}
+                              >
+                                <X className="w-[10.5px] h-[10.5px] stroke-[2.8]" />
+                              </span>
+                              <span
+                                className={`font-normal ${
+                                  isCanceledWithdrawal ? 'text-[#DCE1EE]' : 'text-[#FF6251]'
+                                }`}
+                              >
+                                {isCanceledWithdrawal ? 'Canceled' : 'Failed'}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="w-[17px] h-[17px] rounded-full bg-[#687082] text-white flex items-center justify-center shrink-0">
+                                <Clock className="w-[10.5px] h-[10.5px] stroke-[2.4]" />
+                              </span>
+                              <span className="font-normal text-[#DCE1EE]">
+                                Waiting confirmation
+                              </span>
+                              {isPendingWithdrawal && onCancelPendingWithdrawal && (
+                                <button
+                                  type="button"
+                                  onClick={() => onCancelPendingWithdrawal(tx)}
+                                  className="h-[28px] px-[12px] rounded-[5px] bg-[#33394A] hover:bg-[#41485D] border border-[#454C61] text-white text-[12px] font-medium cursor-pointer transition-colors"
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </span>
+
+                        {isPendingWithdrawal && (
+                          <div className="w-full max-w-[270px] px-[12px] py-[10px] rounded-[7px] bg-[#2C313E] text-[12px] leading-[1.45] text-[#DCE1EE]">
+                            The withdrawal is currently being processed on the side of the
+                            financial operator. Please wait - the funds should be received within
+                            48 hours.
+                          </div>
                         )}
                       </span>
 
-                      <span className="font-normal text-[#DCE1EE] truncate pr-2">
+                      <span
+                        className={`font-normal text-[#DCE1EE] truncate pr-2 ${
+                          isPendingWithdrawal ? 'pt-[4px]' : ''
+                        }`}
+                      >
                         {isDeposit ? 'Deposit' : 'Payout'}
                       </span>
 
-                      <span className="font-normal text-[#DCE1EE] truncate pr-2">
+                      <span
+                        className={`font-normal text-[#DCE1EE] truncate pr-2 ${
+                          isPendingWithdrawal ? 'pt-[4px]' : ''
+                        }`}
+                      >
                         {tx.method}
                       </span>
 
                       <span
                         className={`text-right font-medium tabular-nums ${
-                          isDeposit ? 'text-[#0FAF59]' : 'text-[#FF6251]'
-                        }`}
+                          isPendingWithdrawal ? 'pt-[4px]' : ''
+                        } ${isDeposit ? 'text-[#0FAF59]' : 'text-[#FF6251]'}`}
                       >
                         {isDeposit ? '+' : '-'}
                         {currencySymbol}
