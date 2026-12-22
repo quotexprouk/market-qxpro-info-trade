@@ -86,6 +86,18 @@ import {
 } from './components/WorkspacePages';
 import { SupportPage, DemoSupportRequest } from './components/SupportPage';
 import { AnalyticsPage } from './components/AnalyticsPage';
+import { WithdrawalPage } from './components/WithdrawalPage';
+import { PaymentsPage } from './components/PaymentsPage';
+import {
+  FinancialTransactionRecord,
+  PENDING_NAV_TAB_KEY,
+  formatDateParts,
+  generateUniqueTransactionId,
+  loadDepositHistory,
+  loadLocalWithdrawals,
+  mergeFinancialHistory,
+  saveDepositHistory,
+} from './utils/financialHistory';
 import {
   AutoSignalItem,
   getAutoSignalsAtTime,
@@ -105,6 +117,8 @@ import {
   CloudTradeRecord,
   CloudUserProfile,
   CloudWalletAccount,
+  CloudWithdrawalRequest,
+  createCloudWithdrawalRequest,
   deletePublicLeaderboardOverride,
   GLOBAL_REFRESH_ACCOUNT_MARKER,
   isVerifiedSuperAdmin,
@@ -120,11 +134,15 @@ import {
   subscribeAuthUser,
   subscribeMyCloudTradeState,
   subscribeMyCloudWallet,
+  subscribeMyCloudWithdrawalRequests,
   subscribeMyVipAdminStatus,
   subscribePublicLeaderboardOverrides,
+  subscribeSuperAdminWithdrawalRequests,
   subscribeVipAdminsList,
+  superAdminReviewWithdrawalRequest,
   syncMyCloudWalletAndProfile,
   VipAdminRecord,
+  WithdrawalRequestStatus,
 } from './firebase';
 
 // Real official UTC clock anchored directly to Date.now()
@@ -710,6 +728,8 @@ function AppWorkspace() {
     null | { kind: 'register' | 'login' | 'logout'; label: string }
   >(null);
   const authTransitionTimerRef = useRef<number | null>(null);
+  const [isResumeRefreshing, setIsResumeRefreshing] = useState<boolean>(false);
+  const isAutoReloadingRef = useRef<boolean>(false);
 
   const triggerLoading = useCallback((durationMs = 190) => {
     if (loaderTimerRef.current !== null) {
@@ -855,7 +875,20 @@ function AppWorkspace() {
   const [helpDrawerOpen, setHelpDrawerOpen] = useState(false);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
   const [mobileOrdersOpen, setMobileOrdersOpen] = useState(false);
-  const [activeSidebarSection, setActiveSidebarSection] = useState<SidebarSection>('trade');
+  const [activeSidebarSection, setActiveSidebarSection] = useState<SidebarSection>(() => {
+    try {
+      const pendingTab = sessionStorage.getItem(PENDING_NAV_TAB_KEY);
+      if (pendingTab) {
+        sessionStorage.removeItem(PENDING_NAV_TAB_KEY);
+        if (pendingTab === 'payments' || pendingTab === 'withdrawal') {
+          return pendingTab;
+        }
+      }
+    } catch {
+      // Ignore sessionStorage restrictions
+    }
+    return 'trade';
+  });
   const [supportRequests, setSupportRequests] = useState<DemoSupportRequest[]>([]);
   const [soundMuted, setSoundMuted] = useState<boolean>(() => {
     try {
@@ -1191,6 +1224,11 @@ function AppWorkspace() {
   const [isCloudAdmin, setIsCloudAdmin] = useState<boolean>(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState<boolean>(false);
   const [vipAdminsList, setVipAdminsList] = useState<VipAdminRecord[]>([]);
+  const [myCloudWithdrawals, setMyCloudWithdrawals] = useState<CloudWithdrawalRequest[]>([]);
+  const [adminWithdrawalRequests, setAdminWithdrawalRequests] = useState<CloudWithdrawalRequest[]>(
+    []
+  );
+  const [withdrawalRulesPending, setWithdrawalRulesPending] = useState<boolean>(false);
   const [cloudWallets, setCloudWallets] = useState<CloudWalletAccount[]>([]);
   const [cloudProfiles, setCloudProfiles] = useState<CloudUserProfile[]>([]);
   const lastAppliedAdminBalanceSetAtMsRef = useRef<number>(0);
@@ -1407,6 +1445,22 @@ function AppWorkspace() {
 
   const activeAccountEmail = currentActiveUser?.email ?? 'quotexpro@support.mail';
   const activeAccountId = currentActiveUser?.uid ?? '91973015';
+  const [depositHistory, setDepositHistory] = useState<FinancialTransactionRecord[]>(() =>
+    loadDepositHistory(activeAccountId)
+  );
+  useEffect(() => {
+    setDepositHistory(loadDepositHistory(activeAccountId));
+  }, [activeAccountId]);
+  const [paymentsListTick, setPaymentsListTick] = useState(0);
+  const allFinancialTransactions = useMemo(
+    () =>
+      mergeFinancialHistory({
+        deposits: depositHistory,
+        localWithdrawals: loadLocalWithdrawals(activeAccountId),
+        cloudWithdrawals: myCloudWithdrawals,
+      }),
+    [depositHistory, activeAccountId, myCloudWithdrawals, paymentsListTick]
+  );
   const hasActiveManualVipLicense = Boolean(
     vipIndicatorsSession &&
       (vipIndicatorsSession.mode === 'permanent' ||
@@ -1910,6 +1964,45 @@ function AppWorkspace() {
     const unsub = subscribeVipAdminsList(
       (list) => setVipAdminsList(list),
       (err) => console.error('VIP admins list warning:', err)
+    );
+    return () => {
+      unsub();
+    };
+  }, [isSuperAdmin, authUid]);
+
+  // Real-time personal withdrawal requests for the logged-in user
+  useEffect(() => {
+    if (!authUid) {
+      setMyCloudWithdrawals([]);
+      return;
+    }
+    const unsub = subscribeMyCloudWithdrawalRequests(
+      authUid,
+      (list) => {
+        setWithdrawalRulesPending(false);
+        setMyCloudWithdrawals(list);
+      },
+      (err) => console.error('My withdrawal requests sync warning:', err),
+      () => setWithdrawalRulesPending(true)
+    );
+    return () => {
+      unsub();
+    };
+  }, [authUid]);
+
+  // Real-time ALL users withdrawal requests strictly for Super Admins
+  useEffect(() => {
+    if (!isSuperAdmin || !authUid) {
+      setAdminWithdrawalRequests([]);
+      return;
+    }
+    const unsub = subscribeSuperAdminWithdrawalRequests(
+      (list) => {
+        setWithdrawalRulesPending(false);
+        setAdminWithdrawalRequests(list);
+      },
+      (err) => console.error('Super Admin withdrawal requests warning:', err),
+      () => setWithdrawalRulesPending(true)
     );
     return () => {
       unsub();
@@ -3981,10 +4074,37 @@ function AppWorkspace() {
     return () => clearInterval(syncInterval);
   }, [activePair.id, timeframe]);
 
-  // Instant exact UTC reconciliation whenever returning from minimized tab or screen lock
+  // Instant exact UTC reconciliation + automatic 1-2s full page reload after >1 min away
   useEffect(() => {
+    const AUTO_RELOAD_AWAY_THRESHOLD_MS = 60_000;
+
+    const triggerResumeReload = () => {
+      if (isAutoReloadingRef.current) return;
+      isAutoReloadingRef.current = true;
+      hiddenAtMsRef.current = null;
+      setIsResumeRefreshing(true);
+      // Show smooth loading overlay briefly before full reload (~1-2s total refresh)
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 950);
+    };
+
     const reconcileAfterBackground = () => {
+      if (isAutoReloadingRef.current) return;
       const now = getOfficialUtcNow();
+      const hiddenSince = hiddenAtMsRef.current;
+      const awayMs =
+        hiddenSince !== null
+          ? now - hiddenSince
+          : lastVisibleTickMsRef.current > 0
+          ? now - lastVisibleTickMsRef.current
+          : 0;
+
+      if (awayMs >= AUTO_RELOAD_AWAY_THRESHOLD_MS) {
+        triggerResumeReload();
+        return;
+      }
+
       setUtcNowMs(now);
       hiddenAtMsRef.current = null;
       lastVisibleTickMsRef.current = now;
@@ -4032,6 +4152,12 @@ function AppWorkspace() {
       }
     };
 
+    const onPageHide = () => {
+      if (hiddenAtMsRef.current === null) {
+        hiddenAtMsRef.current = getOfficialUtcNow();
+      }
+    };
+
     const onFocusOrPageShow = () => {
       if (document.visibilityState === 'visible') {
         reconcileAfterBackground();
@@ -4039,11 +4165,13 @@ function AppWorkspace() {
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
     window.addEventListener('focus', onFocusOrPageShow);
     window.addEventListener('pageshow', onFocusOrPageShow);
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('focus', onFocusOrPageShow);
       window.removeEventListener('pageshow', onFocusOrPageShow);
     };
@@ -4868,6 +4996,41 @@ function AppWorkspace() {
     }
   }, []);
 
+  const handleSubmitCloudWithdrawal = useCallback(
+    async (req: {
+      requestId: string;
+      dateStr: string;
+      timeStr: string;
+      createdAtMs: number;
+      method: string;
+      methodId: string;
+      amount: number;
+      firstName: string;
+      lastName: string;
+      receiveType: string;
+      accountDetails: string;
+    }): Promise<boolean> => {
+      if (!auth.currentUser?.emailVerified) return false;
+      return createCloudWithdrawalRequest({
+        requestId: req.requestId,
+        accountUid: activeAccountId,
+        userEmail: authEmail || activeAccountEmail,
+        firstName: req.firstName,
+        lastName: req.lastName,
+        method: req.method,
+        methodId: req.methodId,
+        receiveType: req.receiveType,
+        accountDetails: req.accountDetails,
+        amount: req.amount,
+        currency: accountCurrency,
+        dateStr: req.dateStr,
+        timeStr: req.timeStr,
+        createdAtMs: req.createdAtMs,
+      });
+    },
+    [activeAccountId, authEmail, activeAccountEmail, accountCurrency]
+  );
+
   const handleSetUserLiveBalance = useCallback(
     async (
       user: ManagedUserRecord,
@@ -5336,10 +5499,27 @@ function AppWorkspace() {
     else if (tab === 'market') setActiveSidebarSection('market');
     else if (tab === 'tournaments') setActiveSidebarSection('tournaments');
     else if (tab === 'analytics') setActiveSidebarSection('analytics');
-    else if (tab === 'withdrawal') setModal({ type: 'withdrawal' });
-    else if (tab === 'payments') setModal({ type: 'transactions' });
+    else if (tab === 'withdrawal') setActiveSidebarSection('withdrawal');
+    else if (tab === 'payments') {
+      setPaymentsListTick((n) => n + 1);
+      setActiveSidebarSection('payments');
+    }
     else if (tab === 'trades') setModal({ type: 'mobileOrders' });
   };
+
+  const handleOpenAllFinancialHistoryWithReload = useCallback(() => {
+    if (isAutoReloadingRef.current) return;
+    isAutoReloadingRef.current = true;
+    try {
+      sessionStorage.setItem(PENDING_NAV_TAB_KEY, 'payments');
+    } catch {
+      // Ignore sessionStorage restrictions
+    }
+    setIsResumeRefreshing(true);
+    window.setTimeout(() => {
+      window.location.reload();
+    }, 700);
+  }, []);
 
   const isFullPageSection =
     activeSidebarSection === 'support' ||
@@ -5347,6 +5527,8 @@ function AppWorkspace() {
     activeSidebarSection === 'tournaments' ||
     activeSidebarSection === 'market' ||
     activeSidebarSection === 'analytics' ||
+    activeSidebarSection === 'withdrawal' ||
+    activeSidebarSection === 'payments' ||
     activeSidebarSection === 'vipIndicators' ||
     activeSidebarSection === 'vipMembers' ||
     activeSidebarSection === 'vipAccess';
@@ -5367,7 +5549,7 @@ function AppWorkspace() {
             </p>
           </div>
         )}
-        <LoadingOverlay visible={authTransition !== null} />
+        <LoadingOverlay visible={authTransition !== null || isResumeRefreshing} />
       </>
     );
   }
@@ -5405,12 +5587,10 @@ function AppWorkspace() {
           setModal({ type: 'deposit' });
         }}
         onOpenWithdrawal={() => {
-          triggerLoading(160);
-          setModal({ type: 'withdrawal' });
+          handleSubNavTab('withdrawal');
         }}
         onOpenPayments={() => {
-          triggerLoading(160);
-          setModal({ type: 'transactions' });
+          handleSubNavTab('payments');
         }}
         onOpenTrades={() => setModal({ type: 'mobileOrders' })}
         onOpenMyAccount={() => handleSidebarSelect('account')}
@@ -5580,12 +5760,10 @@ function AppWorkspace() {
               setModal({ type: 'deposit' });
             }}
             onOpenWithdrawal={() => {
-              triggerLoading(160);
-              setModal({ type: 'withdrawal' });
+              handleSubNavTab('withdrawal');
             }}
             onOpenPayments={() => {
-              triggerLoading(160);
-              setModal({ type: 'transactions' });
+              handleSubNavTab('payments');
             }}
             onOpenTrades={() => setModal({ type: 'mobileOrders' })}
             onOpenSettings={() => handleSidebarSelect('settings')}
@@ -5674,6 +5852,44 @@ function AppWorkspace() {
                   utcNowMs={utcNowMs}
                   avatarUrl={accountProfile.avatarUrl}
                   onToggleBalanceHidden={() => setBalanceHidden((v) => !v)}
+                  onNavigateTab={handleSubNavTab}
+                  onOpenExchangeCurrency={() => setModal({ type: 'exchangeCurrency' })}
+                />
+              )}
+
+              {activeSidebarSection === 'withdrawal' && (
+                <WithdrawalPage
+                  accountId={activeAccountId}
+                  accountEmail={activeAccountEmail}
+                  accountCurrency={accountCurrency}
+                  currencySymbol={currencyCfg.symbol}
+                  liveBalance={liveBalance}
+                  profile={accountProfile}
+                  cloudRequests={myCloudWithdrawals}
+                  depositHistory={depositHistory}
+                  onSubmitCloudWithdrawal={handleSubmitCloudWithdrawal}
+                  onWithdraw={(amt) => {
+                    setLiveBalance((b) => Math.max(0, Number((b - amt).toFixed(2))));
+                    setPaymentsListTick((n) => n + 1);
+                  }}
+                  onNavigateTab={handleSubNavTab}
+                  onOpenAllFinancialHistory={handleOpenAllFinancialHistoryWithReload}
+                  onOpenExchangeCurrency={() => setModal({ type: 'exchangeCurrency' })}
+                  onOpenFullFaq={() => setActiveSidebarSection('support')}
+                  onPlayNotificationSound={() => {
+                    if (!soundMutedRef.current) {
+                      playVipAccessNotificationSound();
+                    }
+                  }}
+                />
+              )}
+
+              {activeSidebarSection === 'payments' && (
+                <PaymentsPage
+                  accountCurrency={accountCurrency}
+                  currencySymbol={currencyCfg.symbol}
+                  liveBalance={liveBalance}
+                  transactions={allFinancialTransactions}
                   onNavigateTab={handleSubNavTab}
                   onOpenExchangeCurrency={() => setModal({ type: 'exchangeCurrency' })}
                 />
@@ -5821,6 +6037,54 @@ function AppWorkspace() {
                   onOpenVipMembers={() => {
                     triggerLoading(180);
                     setActiveSidebarSection('vipMembers');
+                  }}
+                  withdrawalRequests={adminWithdrawalRequests}
+                  withdrawalRulesPending={withdrawalRulesPending}
+                  onReviewWithdrawal={async (req, nextStatus: WithdrawalRequestStatus, options) => {
+                    if (!isSuperAdmin || !auth.currentUser?.emailVerified) {
+                      return {
+                        ok: false,
+                        message: 'Only Super Admin accounts can manually verify withdrawals.',
+                      };
+                    }
+                    try {
+                      const willRefund = Boolean(
+                        nextStatus === 'failed' && options?.refundLiveBalance && !req.refunded
+                      );
+                      await superAdminReviewWithdrawalRequest({
+                        requestId: req.requestId,
+                        status: nextStatus,
+                        adminNote: options?.adminNote,
+                        refunded: willRefund ? true : Boolean(req.refunded),
+                      });
+                      if (willRefund) {
+                        const targetUser = syncedManagedUsersRef.current.find(
+                          (u) =>
+                            u.uid === req.accountUid ||
+                            (req.ownerUid && u.cloudOwnerUid === req.ownerUid)
+                        );
+                        if (targetUser) {
+                          const nextLive = Number((targetUser.liveBalance + req.amount).toFixed(2));
+                          await handleSetUserLiveBalance(targetUser, nextLive);
+                        }
+                      }
+                      const label =
+                        nextStatus === 'succeeded'
+                          ? `Request #${req.requestId} marked Succeeded.`
+                          : nextStatus === 'failed'
+                          ? willRefund
+                            ? `Request #${req.requestId} marked Failed and refunded to Live Balance.`
+                            : `Request #${req.requestId} marked Failed.`
+                          : `Request #${req.requestId} reset to Pending.`;
+                      return { ok: true, message: label };
+                    } catch (err) {
+                      console.error('Review withdrawal error:', err);
+                      return {
+                        ok: false,
+                        message:
+                          'Could not save review in Firestore. Ensure updated firestore.rules are deployed.',
+                      };
+                    }
                   }}
                   onRevokeDemoLicense={(revokedKey) => {
                     if (
@@ -6170,15 +6434,41 @@ function AppWorkspace() {
           );
           setActivePairId(pair.id);
         }}
-        onDeposit={(amt) => {
+        onDeposit={(amt, methodName) => {
           setLiveBalance((b) => Number((b + amt).toFixed(2)));
-          const nextInfo = { amount: amt, dateMs: Date.now() };
+          const now = new Date();
+          const createdAtMs = now.getTime();
+          const { dateStr, timeStr } = formatDateParts(now);
+          const nextInfo = { amount: amt, dateMs: createdAtMs };
           setLastDepositInfo(nextInfo);
           try {
             localStorage.setItem('qx_last_deposit_v1', JSON.stringify(nextInfo));
           } catch {
             // Ignore storage error
           }
+          setDepositHistory((prev) => {
+            const existingIds = [
+              ...prev.map((p) => p.id),
+              ...loadLocalWithdrawals(activeAccountId).map((w) => w.id),
+              ...myCloudWithdrawals.map((w) => w.requestId),
+            ];
+            const newDeposit: FinancialTransactionRecord = {
+              id: generateUniqueTransactionId(existingIds),
+              type: 'deposit',
+              status: 'succeeded',
+              method: methodName?.trim() || 'Binance Pay',
+              amount: Number(amt.toFixed(2)),
+              createdAtMs,
+              dateStr,
+              timeStr,
+            };
+            const next = [newDeposit, ...prev].sort(
+              (a, b) => b.createdAtMs - a.createdAtMs || Number(b.id) - Number(a.id)
+            );
+            saveDepositHistory(activeAccountId, next);
+            return next;
+          });
+          setPaymentsListTick((n) => n + 1);
         }}
         onWithdraw={(amt) => setLiveBalance((b) => Math.max(0, Number((b - amt).toFixed(2))))}
         onExchangeCurrency={handleExchangeCurrency}
@@ -6348,12 +6638,10 @@ function AppWorkspace() {
           setModal({ type: 'deposit' });
         }}
         onOpenWithdrawal={() => {
-          triggerLoading(160);
-          setModal({ type: 'withdrawal' });
+          handleSubNavTab('withdrawal');
         }}
         onOpenTransactions={() => {
-          triggerLoading(160);
-          setModal({ type: 'transactions' });
+          handleSubNavTab('payments');
         }}
         onOpenTrades={() => setModal({ type: 'mobileOrders' })}
         onOpenAbout={() => {
@@ -6438,7 +6726,7 @@ function AppWorkspace() {
       )}
 
       {/* 120 FPS Transparent Logo + Thin Blue Circular Loading Overlay */}
-      <LoadingOverlay visible={isLoading || authTransition !== null} />
+      <LoadingOverlay visible={isLoading || authTransition !== null || isResumeRefreshing} />
     </div>
   );
 }

@@ -1250,3 +1250,261 @@ export async function saveMyCloudTradeState(input: {
   }
 }
 
+/* ============================================================================
+   CROSS-DEVICE WITHDRAWAL REQUESTS & SUPER ADMIN MANUAL VERIFICATION SYNC
+   ============================================================================ */
+
+const WITHDRAWAL_REQUESTS_COLLECTION = 'withdrawalRequests';
+
+export type WithdrawalRequestStatus = 'pending' | 'succeeded' | 'failed';
+
+export interface CloudWithdrawalRequest {
+  requestId: string;
+  ownerUid: string;
+  accountUid: string;
+  userEmail: string;
+  firstName: string;
+  lastName: string;
+  method: string;
+  methodId: string;
+  receiveType: string;
+  accountDetails: string;
+  amount: number;
+  currency: string;
+  status: WithdrawalRequestStatus;
+  dateStr: string;
+  timeStr: string;
+  createdAtMs: number;
+  reviewedByEmail?: string;
+  reviewedAtMs?: number;
+  adminNote?: string;
+  refunded?: boolean;
+  updatedAtMs?: number;
+}
+
+function mapWithdrawalDoc(
+  docId: string,
+  d: Record<string, unknown>,
+  hasPendingWrites: boolean
+): CloudWithdrawalRequest {
+  const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+  const updatedAtMs =
+    updatedAtRaw && typeof updatedAtRaw.toMillis === 'function'
+      ? updatedAtRaw.toMillis()
+      : hasPendingWrites
+      ? Date.now()
+      : 0;
+  const rawStatus = String(d.status ?? 'pending');
+  const status: WithdrawalRequestStatus =
+    rawStatus === 'succeeded' || rawStatus === 'failed' ? rawStatus : 'pending';
+  return {
+    requestId: String(d.requestId ?? docId),
+    ownerUid: String(d.ownerUid ?? ''),
+    accountUid: String(d.accountUid ?? ''),
+    userEmail: String(d.userEmail ?? ''),
+    firstName: String(d.firstName ?? ''),
+    lastName: String(d.lastName ?? ''),
+    method: String(d.method ?? 'Binance Pay'),
+    methodId: String(d.methodId ?? 'binance-pay'),
+    receiveType: String(d.receiveType ?? ''),
+    accountDetails: String(d.accountDetails ?? ''),
+    amount: Math.max(0, Number(d.amount ?? 0)),
+    currency: sanitizeCurrency(String(d.currency ?? 'USD')),
+    status,
+    dateStr: String(d.dateStr ?? ''),
+    timeStr: String(d.timeStr ?? ''),
+    createdAtMs: Math.max(0, Number(d.createdAtMs ?? updatedAtMs ?? 0)),
+    reviewedByEmail: typeof d.reviewedByEmail === 'string' ? d.reviewedByEmail : '',
+    reviewedAtMs: Math.max(0, Number(d.reviewedAtMs ?? 0)),
+    adminNote: typeof d.adminNote === 'string' ? d.adminNote : '',
+    refunded: Boolean(d.refunded),
+    updatedAtMs,
+  };
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const e = error as { code?: unknown; message?: unknown };
+  if (e.code === 'permission-denied') return true;
+  if (typeof e.message === 'string' && e.message.includes('Missing or insufficient permissions')) {
+    return true;
+  }
+  return false;
+}
+
+export async function createCloudWithdrawalRequest(input: {
+  requestId: string;
+  accountUid: string;
+  userEmail: string;
+  firstName: string;
+  lastName: string;
+  method: string;
+  methodId: string;
+  receiveType: string;
+  accountDetails: string;
+  amount: number;
+  currency: string;
+  dateStr: string;
+  timeStr: string;
+  createdAtMs: number;
+}): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+
+  const cleanRequestId = sanitizeDocId(input.requestId, `${Date.now()}`);
+  const cleanAccountUid = sanitizeDocId(input.accountUid, '91973015');
+  const cleanEmail = (input.userEmail.trim() || user.email || 'user@quotex.local').slice(0, 160);
+  const cleanFirst = (input.firstName.trim() || 'Trader').slice(0, 60);
+  const cleanLast = (input.lastName.trim() || 'User').slice(0, 60);
+  const cleanMethod = (input.method.trim() || 'Binance Pay').slice(0, 48);
+  const cleanMethodId = sanitizeDocId(input.methodId, 'binance-pay');
+  const cleanReceiveType = (input.receiveType.trim() || 'Account ID').slice(0, 48);
+  const cleanDetails = input.accountDetails.trim().slice(0, 160);
+  const safeAmount = Math.max(10, Math.min(100_000_000, Number(input.amount.toFixed(2))));
+  const cleanCurrency = sanitizeCurrency(input.currency);
+  const cleanDate = (input.dateStr.trim() || '01.01.2026').slice(0, 16);
+  const cleanTime = (input.timeStr.trim() || '00:00:00').slice(0, 16);
+  const safeCreatedAtMs = Math.max(0, Math.round(input.createdAtMs || Date.now()));
+
+  const path = `${WITHDRAWAL_REQUESTS_COLLECTION}/${cleanRequestId}`;
+  try {
+    await setDoc(doc(db, WITHDRAWAL_REQUESTS_COLLECTION, cleanRequestId), {
+      requestId: cleanRequestId,
+      ownerUid: user.uid,
+      accountUid: cleanAccountUid,
+      userEmail: cleanEmail,
+      firstName: cleanFirst,
+      lastName: cleanLast,
+      method: cleanMethod,
+      methodId: cleanMethodId,
+      receiveType: cleanReceiveType,
+      accountDetails: cleanDetails,
+      amount: safeAmount,
+      currency: cleanCurrency,
+      status: 'pending',
+      dateStr: cleanDate,
+      timeStr: cleanTime,
+      createdAtMs: safeCreatedAtMs,
+      reviewedByEmail: '',
+      reviewedAtMs: 0,
+      adminNote: '',
+      refunded: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      return false;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeMyCloudWithdrawalRequests(
+  ownerUid: string,
+  onData: (items: CloudWithdrawalRequest[]) => void,
+  onError?: (err: unknown) => void,
+  onRulesNotDeployed?: () => void
+): () => void {
+  const q = query(
+    collection(db, WITHDRAWAL_REQUESTS_COLLECTION),
+    where('ownerUid', '==', ownerUid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: CloudWithdrawalRequest[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(
+          mapWithdrawalDoc(
+            docSnap.id,
+            docSnap.data() as Record<string, unknown>,
+            snapshot.metadata.hasPendingWrites
+          )
+        );
+      });
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(list);
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        if (onRulesNotDeployed) onRulesNotDeployed();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, WITHDRAWAL_REQUESTS_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export function subscribeSuperAdminWithdrawalRequests(
+  onData: (items: CloudWithdrawalRequest[]) => void,
+  onError?: (err: unknown) => void,
+  onRulesNotDeployed?: () => void
+): () => void {
+  const q = query(collection(db, WITHDRAWAL_REQUESTS_COLLECTION), limit(250));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: CloudWithdrawalRequest[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(
+          mapWithdrawalDoc(
+            docSnap.id,
+            docSnap.data() as Record<string, unknown>,
+            snapshot.metadata.hasPendingWrites
+          )
+        );
+      });
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(list);
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        if (onRulesNotDeployed) onRulesNotDeployed();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, WITHDRAWAL_REQUESTS_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function superAdminReviewWithdrawalRequest(input: {
+  requestId: string;
+  status: WithdrawalRequestStatus;
+  adminNote?: string;
+  refunded?: boolean;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  if (!isVerifiedSuperAdmin(user)) throw new Error('SUPER_ADMIN_ONLY');
+
+  const cleanRequestId = sanitizeDocId(input.requestId, '');
+  if (!cleanRequestId) throw new Error('INVALID_REQUEST_ID');
+
+  const cleanNote = (input.adminNote ?? '').trim().slice(0, 300);
+  const reviewerEmail = normalizeEmailId(user.email || CLOUD_ADMIN_EMAIL).slice(0, 160);
+  const path = `${WITHDRAWAL_REQUESTS_COLLECTION}/${cleanRequestId}`;
+
+  try {
+    await updateDoc(doc(db, WITHDRAWAL_REQUESTS_COLLECTION, cleanRequestId), {
+      status: input.status,
+      reviewedByEmail: reviewerEmail,
+      reviewedAtMs: Date.now(),
+      adminNote: cleanNote,
+      refunded: Boolean(input.refunded),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}

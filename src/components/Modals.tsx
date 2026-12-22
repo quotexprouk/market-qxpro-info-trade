@@ -19,6 +19,7 @@ import { CURRENCIES, getCurrencyConfig, getExchangeRate } from '../data/currenci
 import { SidebarSection } from './LeftSidebar';
 import { SelectPairPanel } from './SelectPairPanel';
 import { PairInformationModal } from './PairInformationModal';
+import { DepositModal } from './DepositModal';
 
 export type ActiveModal =
   | null
@@ -62,7 +63,7 @@ interface ModalsProps {
   onOpenDeposit?: () => void;
   onSelectPair: (pair: AssetPair) => void;
   onToggleFavorite: (pairId: string) => void;
-  onDeposit: (amount: number) => void;
+  onDeposit: (amount: number, methodName?: string) => void;
   onWithdraw: (amount: number) => void;
   onExchangeCurrency: (targetCurrency: CurrencyCode) => void;
   onSetDailyLimit: (limit: number | null) => void;
@@ -136,6 +137,16 @@ export const Modals: React.FC<ModalsProps> = ({
     setCurrencyMenuOpen(false);
     onClose();
   };
+
+  if (modal.type === 'deposit') {
+    return (
+      <DepositModal
+        accountCurrency={accountCurrency}
+        onClose={closeAndReset}
+        onDeposit={onDeposit}
+      />
+    );
+  }
 
   const mobileOrdersList = trades.filter((t) =>
     mobileOrderTab === 'orders' ? t.status === 'pending' : t.status !== 'pending'
@@ -313,67 +324,7 @@ export const Modals: React.FC<ModalsProps> = ({
           </div>
         )}
 
-        {/* Deposit Modal */}
-        {modal.type === 'deposit' && (
-          <div className="p-5">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-[16px] font-bold">Deposit to Live Account</h2>
-              <button onClick={closeAndReset} className="text-[#8E96B0] hover:text-white cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            {doneMessage ? (
-              <div className="py-6 flex flex-col items-center text-center gap-3">
-                <CheckCircle2 className="w-10 h-10 text-[#0FAF59]" />
-                <p className="text-[14px] font-semibold">{doneMessage}</p>
-                <button
-                  onClick={closeAndReset}
-                  className="mt-2 px-5 py-2 rounded-[6px] bg-[#0FAF59] font-bold text-[13px] cursor-pointer"
-                >
-                  Back to Chart
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-4 gap-2 mb-3">
-                  {['50', '100', '250', '500'].map((val) => (
-                    <button
-                      key={val}
-                      onClick={() => setAmountInput(val)}
-                      className={`py-2 rounded-[6px] text-[13px] font-bold tabular-nums border cursor-pointer ${
-                        amountInput === val
-                          ? 'bg-[#0FAF59]/20 border-[#0FAF59] text-[#0FAF59]'
-                          : 'bg-[#1C1F2D] border-[#343B52] text-[#D6DBE8] hover:border-[#4B5575]'
-                      }`}
-                    >
-                      ${val}
-                    </button>
-                  ))}
-                </div>
-                <label className="block text-[11.5px] text-[#8E96B0] mb-1.5">
-                  Amount ({accountCurrency})
-                </label>
-                <input
-                  type="number"
-                  min={10}
-                  value={amountInput}
-                  onChange={(e) => setAmountInput(e.target.value)}
-                  className="w-full h-[42px] px-3 rounded-[6px] bg-[#1C1F2D] border border-[#383F56] text-[15px] font-bold tabular-nums focus:outline-none focus:border-[#0FAF59] mb-4"
-                />
-                <button
-                  onClick={() => {
-                    const n = Math.max(10, Number(amountInput) || 100);
-                    onDeposit(n);
-                    setDoneMessage(`${fromCfg.symbol}${n.toFixed(2)} credited to your Live Account.`);
-                  }}
-                  className="w-full h-[42px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] font-bold text-[14px] cursor-pointer"
-                >
-                  Confirm Deposit
-                </button>
-              </>
-            )}
-          </div>
-        )}
+        {/* Deposit Modal rendered via DepositModal component above */}
 
         {/* Withdrawal Modal */}
         {modal.type === 'withdrawal' && (

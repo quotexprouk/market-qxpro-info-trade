@@ -1,0 +1,1124 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRightCircle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsRight,
+  Clock,
+  CreditCard,
+  Landmark,
+  Percent,
+  X,
+} from 'lucide-react';
+import { CurrencyCode } from '../types/trading';
+import {
+  AccountProfileState,
+  SubNavHeader,
+  WorkspaceSubTab,
+} from './WorkspacePages';
+import { CloudWithdrawalRequest } from '../firebase';
+import {
+  FinancialTransactionRecord,
+  RawWithdrawalStorageItem,
+  formatDateParts,
+  generateUniqueTransactionId,
+  loadLocalWithdrawals,
+  mergeFinancialHistory,
+  saveLocalWithdrawals,
+} from '../utils/financialHistory';
+import {
+  CRYPTO_DEPOSIT_METHODS,
+  EPAY_DEPOSIT_METHODS,
+  POPULAR_DEPOSIT_METHODS,
+} from '../data/depositMethods';
+import { LoadingOverlay } from './LoadingOverlay';
+import {
+  WithdrawalOtpModal,
+  WithdrawalOtpNotificationBanner,
+} from './WithdrawalOtpVerification';
+
+export type WithdrawalRequestItem = RawWithdrawalStorageItem;
+
+interface WithdrawalMethodOption {
+  id: string;
+  name: string;
+  icon: string;
+  isWideIcon?: boolean;
+  receiveTypes: string[];
+}
+
+const WITHDRAWAL_METHODS: WithdrawalMethodOption[] = [
+  {
+    id: 'binance-pay',
+    name: 'Binance Pay',
+    icon: '/assets/icons/payments/binance_pay.png',
+    receiveTypes: ['Binance account ID', 'Binance account email'],
+  },
+  {
+    id: 'bybit-pay',
+    name: 'Bybit Pay',
+    icon: '/assets/icons/payments/bybit_pay.png',
+    receiveTypes: ['Bybit UID', 'Email', 'Phone'],
+  },
+  {
+    id: 'bkash',
+    name: 'Bkash (P2C)',
+    icon: '/assets/icons/payments/bkash.png',
+    receiveTypes: ['Personal Number', 'Agent Number'],
+  },
+  {
+    id: 'nagad',
+    name: 'Nagad (P2C)',
+    icon: '/assets/icons/payments/nagad.png',
+    receiveTypes: ['Personal Number', 'Agent Number'],
+  },
+  {
+    id: 'usdt-trc20',
+    name: 'USDT (TRC-20)',
+    icon: '/assets/icons/payments/usdt_trc20.png',
+    isWideIcon: true,
+    receiveTypes: ['TRC-20 Wallet Address'],
+  },
+  {
+    id: 'usdt-erc20',
+    name: 'USDT (ERC-20)',
+    icon: '/assets/icons/payments/usdt_erc20.png',
+    isWideIcon: true,
+    receiveTypes: ['ERC-20 Wallet Address'],
+  },
+  {
+    id: 'usdt-bep20',
+    name: 'USDT (BEP-20)',
+    icon: '/assets/icons/payments/usdt_bep20.png',
+    isWideIcon: true,
+    receiveTypes: ['BEP-20 Wallet Address'],
+  },
+  {
+    id: 'usdt-polygon',
+    name: 'USDT (Polygon)',
+    icon: '/assets/icons/payments/usdt_polygon.png',
+    isWideIcon: true,
+    receiveTypes: ['Polygon Wallet Address'],
+  },
+  {
+    id: 'usdc-erc20',
+    name: 'USDC (ERC-20)',
+    icon: '/assets/icons/payments/usdc_erc20.png',
+    isWideIcon: true,
+    receiveTypes: ['ERC-20 Wallet Address'],
+  },
+  {
+    id: 'btc',
+    name: 'Bitcoin (BTC)',
+    icon: '/assets/icons/payments/btc.png',
+    receiveTypes: ['BTC Wallet Address'],
+  },
+  {
+    id: 'eth',
+    name: 'Ethereum (ETH)',
+    icon: '/assets/icons/payments/eth.png',
+    receiveTypes: ['ETH Wallet Address'],
+  },
+  {
+    id: 'ltc',
+    name: 'Litecoin (LTC)',
+    icon: '/assets/icons/payments/ltc.png',
+    receiveTypes: ['LTC Wallet Address'],
+  },
+  {
+    id: 'bch',
+    name: 'Bitcoin Cash',
+    icon: '/assets/icons/payments/bch.png',
+    receiveTypes: ['BCH Wallet Address'],
+  },
+  {
+    id: 'trx',
+    name: 'Tron (TRX)',
+    icon: '/assets/icons/payments/trx.png',
+    receiveTypes: ['TRX Wallet Address'],
+  },
+];
+
+const ALL_DEPOSIT_METHOD_CATALOG = [
+  ...POPULAR_DEPOSIT_METHODS,
+  ...EPAY_DEPOSIT_METHODS,
+  ...CRYPTO_DEPOSIT_METHODS,
+];
+
+function matchDepositMethodToWithdrawal(rawName: string): WithdrawalMethodOption | null {
+  const clean = String(rawName || '').trim().toLowerCase();
+  if (!clean) return null;
+
+  const exact = WITHDRAWAL_METHODS.find((m) => m.name.toLowerCase() === clean);
+  if (exact) return exact;
+
+  // Handle minor naming differences between Deposit modal and Withdrawal catalog
+  if (clean.includes('binance')) {
+    return WITHDRAWAL_METHODS.find((m) => m.id === 'binance-pay') ?? null;
+  }
+  if (clean.includes('bybit')) {
+    return WITHDRAWAL_METHODS.find((m) => m.id === 'bybit-pay') ?? null;
+  }
+  if (clean.includes('bkash')) {
+    return WITHDRAWAL_METHODS.find((m) => m.id === 'bkash') ?? null;
+  }
+  if (clean.includes('nagad')) {
+    return WITHDRAWAL_METHODS.find((m) => m.id === 'nagad') ?? null;
+  }
+  if (clean.includes('usdc') && clean.includes('erc-20')) {
+    return WITHDRAWAL_METHODS.find((m) => m.id === 'usdc-erc20') ?? null;
+  }
+
+  const fromDepositCatalog = ALL_DEPOSIT_METHOD_CATALOG.find(
+    (d) => d.name.toLowerCase() === clean
+  );
+  if (fromDepositCatalog) {
+    const slug = fromDepositCatalog.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32);
+    return {
+      id: slug || fromDepositCatalog.id,
+      name: fromDepositCatalog.name,
+      icon: fromDepositCatalog.icon,
+      isWideIcon: fromDepositCatalog.isWideIcon,
+      receiveTypes:
+        fromDepositCatalog.category === 'epay'
+          ? ['Personal Number', 'Agent Number']
+          : [`${fromDepositCatalog.name} Wallet Address`],
+    };
+  }
+
+  return null;
+}
+
+interface FaqItem {
+  id: string;
+  question: string;
+  answer: string;
+}
+
+const FAQ_LEFT: FaqItem[] = [
+  {
+    id: 'faq-1',
+    question: 'How to withdraw money from the account?',
+    answer:
+      'Enter your withdrawal amount, choose your preferred payment method, confirm your personal name and receiving account details, then click Confirm.',
+  },
+  {
+    id: 'faq-2',
+    question: 'How long does it take to withdraw funds?',
+    answer:
+      'Withdrawal requests are typically processed within 1 to 3 business days depending on your selected payment method and verification status.',
+  },
+  {
+    id: 'faq-3',
+    question: 'What is the minimum withdrawal amount?',
+    answer:
+      'The minimum withdrawal amount is $10 (or equivalent in your selected account currency).',
+  },
+  {
+    id: 'faq-4',
+    question: 'Is there any fee for depositing or withdrawing funds from the account?',
+    answer:
+      'Your first 2 withdrawals within 24 hours are completely commission-free. After that, a 3% fee applies per withdrawal request.',
+  },
+  {
+    id: 'faq-5',
+    question: 'Do I need to provide any documents to make a withdrawal?',
+    answer:
+      'Basic withdrawals require standard account profile details. Additional identity verification documents may be requested for security compliance.',
+  },
+];
+
+const FAQ_RIGHT: FaqItem[] = [
+  {
+    id: 'faq-6',
+    question: 'What is account verification?',
+    answer:
+      'Account verification confirms your identity and protects your live balance against unauthorized access and fraudulent transfers.',
+  },
+  {
+    id: 'faq-7',
+    question: 'How to understand that I need to go through account verification?',
+    answer:
+      'You will receive a notification in your account profile and email whenever verification documents are required before processing a payout.',
+  },
+  {
+    id: 'faq-8',
+    question: 'How long does the verification process take?',
+    answer:
+      'Document review usually completes within 24 hours, and up to 5 business days during peak periods.',
+  },
+  {
+    id: 'faq-9',
+    question: 'How do I know that I successfully passed verification?',
+    answer:
+      'Once approved, your profile status updates to Verified in My Account and you receive a confirmation notice.',
+  },
+];
+
+const TRUST_BADGES = [
+  { src: '/assets/icons/withdrawal/badge_visa.png', alt: 'Verified by VISA' },
+  { src: '/assets/icons/withdrawal/badge_secure_pay.png', alt: 'Secure Payment' },
+  { src: '/assets/icons/withdrawal/badge_mastercard.png', alt: 'MasterCard SecureCode' },
+  { src: '/assets/icons/withdrawal/badge_3d_secure.png', alt: '3D Secure Safer online payments' },
+  { src: '/assets/icons/withdrawal/badge_ssl.png', alt: 'Secure SSL Encryption' },
+];
+
+interface PendingWithdrawalDraft {
+  amount: number;
+  methodName: string;
+  methodId: string;
+  firstName: string;
+  lastName: string;
+  receiveType: string;
+  accountDetails: string;
+}
+
+interface WithdrawalPageProps {
+  accountId: string;
+  accountEmail?: string;
+  accountCurrency: CurrencyCode;
+  currencySymbol: string;
+  liveBalance: number;
+  profile: AccountProfileState;
+  cloudRequests?: CloudWithdrawalRequest[];
+  depositHistory?: FinancialTransactionRecord[];
+  onSubmitCloudWithdrawal?: (req: {
+    requestId: string;
+    dateStr: string;
+    timeStr: string;
+    createdAtMs: number;
+    method: string;
+    methodId: string;
+    amount: number;
+    firstName: string;
+    lastName: string;
+    receiveType: string;
+    accountDetails: string;
+  }) => Promise<boolean>;
+  onWithdraw: (amount: number) => void;
+  onNavigateTab: (tab: WorkspaceSubTab) => void;
+  onOpenAllFinancialHistory?: () => void;
+  onOpenExchangeCurrency: () => void;
+  onOpenFullFaq: () => void;
+  onPlayNotificationSound?: () => void;
+}
+
+function formatOtpTimestamp(): string {
+  const now = new Date();
+  let h = now.getHours();
+  const m = String(now.getMinutes()).padStart(2, '0');
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  h = h % 12 || 12;
+  return `${h}:${m} ${suffix}`;
+}
+
+export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
+  accountId,
+  accountEmail,
+  accountCurrency,
+  currencySymbol,
+  liveBalance,
+  profile,
+  cloudRequests,
+  depositHistory = [],
+  onSubmitCloudWithdrawal,
+  onWithdraw,
+  onNavigateTab,
+  onOpenAllFinancialHistory,
+  onOpenExchangeCurrency,
+  onOpenFullFaq,
+  onPlayNotificationSound,
+}) => {
+  const [amountInput, setAmountInput] = useState<string>('10');
+  const [selectedMethodId, setSelectedMethodId] = useState<string>('binance-pay');
+  const [methodOpen, setMethodOpen] = useState<boolean>(false);
+  const [firstName, setFirstName] = useState<string>(profile.firstName || '');
+  const [lastName, setLastName] = useState<string>(profile.lastName || '');
+  const [receiveType, setReceiveType] = useState<string>('');
+  const [receiveTypeOpen, setReceiveTypeOpen] = useState<boolean>(false);
+  const [accountDetails, setAccountDetails] = useState<string>('');
+  const [feedback, setFeedback] = useState<{ kind: 'error' | 'success'; text: string } | null>(
+    null
+  );
+  const [openFaqIds, setOpenFaqIds] = useState<Record<string, boolean>>({});
+  const [requests, setRequests] = useState<WithdrawalRequestItem[]>(() =>
+    loadLocalWithdrawals(accountId)
+  );
+  const [isPreparingOtp, setIsPreparingOtp] = useState<boolean>(false);
+  const [pendingDraft, setPendingDraft] = useState<PendingWithdrawalDraft | null>(null);
+  const [otpCode, setOtpCode] = useState<string | null>(null);
+  const [otpTimeLabel, setOtpTimeLabel] = useState<string>('');
+  const [otpModalOpen, setOtpModalOpen] = useState<boolean>(false);
+  const [otpNotifVisible, setOtpNotifVisible] = useState<boolean>(false);
+
+  const methodMenuRef = useRef<HTMLDivElement>(null);
+  const receiveMenuRef = useRef<HTMLDivElement>(null);
+  const otpTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (otpTimerRef.current !== null) {
+        window.clearTimeout(otpTimerRef.current);
+        otpTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setRequests(loadLocalWithdrawals(accountId));
+  }, [accountId]);
+
+  useEffect(() => {
+    if (!cloudRequests || cloudRequests.length === 0) return;
+    setRequests((prev) => {
+      const merged = new Map<string, WithdrawalRequestItem>();
+      for (const local of prev) {
+        merged.set(local.id, local);
+      }
+      for (const cr of cloudRequests) {
+        merged.set(cr.requestId, {
+          id: cr.requestId,
+          dateStr: cr.dateStr,
+          timeStr: cr.timeStr,
+          createdAtMs: cr.createdAtMs,
+          status: cr.status,
+          method: cr.method,
+          amount: cr.amount,
+          receiveType: cr.receiveType,
+          accountDetails: cr.accountDetails || undefined,
+        });
+      }
+      const next = Array.from(merged.values())
+        .sort(
+          (a, b) =>
+            (b.createdAtMs || 0) - (a.createdAtMs || 0) || Number(b.id) - Number(a.id)
+        )
+        .slice(0, 200);
+      saveLocalWithdrawals(accountId, next);
+      return next;
+    });
+  }, [cloudRequests, accountId]);
+
+  const combinedHistory = useMemo(
+    () =>
+      mergeFinancialHistory({
+        deposits: depositHistory,
+        localWithdrawals: requests,
+        cloudWithdrawals: cloudRequests,
+      }),
+    [depositHistory, requests, cloudRequests]
+  );
+
+  useEffect(() => {
+    if (!firstName && profile.firstName) setFirstName(profile.firstName);
+    if (!lastName && profile.lastName) setLastName(profile.lastName);
+  }, [profile.firstName, profile.lastName]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (methodMenuRef.current && !methodMenuRef.current.contains(target)) {
+        setMethodOpen(false);
+      }
+      if (receiveMenuRef.current && !receiveMenuRef.current.contains(target)) {
+        setReceiveTypeOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const lockedDepositMethod = useMemo<WithdrawalMethodOption | null>(() => {
+    const sortedDeposits = [...depositHistory]
+      .filter((d) => d.type === 'deposit' && d.status !== 'failed')
+      .sort((a, b) => b.createdAtMs - a.createdAtMs || Number(b.id) - Number(a.id));
+    const latestSucceeded = sortedDeposits.find((d) => d.status === 'succeeded');
+    const chosen = latestSucceeded ?? sortedDeposits[0];
+    if (!chosen) return null;
+    return matchDepositMethodToWithdrawal(chosen.method);
+  }, [depositHistory]);
+
+  const availableMethods = useMemo<WithdrawalMethodOption[]>(
+    () => (lockedDepositMethod ? [lockedDepositMethod] : []),
+    [lockedDepositMethod]
+  );
+
+  useEffect(() => {
+    if (!lockedDepositMethod) {
+      if (selectedMethodId !== '') setSelectedMethodId('');
+      setReceiveType('');
+      setAccountDetails('');
+      return;
+    }
+    if (selectedMethodId !== lockedDepositMethod.id) {
+      setSelectedMethodId(lockedDepositMethod.id);
+      setReceiveType('');
+      setAccountDetails('');
+    }
+  }, [lockedDepositMethod, selectedMethodId]);
+
+  const selectedMethod = lockedDepositMethod;
+
+  const formattedBalance = `${liveBalance.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} ${currencySymbol}`;
+
+  const toggleFaq = (id: string) => {
+    setOpenFaqIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleSelectMethod = (method: WithdrawalMethodOption) => {
+    setSelectedMethodId(method.id);
+    if (method.id !== selectedMethodId) {
+      setReceiveType('');
+      setAccountDetails('');
+    }
+    setMethodOpen(false);
+    setFeedback(null);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+
+    if (!selectedMethod) {
+      setFeedback({
+        kind: 'error',
+        text: 'Please deposit first. You can only withdraw using your deposited payment method.',
+      });
+      return;
+    }
+
+    const amt = parseFloat(amountInput.replace(/[^0-9.]/g, ''));
+    if (!Number.isFinite(amt) || amt < 10) {
+      setFeedback({
+        kind: 'error',
+        text: `Minimum withdrawal amount is ${currencySymbol}10.00.`,
+      });
+      return;
+    }
+    if (amt > liveBalance) {
+      setFeedback({
+        kind: 'error',
+        text: `Insufficient live balance (${formattedBalance} available).`,
+      });
+      return;
+    }
+    if (!firstName.trim() || !lastName.trim()) {
+      setFeedback({
+        kind: 'error',
+        text: 'Please enter your first name and last name.',
+      });
+      return;
+    }
+    if (!receiveType || !selectedMethod.receiveTypes.includes(receiveType)) {
+      setFeedback({
+        kind: 'error',
+        text: 'Please select a receive type.',
+      });
+      return;
+    }
+
+    const draft: PendingWithdrawalDraft = {
+      amount: Number(amt.toFixed(2)),
+      methodName: selectedMethod.name,
+      methodId: selectedMethod.id,
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      receiveType,
+      accountDetails: accountDetails.trim(),
+    };
+
+    if (otpTimerRef.current !== null) {
+      window.clearTimeout(otpTimerRef.current);
+    }
+    setPendingDraft(draft);
+    setOtpModalOpen(false);
+    setOtpNotifVisible(false);
+    setIsPreparingOtp(true);
+
+    // Show smooth ~1.15s loading before dropping down 2-step verification notification + sound
+    otpTimerRef.current = window.setTimeout(() => {
+      otpTimerRef.current = null;
+      const freshCode = String(100000 + Math.floor(Math.random() * 900000));
+      setIsPreparingOtp(false);
+      setOtpCode(freshCode);
+      setOtpTimeLabel(formatOtpTimestamp());
+      setOtpModalOpen(true);
+      setOtpNotifVisible(true);
+      onPlayNotificationSound?.();
+    }, 1150);
+  };
+
+  const handleResendOtpCode = () => {
+    const freshCode = String(100000 + Math.floor(Math.random() * 900000));
+    setOtpCode(freshCode);
+    setOtpTimeLabel(formatOtpTimestamp());
+    setOtpNotifVisible(true);
+    onPlayNotificationSound?.();
+  };
+
+  const handleCancelOtp = () => {
+    if (otpTimerRef.current !== null) {
+      window.clearTimeout(otpTimerRef.current);
+      otpTimerRef.current = null;
+    }
+    setIsPreparingOtp(false);
+    setOtpModalOpen(false);
+    setOtpNotifVisible(false);
+    setPendingDraft(null);
+    setOtpCode(null);
+  };
+
+  const handleOtpVerifySuccess = () => {
+    const draft = pendingDraft;
+    setOtpModalOpen(false);
+    setOtpNotifVisible(false);
+    setPendingDraft(null);
+    setOtpCode(null);
+    if (!draft) return;
+
+    const now = new Date();
+    const { dateStr, timeStr } = formatDateParts(now);
+    const createdAtMs = now.getTime();
+    const existingIds = combinedHistory.map((item) => item.id);
+    const requestId = generateUniqueTransactionId(existingIds);
+    const newItem: WithdrawalRequestItem = {
+      id: requestId,
+      dateStr,
+      timeStr,
+      createdAtMs,
+      status: 'pending',
+      method: draft.methodName,
+      amount: draft.amount,
+      receiveType: draft.receiveType,
+      accountDetails: draft.accountDetails || undefined,
+    };
+
+    const nextList = [newItem, ...requests].slice(0, 200);
+    setRequests(nextList);
+    saveLocalWithdrawals(accountId, nextList);
+    onWithdraw(draft.amount);
+    if (onSubmitCloudWithdrawal) {
+      void onSubmitCloudWithdrawal({
+        requestId,
+        dateStr,
+        timeStr,
+        createdAtMs,
+        method: draft.methodName,
+        methodId: draft.methodId,
+        amount: draft.amount,
+        firstName: draft.firstName,
+        lastName: draft.lastName,
+        receiveType: draft.receiveType,
+        accountDetails: draft.accountDetails,
+      }).catch((err) => {
+        console.error('Cloud withdrawal submit warning:', err);
+      });
+    }
+    setFeedback({
+      kind: 'success',
+      text: `Withdrawal request #${requestId} for ${draft.amount.toFixed(2)} ${currencySymbol} submitted.`,
+    });
+  };
+
+  const renderFaqColumn = (items: FaqItem[]) => (
+    <div className="flex flex-col">
+      {items.map((item) => {
+        const isOpen = Boolean(openFaqIds[item.id]);
+        return (
+          <div key={item.id} className="border-b border-transparent">
+            <button
+              type="button"
+              onClick={() => toggleFaq(item.id)}
+              aria-expanded={isOpen}
+              className="w-full py-[7px] lg:py-[5px] xl:py-[7px] flex items-start gap-[8px] text-left cursor-pointer group"
+            >
+              <ChevronDown
+                className={`w-[13px] h-[13px] mt-[3px] shrink-0 text-[#8E96B0] group-hover:text-white transition-transform duration-150 ${
+                  isOpen ? 'rotate-180 text-white' : ''
+                }`}
+              />
+              <span className="text-[12.5px] xl:text-[13px] font-bold text-white group-hover:text-[#D5DDF0] leading-[1.35]">
+                {item.question}
+              </span>
+            </button>
+            {isOpen && (
+              <p className="pl-[21px] pb-[8px] text-[11.5px] xl:text-[12px] text-[#9BA3BC] leading-[1.45]">
+                {item.answer}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="flex-1 w-full h-full overflow-y-auto lg:overflow-hidden dark-scroll bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] text-white">
+      <div className="w-full lg:h-full max-w-[1350px] lg:max-w-none mx-auto px-[14px] sm:px-[20px] lg:px-[18px] xl:px-[22px] pt-[12px] sm:pt-[14px] lg:pt-[10px] xl:pt-[14px] pb-[24px] lg:pb-[12px] xl:pb-[16px] flex flex-col">
+        {/* Top Sub-Navigation Header */}
+        <div className="mb-[18px] lg:mb-[12px] xl:mb-[18px] min-h-[46px] shrink-0">
+          <SubNavHeader
+            activeTab="withdrawal"
+            accountCurrency={accountCurrency}
+            currencySymbol={currencySymbol}
+            liveBalance={liveBalance}
+            onSelectTab={onNavigateTab}
+            onOpenExchangeCurrency={onOpenExchangeCurrency}
+            showRightBalances={false}
+          />
+        </div>
+
+        {/* Main Content Area: Single-viewport 2-column split on desktop (Left: Account + Withdrawal + Latest requests | Right: FAQ) */}
+        <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto dark-scroll grid grid-cols-1 lg:grid-cols-[minmax(0,1.06fr)_minmax(0,1fr)] items-start lg:items-stretch">
+          {/* LEFT COLUMN: Account + Withdrawal Form + Latest Requests */}
+          <div className="min-w-0 flex flex-col lg:pr-[20px] xl:pr-[26px] lg:border-r lg:border-dashed lg:border-[#343B50]">
+            {/* Row 1: Account (1/3) + Withdrawal Form (2/3) */}
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(170px,1fr)_minmax(0,2.05fr)]">
+              {/* Account Summary */}
+              <div className="px-[12px] sm:px-[20px] lg:pl-[4px] lg:pr-[18px] xl:pr-[22px] py-[10px] lg:py-[4px] lg:border-r lg:border-[#2C3346] flex flex-col">
+                <h2 className="text-[15.5px] font-bold text-white mb-[20px] lg:mb-[24px] xl:mb-[30px] leading-tight">
+                  Account:
+                </h2>
+
+                <div className="pb-[16px] xl:pb-[20px] border-b border-[#2C3346]">
+                  <div className="text-[12px] text-[#848CA6] font-normal">In the account:</div>
+                  <div className="text-[18.5px] font-extrabold text-white tabular-nums mt-[4px] leading-tight">
+                    {formattedBalance}
+                  </div>
+                </div>
+
+                <div className="pt-[16px] xl:pt-[20px]">
+                  <div className="text-[12px] text-[#848CA6] font-normal">
+                    Available for withdrawal:
+                  </div>
+                  <div className="text-[18.5px] font-extrabold text-white tabular-nums mt-[4px] leading-tight">
+                    {formattedBalance}
+                  </div>
+                </div>
+              </div>
+
+              {/* Withdrawal Form */}
+              <form
+                onSubmit={handleSubmit}
+                className="px-[12px] sm:px-[20px] lg:pl-[20px] xl:pl-[24px] lg:pr-[4px] py-[10px] lg:py-[4px] mt-[20px] lg:mt-0 flex flex-col"
+              >
+                <h2 className="text-[15.5px] font-bold text-white mb-[14px] lg:mb-[10px] xl:mb-[16px] leading-tight">
+                  Withdrawal:
+                </h2>
+
+                {/* Amount + Payment Method Row */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-[14px] xl:gap-[16px]">
+                  {/* Amount Input */}
+                  <div className="relative pt-[7px]">
+                    <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                      Amount
+                    </span>
+                    <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center justify-between gap-2 bg-[#1C1F2D] cursor-text">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={amountInput}
+                        onChange={(e) => setAmountInput(e.target.value.replace(/[^0-9.]/g, ''))}
+                        className="w-full bg-transparent text-[14px] font-medium text-white tabular-nums focus:outline-none"
+                      />
+                      <span className="text-[13.5px] font-medium text-[#7E869E] shrink-0">
+                        {accountCurrency}
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* Payment Method Dropdown (Locked strictly to user's deposit method) */}
+                  <div className="relative pt-[7px]" ref={methodMenuRef}>
+                    <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                      Payment method
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiveTypeOpen(false);
+                        setMethodOpen((v) => !v);
+                      }}
+                      className={`w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border transition-colors flex items-center justify-between gap-2 bg-[#1C1F2D] cursor-pointer ${
+                        methodOpen ? 'border-[#0088F0]' : 'border-[#3E455C] hover:border-[#525B78]'
+                      }`}
+                    >
+                      {selectedMethod ? (
+                        <span className="flex items-center gap-[9px] min-w-0">
+                          <span
+                            className={`shrink-0 flex items-center justify-center ${
+                              selectedMethod.isWideIcon ? 'w-[28px] h-[20px]' : 'w-[20px] h-[20px]'
+                            }`}
+                          >
+                            <img
+                              src={selectedMethod.icon}
+                              alt={selectedMethod.name}
+                              className="max-w-full max-h-full object-contain"
+                            />
+                          </span>
+                          <span className="text-[14px] font-medium text-white truncate">
+                            {selectedMethod.name}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="text-[13.5px] font-normal text-[#7E869E] truncate">
+                          Deposit first
+                        </span>
+                      )}
+                      <ChevronDown
+                        className={`w-[15px] h-[15px] text-[#8E96B0] shrink-0 transition-transform ${
+                          methodOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {methodOpen && (
+                      <div className="absolute left-0 right-0 top-[54px] xl:top-[58px] bg-[#363C4E] border border-[#454C61] rounded-[6px] shadow-[0_18px_40px_rgba(0,0,0,0.75)] max-h-[260px] overflow-y-auto dark-scroll z-30">
+                        {availableMethods.length === 0 ? (
+                          <div className="px-[14px] py-[12px] text-[12.5px] font-normal text-[#A8B0C6] leading-snug">
+                            Please make a deposit first. You can only withdraw using your deposited
+                            payment method.
+                          </div>
+                        ) : (
+                          availableMethods.map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => handleSelectMethod(m)}
+                              className="w-full h-[48px] px-[14px] flex items-center gap-[11px] text-left bg-[#4A5164]/65 hover:bg-[#4A5164]/90 transition-colors cursor-pointer"
+                            >
+                              <span
+                                className={`shrink-0 flex items-center justify-center ${
+                                  m.isWideIcon ? 'w-[28px] h-[20px]' : 'w-[20px] h-[20px]'
+                                }`}
+                              >
+                                <img
+                                  src={m.icon}
+                                  alt={m.name}
+                                  className="max-w-full max-h-full object-contain"
+                                />
+                              </span>
+                              <span className="text-[14px] font-medium text-[#8B92A6] truncate">
+                                {m.name}
+                              </span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* First name */}
+                <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]">
+                  <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                    First name
+                  </span>
+                  <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#1C1F2D] cursor-text">
+                    <input
+                      type="text"
+                      value={firstName}
+                      onChange={(e) => setFirstName(e.target.value)}
+                      placeholder="Enter first name"
+                      className="w-full bg-transparent text-[14px] font-medium text-white placeholder:text-[#5B637A] focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                {/* Last name */}
+                <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]">
+                  <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                    Last name
+                  </span>
+                  <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#1C1F2D] cursor-text">
+                    <input
+                      type="text"
+                      value={lastName}
+                      onChange={(e) => setLastName(e.target.value)}
+                      placeholder="Enter last name"
+                      className="w-full bg-transparent text-[14px] font-medium text-white placeholder:text-[#5B637A] focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                {/* Receive type Dropdown */}
+                <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]" ref={receiveMenuRef}>
+                  <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                    Receive type
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!selectedMethod}
+                    onClick={() => {
+                      if (!selectedMethod) return;
+                      setMethodOpen(false);
+                      setReceiveTypeOpen((v) => !v);
+                    }}
+                    className={`w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border transition-colors flex items-center justify-between bg-[#1C1F2D] ${
+                      !selectedMethod
+                        ? 'border-[#33394D] opacity-65 cursor-not-allowed'
+                        : receiveTypeOpen
+                        ? 'border-[#0088F0] cursor-pointer'
+                        : 'border-[#3E455C] hover:border-[#525B78] cursor-pointer'
+                    }`}
+                  >
+                    <span className={`text-[14px] font-medium ${selectedMethod ? 'text-white' : 'text-[#7E869E]'}`}>
+                      {receiveType || 'Select'}
+                    </span>
+                    <ChevronDown
+                      className={`w-[15px] h-[15px] text-[#8E96B0] shrink-0 transition-transform ${
+                        receiveTypeOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {receiveTypeOpen && selectedMethod && (
+                    <div className="absolute left-0 right-0 top-[54px] xl:top-[58px] bg-[#363C4E] border border-[#454C61] rounded-[6px] shadow-[0_18px_40px_rgba(0,0,0,0.75)] overflow-hidden z-30">
+                      {selectedMethod.receiveTypes.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => {
+                            setReceiveType(opt);
+                            setReceiveTypeOpen(false);
+                            setFeedback(null);
+                          }}
+                          className={`w-full h-[46px] px-[22px] text-left text-[14px] font-medium transition-colors cursor-pointer border-b border-[#444B60] last:border-b-0 ${
+                            receiveType === opt
+                              ? 'bg-[#42495E] text-white'
+                              : 'text-[#DCE1EE] hover:bg-[#3F465A]'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Optional dynamic receiving details input once Receive type is selected */}
+                {receiveType && (
+                  <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]">
+                    <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                      {receiveType}
+                    </span>
+                    <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#1C1F2D] cursor-text">
+                      <input
+                        type="text"
+                        value={accountDetails}
+                        onChange={(e) => setAccountDetails(e.target.value)}
+                        placeholder={`Enter your ${receiveType.toLowerCase()}`}
+                        className="w-full bg-transparent text-[14px] font-medium text-white placeholder:text-[#5B637A] focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {/* Submit Row */}
+                <div className="mt-[16px] lg:mt-[12px] xl:mt-[18px] min-h-[40px] flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    className="keep-light-text h-[42px] lg:h-[38px] xl:h-[42px] min-w-[148px] xl:min-w-[162px] px-[18px] rounded-[4px] bg-gradient-to-r from-[#0082EE] to-[#0094FF] hover:from-[#0E8FF6] hover:to-[#1DA1FF] active:scale-[0.985] transition-all text-white text-[13.5px] font-bold flex items-center justify-between gap-4 cursor-pointer shadow-[0_6px_18px_rgba(0,130,238,0.28)]"
+                  >
+                    <span>Confirm</span>
+                    <ArrowRightCircle className="w-[17px] h-[17px] text-white/90 stroke-[1.9] shrink-0" />
+                  </button>
+
+                  {feedback && (
+                    <span
+                      className={`text-[12px] font-medium ${
+                        feedback.kind === 'error' ? 'text-[#EC5543]' : 'text-[#0FAF59]'
+                      }`}
+                    >
+                      {feedback.text}
+                    </span>
+                  )}
+                </div>
+              </form>
+            </div>
+
+            {/* Row 2 (Under Account + Withdrawal): Some of your latest requests */}
+            <div className="mt-[20px] lg:mt-[16px] xl:mt-[24px] pt-[18px] lg:pt-[14px] xl:pt-[20px] px-[12px] sm:px-[20px] lg:px-[4px] pb-[8px] border-t border-dashed border-[#343B50]">
+              <div className="flex items-center justify-between gap-3 mb-[12px] lg:mb-[8px] xl:mb-[12px]">
+                <h2 className="text-[15.5px] font-bold text-white leading-tight">
+                  Some of your latest requests:
+                </h2>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenAllFinancialHistory
+                      ? onOpenAllFinancialHistory()
+                      : onNavigateTab('payments')
+                  }
+                  className="inline-flex items-center gap-[8px] text-[12.5px] font-semibold text-[#0088F0] hover:text-[#3AA8FF] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <span>All financial history</span>
+                  <span className="w-[18px] h-[18px] rounded-full bg-[#0088F0] text-white flex items-center justify-center shrink-0">
+                    <ChevronRight className="w-[12px] h-[12px] stroke-[2.8]" />
+                  </span>
+                </button>
+              </div>
+
+              <div className="w-full overflow-x-auto lg:overflow-y-auto lg:max-h-[168px] xl:max-h-[210px] dark-scroll">
+                {combinedHistory.length === 0 ? (
+                  <div className="min-h-[76px] xl:min-h-[92px] flex items-center justify-center text-[12.5px] font-normal text-[#7F88A3] border-b border-[#2A3042]">
+                    No financial transactions yet.
+                  </div>
+                ) : (
+                  <div className="min-w-[540px] lg:min-w-0 text-[12px] font-normal">
+                    {combinedHistory.map((item) => {
+                      return (
+                        <div
+                          key={`${item.type}-${item.id}`}
+                          className="h-[46px] lg:h-[42px] xl:h-[48px] grid grid-cols-[90px_146px_132px_minmax(0,1fr)_104px] items-center border-b border-[#2A3042] last:border-b-0"
+                        >
+                          <span className="font-normal text-[#DCE1EE] tabular-nums">{item.id}</span>
+                          <span className="font-normal text-[#DCE1EE] tabular-nums">
+                            {item.dateStr}{' '}
+                            <span className="ml-1 font-normal text-[#7E869E]">{item.timeStr}</span>
+                          </span>
+                          <span className="flex items-center gap-[8px]">
+                            {item.status === 'succeeded' ? (
+                              <span className="w-[16px] h-[16px] rounded-full bg-[#0FAF59] text-white flex items-center justify-center shrink-0">
+                                <Check className="w-[10px] h-[10px] stroke-[2.8]" />
+                              </span>
+                            ) : item.status === 'failed' ? (
+                              <span className="w-[16px] h-[16px] rounded-full bg-[#EC5543] text-white flex items-center justify-center shrink-0">
+                                <X className="w-[10px] h-[10px] stroke-[2.8]" />
+                              </span>
+                            ) : (
+                              <span className="w-[16px] h-[16px] rounded-full bg-[#F5A623] text-white flex items-center justify-center shrink-0">
+                                <Clock className="w-[10px] h-[10px] stroke-[2.5]" />
+                              </span>
+                            )}
+                            <span className="font-normal text-[#DCE1EE]">
+                              {item.status === 'succeeded'
+                                ? 'Succeeded'
+                                : item.status === 'failed'
+                                ? 'Failed'
+                                : 'Pending'}
+                            </span>
+                          </span>
+                          <span className="font-normal text-[#DCE1EE] truncate pr-2">
+                            {item.method}
+                          </span>
+                          <span className="text-right font-medium text-[#0FAF59] tabular-nums">
+                            +{item.amount.toFixed(2)} {currencySymbol}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* RIGHT COLUMN (Top-Right on desktop): FAQ 2-column Accordion */}
+          <div className="min-w-0 mt-[20px] lg:mt-0 pt-[22px] lg:pt-[4px] px-[12px] sm:px-[20px] lg:pl-[22px] xl:pl-[28px] lg:pr-[4px] pb-[12px] border-t border-[#2A3042] lg:border-t-0">
+            <div className="flex items-center justify-between gap-3 mb-[14px] xl:mb-[18px]">
+              <h2 className="text-[15.5px] font-bold text-white leading-tight">FAQ:</h2>
+              <button
+                type="button"
+                onClick={onOpenFullFaq}
+                className="inline-flex items-center gap-[8px] text-[12.5px] font-semibold text-[#0088F0] hover:text-[#3AA8FF] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <span>Check out full FAQ</span>
+                <span className="w-[18px] h-[18px] rounded-full bg-[#0088F0] text-white flex items-center justify-center shrink-0">
+                  <ChevronRight className="w-[12px] h-[12px] stroke-[2.8]" />
+                </span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-[24px] xl:gap-x-[36px] gap-y-[2px]">
+              {renderFaqColumn(FAQ_LEFT)}
+              {renderFaqColumn(FAQ_RIGHT)}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Full-Width Footer: Advantages + 5 Trust Badges */}
+        <div className="mt-[20px] lg:mt-[12px] xl:mt-[18px] shrink-0 min-h-[108px] lg:min-h-[94px] xl:min-h-[118px] p-[16px] lg:px-[20px] lg:py-[14px] xl:py-[18px] rounded-[6px] bg-[#026FD3]/[0.05] flex flex-col lg:flex-row lg:items-center gap-[18px] lg:gap-[24px]">
+          <div className="flex flex-col gap-[6px] xl:gap-[7px] text-[12px] xl:text-[12.5px] shrink-0 lg:min-w-[360px] xl:min-w-[390px]">
+            <div className="flex items-center gap-[10px]">
+              <Landmark className="w-[14px] h-[14px] text-[#0FAF59] shrink-0 stroke-[2]" />
+              <span className="text-[#C7CEE0]">
+                Minimum deposit amount:{' '}
+                <strong className="text-[#0FAF59] font-bold">$10</strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-[10px]">
+              <CreditCard className="w-[14px] h-[14px] text-[#0FAF59] shrink-0 stroke-[2]" />
+              <span className="text-[#C7CEE0]">
+                Minimum withdrawal amount:{' '}
+                <strong className="text-[#0FAF59] font-bold">$10</strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-[10px]">
+              <ChevronsRight className="w-[14px] h-[14px] text-[#0FAF59] shrink-0 stroke-[2.4]" />
+              <span className="text-[#C7CEE0]">Quick withdrawal from your account</span>
+            </div>
+            <div className="flex items-center gap-[10px]">
+              <Percent className="w-[14px] h-[14px] text-[#0FAF59] shrink-0 stroke-[2.4]" />
+              <span className="text-[#C7CEE0]">
+                First 2 withdrawals in 24 hours are commission-free; then a 3% fee applies
+              </span>
+            </div>
+          </div>
+
+          <div className="hidden lg:block w-[1px] self-stretch bg-[#2C3447] shrink-0" />
+
+          <div className="flex-1 flex flex-wrap items-center justify-around gap-x-[12px] gap-y-[14px]">
+            {TRUST_BADGES.map((badge, idx) => (
+              <React.Fragment key={badge.alt}>
+                {idx > 0 && (
+                  <span
+                    className="hidden sm:inline-block w-[4px] h-[4px] rounded-full bg-[#4B546B] shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                <img
+                  src={badge.src}
+                  alt={badge.alt}
+                  draggable={false}
+                  className="h-[32px] lg:h-[30px] xl:h-[36px] w-auto object-contain opacity-95 select-none"
+                />
+              </React.Fragment>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Smooth ~1.15s Loading before 2-Step Verification popup appears */}
+      <LoadingOverlay visible={isPreparingOtp} />
+
+      {/* Gmail-style Top-Down Quotex Authentication Pincode Notification */}
+      <WithdrawalOtpNotificationBanner
+        visible={otpNotifVisible}
+        code={otpCode}
+        timeLabel={otpTimeLabel}
+        onDismissAfterCopy={() => setOtpNotifVisible(false)}
+      />
+
+      {/* Center 2-Step Verification Input Modal */}
+      <WithdrawalOtpModal
+        open={otpModalOpen && Boolean(pendingDraft) && Boolean(otpCode)}
+        email={accountEmail || 'your account email'}
+        amount={pendingDraft?.amount ?? 0}
+        currencySymbol={currencySymbol}
+        methodName={pendingDraft?.methodName ?? ''}
+        expectedCode={otpCode ?? ''}
+        onVerifySuccess={handleOtpVerifySuccess}
+        onResendCode={handleResendOtpCode}
+        onClose={handleCancelOtp}
+      />
+    </div>
+  );
+};

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="solGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#9945FF"/>
+      <stop offset="50%" stop-color="#43B4CA"/>
+      <stop offset="100%" stop-color="#14F195"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="58" fill="#131622"/>
+  <path fill="url(#solGrad)" d="M40.5 79.4c.6-.6 1.5-1 2.4-1h50.4c1.5 0 2.3 1.8 1.2 2.9l-9.9 10c-.6.6-1.5 1-2.4 1H31.8c-1.5 0-2.3-1.8-1.2-2.9l9.9-10zm0-43.7c.6-.6 1.5-1 2.4-1h50.4c1.5 0 2.3 1.8 1.2 2.9l-9.9 10c-.6.6-1.5 1-2.4 1H31.8c-1.5 0-2.3-1.8-1.2-2.9l9.9-10zm44.1 21.6c-.6-.6-1.5-1-2.4-1H31.8c-1.5 0-2.3 1.8-1.2 2.9l9.9 10c.6.6 1.5 1 2.4 1h50.4c1.5 0 2.3-1.8 1.2-2.9l-9.9-10z"/>
+</svg>

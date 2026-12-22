@@ -16,6 +16,7 @@ import {
   EyeOff,
   ImagePlus,
   KeyRound,
+  Landmark,
   Lock,
   LogOut,
   Mail,
@@ -42,7 +43,12 @@ import {
   UserReminderMessage,
 } from '../types/trading';
 import { getCurrencyConfig } from '../data/currencies';
-import { VipAdminRecord } from '../firebase';
+import {
+  CloudWithdrawalRequest,
+  VipAdminRecord,
+  WithdrawalRequestStatus,
+} from '../firebase';
+import { FinancialControlOverlay } from './FinancialControlWorkspace';
 import { AccountProfileState } from './WorkspacePages';
 import {
   createDemoIndicatorLicense,
@@ -1421,6 +1427,13 @@ interface VipAccessPageProps {
   onPreviewClosedUser: (user: ManagedUserRecord) => void;
   onOpenVipMembers?: () => void;
   onRevokeDemoLicense?: (licenseKey: string) => void;
+  withdrawalRequests?: CloudWithdrawalRequest[];
+  withdrawalRulesPending?: boolean;
+  onReviewWithdrawal?: (
+    request: CloudWithdrawalRequest,
+    nextStatus: WithdrawalRequestStatus,
+    options?: { adminNote?: string; refundLiveBalance?: boolean }
+  ) => Promise<{ ok: boolean; message: string }>;
   onBackToTrade: () => void;
 }
 
@@ -1447,6 +1460,9 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   onPreviewClosedUser,
   onOpenVipMembers,
   onRevokeDemoLicense,
+  withdrawalRequests = [],
+  withdrawalRulesPending = false,
+  onReviewWithdrawal,
   onBackToTrade,
 }) => {
   const [lang, setLang] = useVipAccessLang();
@@ -1459,6 +1475,7 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   const [lastGeneratedKey, setLastGeneratedKey] = useState<string | null>(null);
   const [copiedDemoKey, setCopiedDemoKey] = useState<string | null>(null);
   const [usersPageOpen, setUsersPageOpen] = useState(false);
+  const [financialControlOpen, setFinancialControlOpen] = useState(false);
   const [expandedUserIds, setExpandedUserIds] = useState<Record<string, boolean>>({});
   const [highlightedUserId, setHighlightedUserId] = useState<string | null>(null);
 
@@ -2468,7 +2485,105 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
             </span>
           </div>
         )}
+
+        {/* SUPER ADMIN ONLY — BOTTOM ENTRY CARD: FINANCIAL CONTROL / ACCESS */}
+        {isSuperAdmin && (() => {
+          const pendingWithdrawCount = withdrawalRequests.filter((r) => r.status === 'pending').length;
+          const succeededWithdrawCount = withdrawalRequests.filter((r) => r.status === 'succeeded').length;
+          const failedWithdrawCount = withdrawalRequests.filter((r) => r.status === 'failed').length;
+          return (
+            <div
+              onClick={() => setFinancialControlOpen(true)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setFinancialControlOpen(true);
+                }
+              }}
+              className="group bg-[#212636] hover:bg-[#252B3D] border border-[#0FAF59]/45 hover:border-[#2CE07F] rounded-[8px] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5 cursor-pointer transition-all shadow-[0_8px_28px_rgba(0,0,0,0.28)]"
+            >
+              <div className="flex items-start sm:items-center gap-4">
+                <div className="w-[52px] h-[52px] rounded-[10px] bg-[#132920] border border-[#0FAF59]/60 flex items-center justify-center shrink-0">
+                  <Landmark className="w-6 h-6 text-[#2CE07F]" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-[17px] font-extrabold text-white">
+                      {isBn ? 'ফিনান্সিয়াল কন্ট্রোল (Financial Control)' : 'Financial Control'}
+                    </h3>
+                    <span className="px-2 py-[2px] rounded-[4px] bg-[#8F4DFF]/20 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10px] font-extrabold uppercase">
+                      {isBn ? 'সুপার অ্যাডমিন' : 'Super Admin Only'}
+                    </span>
+                    {pendingWithdrawCount > 0 && (
+                      <span className="px-2 py-[2px] rounded-[4px] bg-[#F5A623]/20 border border-[#F5A623]/55 text-[#FFC470] text-[10.5px] font-extrabold">
+                        {pendingWithdrawCount} {isBn ? 'পেন্ডিং' : 'PENDING'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[12.5px] text-[#9BA3BC] mt-1">
+                    {isBn
+                      ? 'ডিপোজিট সার্ভিস ও উইথড্রয়াল সার্ভিস — ইমেইল/UID সার্চ, ফিল্টার ও লাইভ ম্যানুয়াল ভেরিফিকেশন কন্ট্রোল।'
+                      : 'Access Deposit Service and Withdrawal Service to manually review, filter, and verify user requests across devices.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                    <div className="text-[10px] font-bold text-[#FFC470] uppercase">Pending</div>
+                    <div className="text-[14px] font-extrabold font-mono-num text-[#F5A623]">
+                      {pendingWithdrawCount}
+                    </div>
+                  </div>
+                  <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                    <div className="text-[10px] font-bold text-[#2CE07F] uppercase">Success</div>
+                    <div className="text-[14px] font-extrabold font-mono-num text-[#0FAF59]">
+                      {succeededWithdrawCount}
+                    </div>
+                  </div>
+                  <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                    <div className="text-[10px] font-bold text-[#FF8C82] uppercase">Failed</div>
+                    <div className="text-[14px] font-extrabold font-mono-num text-[#EC5543]">
+                      {failedWithdrawCount}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="h-[42px] px-5 rounded-[6px] bg-[#0FAF59] group-hover:bg-[#13C264] text-white text-[13px] font-extrabold inline-flex items-center gap-2 transition-colors">
+                  <span>{isBn ? 'ফিনান্সিয়াল কন্ট্রোল ওপেন' : 'Open Financial Control'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
+
+      {/* SUPER ADMIN ONLY: FINANCIAL CONTROL FULLSCREEN WORKSPACE */}
+      {isSuperAdmin && (
+        <FinancialControlOverlay
+          open={financialControlOpen}
+          isBn={isBn}
+          isCloudAdminConnected={isCloudAdminConnected}
+          cloudAuthEmail={cloudAuthEmail}
+          managedUsers={managedUsers}
+          withdrawalRequests={withdrawalRequests}
+          rulesPending={withdrawalRulesPending}
+          utcNowMs={utcNowMs}
+          onClose={() => setFinancialControlOpen(false)}
+          onConnectCloudAdmin={onConnectCloudAdmin}
+          onReviewWithdrawal={
+            onReviewWithdrawal ??
+            (async () => ({
+              ok: false,
+              message: isBn ? 'ক্লাউড কানেকশন পাওয়া যায়নি।' : 'Cloud connection not ready.',
+            }))
+          }
+        />
+      )}
 
       {/* ====================================================================
           FULLSCREEN ALL ACTIVE USERS PAGE (SERIAL SHORT ROWS + EXPAND + X CLOSE)

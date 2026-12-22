@@ -347,6 +347,156 @@
         "accountMode",
         "updatedAt"
       ]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "Private cross-device withdrawal request submitted by a verified user and manually reviewed strictly by Super Admins.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Unique withdrawal request ID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the requesting user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountUid": {
+          "type": "string",
+          "description": "Trading account UID of the requesting user.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "Private email of the requesting user visible only to owner and Super Admins.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "firstName": {
+          "type": "string",
+          "description": "Recipient first name submitted with the withdrawal.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "lastName": {
+          "type": "string",
+          "description": "Recipient last name submitted with the withdrawal.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "method": {
+          "type": "string",
+          "description": "Display name of the selected withdrawal payment method.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "methodId": {
+          "type": "string",
+          "description": "Stable identifier of the selected withdrawal payment method.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "receiveType": {
+          "type": "string",
+          "description": "Selected receiving account type (e.g., Binance ID, Personal Number, TRC-20 Wallet Address).",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "accountDetails": {
+          "type": "string",
+          "description": "Private receiving wallet address, phone number, or pay ID visible only to owner and Super Admins.",
+          "maxLength": 160
+        },
+        "amount": {
+          "type": "number",
+          "description": "Withdrawal request amount in the account currency."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Account currency code.",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[A-Z]{2,8}$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Withdrawal review status.",
+          "enum": ["pending", "succeeded", "failed"]
+        },
+        "dateStr": {
+          "type": "string",
+          "description": "Display date string (DD.MM.YYYY).",
+          "minLength": 8,
+          "maxLength": 16
+        },
+        "timeStr": {
+          "type": "string",
+          "description": "Display time string (HH:MM:SS).",
+          "minLength": 5,
+          "maxLength": 16
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Epoch ms recorded when the request was submitted."
+        },
+        "reviewedByEmail": {
+          "type": "string",
+          "description": "Super Admin email who manually verified or rejected the request.",
+          "maxLength": 160
+        },
+        "reviewedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when the Super Admin reviewed the request."
+        },
+        "adminNote": {
+          "type": "string",
+          "description": "Optional note left by the Super Admin during manual review.",
+          "maxLength": 300
+        },
+        "refunded": {
+          "type": "boolean",
+          "description": "Whether a rejected withdrawal amount was refunded to the user's live balance."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the request was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the request was last updated."
+        }
+      },
+      "required": [
+        "requestId",
+        "ownerUid",
+        "accountUid",
+        "userEmail",
+        "firstName",
+        "lastName",
+        "method",
+        "methodId",
+        "receiveType",
+        "accountDetails",
+        "amount",
+        "currency",
+        "status",
+        "dateStr",
+        "timeStr",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -379,6 +529,12 @@
         "$ref": "#/entities/UserTradeState"
       },
       "description": "Private per-user cross-device trade history, analytics source data, demo/live balances, currency, and account mode."
+    },
+    "/withdrawalRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/WithdrawalRequest"
+      },
+      "description": "Cross-device withdrawal requests submitted by users (always pending) and manually reviewed strictly by Super Admins."
     }
   }
 }

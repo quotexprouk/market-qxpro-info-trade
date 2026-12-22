@@ -524,3 +524,23 @@
   background: #465378;
 }
 
+/* Thin sleek scrollbar matching the Deposit modal desktop screenshots */
+.deposit-desktop-scroll {
+  scroll-behavior: smooth;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.deposit-desktop-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.deposit-desktop-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.deposit-desktop-scroll::-webkit-scrollbar-thumb {
+  background: #6E768A;
+  border-radius: 9999px;
+}
+.deposit-desktop-scroll::-webkit-scrollbar-thumb:hover {
+  background: #8B93A8;
+}
+

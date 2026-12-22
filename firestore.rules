@@ -285,6 +285,101 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidWithdrawalRequest(data, requestId) {
+      return data.keys().hasAll([
+        'requestId',
+        'ownerUid',
+        'accountUid',
+        'userEmail',
+        'firstName',
+        'lastName',
+        'method',
+        'methodId',
+        'receiveType',
+        'accountDetails',
+        'amount',
+        'currency',
+        'status',
+        'dateStr',
+        'timeStr',
+        'createdAtMs',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'requestId',
+        'ownerUid',
+        'accountUid',
+        'userEmail',
+        'firstName',
+        'lastName',
+        'method',
+        'methodId',
+        'receiveType',
+        'accountDetails',
+        'amount',
+        'currency',
+        'status',
+        'dateStr',
+        'timeStr',
+        'createdAtMs',
+        'reviewedByEmail',
+        'reviewedAtMs',
+        'adminNote',
+        'refunded',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.requestId) &&
+      data.requestId == requestId &&
+      data.requestId.size() <= 32 &&
+      isValidId(data.ownerUid) &&
+      isValidId(data.accountUid) &&
+      data.accountUid.size() <= 32 &&
+      data.userEmail is string &&
+      data.userEmail.size() >= 3 &&
+      data.userEmail.size() <= 160 &&
+      data.firstName is string &&
+      data.firstName.size() >= 1 &&
+      data.firstName.size() <= 60 &&
+      data.lastName is string &&
+      data.lastName.size() >= 1 &&
+      data.lastName.size() <= 60 &&
+      data.method is string &&
+      data.method.size() >= 1 &&
+      data.method.size() <= 48 &&
+      isValidId(data.methodId) &&
+      data.methodId.size() <= 32 &&
+      data.receiveType is string &&
+      data.receiveType.size() >= 1 &&
+      data.receiveType.size() <= 48 &&
+      data.accountDetails is string &&
+      data.accountDetails.size() <= 160 &&
+      (data.amount is int || data.amount is float) &&
+      data.amount >= 10 &&
+      data.amount <= 100000000 &&
+      data.currency is string &&
+      data.currency.size() >= 2 &&
+      data.currency.size() <= 8 &&
+      data.currency.matches('^[A-Z]{2,8}$') &&
+      data.status is string &&
+      data.status in ['pending', 'succeeded', 'failed'] &&
+      data.dateStr is string &&
+      data.dateStr.size() >= 8 &&
+      data.dateStr.size() <= 16 &&
+      data.timeStr is string &&
+      data.timeStr.size() >= 5 &&
+      data.timeStr.size() <= 16 &&
+      (data.createdAtMs is int || data.createdAtMs is float) &&
+      data.createdAtMs >= 0 &&
+      (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail.size() <= 160)) &&
+      (!('reviewedAtMs' in data) || ((data.reviewedAtMs is int || data.reviewedAtMs is float) && data.reviewedAtMs >= 0)) &&
+      (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+      (!('refunded' in data) || data.refunded is bool) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     match /admins/{adminUid} {
       allow get: if isVerifiedUser() && isValidId(adminUid) && adminUid == request.auth.uid;
       allow list, create, update, delete: if false;
@@ -494,6 +589,49 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(ownerUid)
         && (ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /withdrawalRequests/{requestId} {
+      allow get: if isVerifiedUser()
+        && isValidId(requestId)
+        && (existing().ownerUid == request.auth.uid || isSuperAdmin());
+
+      allow list: if isVerifiedUser()
+        && (existing().ownerUid == request.auth.uid || isSuperAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidWithdrawalRequest(incoming(), requestId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && (!('reviewedByEmail' in incoming()) || incoming().reviewedByEmail == '')
+        && (!('reviewedAtMs' in incoming()) || incoming().reviewedAtMs == 0)
+        && (!('adminNote' in incoming()) || incoming().adminNote == '')
+        && (!('refunded' in incoming()) || incoming().refunded == false)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(requestId)
+        && isValidWithdrawalRequest(incoming(), requestId)
+        && incoming().requestId == existing().requestId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().accountUid == existing().accountUid
+        && incoming().amount == existing().amount
+        && incoming().currency == existing().currency
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'reviewedByEmail',
+          'reviewedAtMs',
+          'adminNote',
+          'refunded',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSuperAdmin() && isValidId(requestId);
     }
   }
 }
