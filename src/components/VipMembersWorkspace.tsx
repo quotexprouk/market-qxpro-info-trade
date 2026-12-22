@@ -1527,7 +1527,7 @@ interface VipIndicatorsPageProps {
   accountId: string;
   profile: AccountProfileState;
   licenseKey: string | null;
-  accessMode?: 'permanent' | 'demo';
+  accessMode?: 'permanent' | 'demo' | 'admin';
   demoExpiresAtMs?: number | null;
   demoDurationLabel?: string | null;
   activePairSymbol: string;

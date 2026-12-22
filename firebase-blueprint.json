@@ -74,6 +74,213 @@
         "isPublic",
         "updatedAt"
       ]
+    },
+    "WalletAccount": {
+      "title": "WalletAccount",
+      "description": "Cross-device live and demo trading balance record synced by owner and controlled by verified admins without PII.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the wallet owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountUid": {
+          "type": "string",
+          "description": "Trading account numeric UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Trader display nickname shown in the admin panel.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "country": {
+          "type": "string",
+          "description": "Trader selected country label.",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "currency": {
+          "type": "string",
+          "description": "Trading account currency code.",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[A-Z]{2,8}$"
+        },
+        "liveBalance": {
+          "type": "number",
+          "description": "Real-time Live account balance controlled by admin and updated by live trades."
+        },
+        "demoBalance": {
+          "type": "number",
+          "description": "Demo account balance for display in admin panel."
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Whether the user session is currently marked active."
+        },
+        "lastAdminBalanceSetAtMs": {
+          "type": "number",
+          "description": "Epoch ms written strictly by admins when setting a user's live balance."
+        },
+        "vipIndicatorsGranted": {
+          "type": "boolean",
+          "description": "Admin-controlled instant access toggle for VIP Indicators without requiring a license key."
+        },
+        "lastAdminVipUpdatedAtMs": {
+          "type": "number",
+          "description": "Epoch ms written strictly by admins when toggling a user's VIP Indicators access."
+        },
+        "adminReminderJson": {
+          "type": "string",
+          "description": "Compact JSON string for an admin-sent reminder message.",
+          "maxLength": 4000
+        },
+        "lastAdminMessageAtMs": {
+          "type": "number",
+          "description": "Epoch ms written strictly by admins when sending or clearing a reminder message."
+        },
+        "adminLockJson": {
+          "type": "string",
+          "description": "Compact JSON string for an admin account lock state.",
+          "maxLength": 1500
+        },
+        "lastAdminLockUpdatedAtMs": {
+          "type": "number",
+          "description": "Epoch ms written strictly by admins when locking or unlocking an account."
+        },
+        "adminIsClosed": {
+          "type": "boolean",
+          "description": "Whether an admin has closed this user account."
+        },
+        "adminClosedReason": {
+          "type": "string",
+          "description": "Reason shown on the closed account screen.",
+          "maxLength": 500
+        },
+        "lastAdminCloseUpdatedAtMs": {
+          "type": "number",
+          "description": "Epoch ms written strictly by admins when closing or reactivating an account."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last wallet update."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "accountUid",
+        "nickname",
+        "country",
+        "currency",
+        "liveBalance",
+        "demoBalance",
+        "isOnline",
+        "lastAdminBalanceSetAtMs",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private PII-isolated user directory entry readable strictly by the owning user or verified admins.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountUid": {
+          "type": "string",
+          "description": "Associated trading account UID.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Private user email visible only to the owner and verified admins.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "nickname": {
+          "type": "string",
+          "description": "User display nickname.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "country": {
+          "type": "string",
+          "description": "User country name.",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "currency": {
+          "type": "string",
+          "description": "Account currency code.",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[A-Z]{2,8}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile sync."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "accountUid",
+        "email",
+        "nickname",
+        "country",
+        "currency",
+        "updatedAt"
+      ]
+    },
+    "VipAdminRecord": {
+      "title": "VipAdminRecord",
+      "description": "Delegated sub-admin Gmail approved exclusively by the Super Admin to access VIP ACCESS controls.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Lowercase Gmail address matching the document ID.",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "label": {
+          "type": "string",
+          "description": "Optional display label or name for this admin.",
+          "maxLength": 60
+        },
+        "addedByEmail": {
+          "type": "string",
+          "description": "Lowercase email of the Super Admin who granted access.",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when access was granted."
+        }
+      },
+      "required": [
+        "email",
+        "label",
+        "addedByEmail",
+        "addedAt"
+      ]
     }
   },
   "firestore": {
@@ -82,6 +289,24 @@
         "$ref": "#/entities/LeaderboardEntry"
       },
       "description": "Shared public leaderboard overrides published by verified VIP members."
+    },
+    "/walletAccounts/{accountUid}": {
+      "schema": {
+        "$ref": "#/entities/WalletAccount"
+      },
+      "description": "Non-PII cross-device trading wallet balances synced in real time; admins can set any user's liveBalance."
+    },
+    "/userProfiles/{ownerUid}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "PII-isolated private user profiles readable only by the owner or verified admins."
+    },
+    "/vipAdmins/{adminEmail}": {
+      "schema": {
+        "$ref": "#/entities/VipAdminRecord"
+      },
+      "description": "Delegated sub-admin allowlist managed exclusively by the Super Admin."
     }
   }
 }

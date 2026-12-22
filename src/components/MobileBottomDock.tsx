@@ -1,15 +1,23 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronDown, Clock, Minus, Plus, ArrowUp, ArrowDown } from 'lucide-react';
+import { ChevronDown, Minus, Plus, ArrowUp, ArrowDown } from 'lucide-react';
 import { AssetPair } from '../types/trading';
 import { SidebarSection } from './LeftSidebar';
 import { useSettings, formatTzHm } from '../context/SettingsContext';
 import { MobileBottomNav, MobileNavKey } from './MobileBottomNav';
 
-const MOBILE_TIME_PRESETS = [
-  60, 120, 180, 240,
-  300, 600, 900, 1800,
-  2700, 3600, 7200, 10800,
-  14400,
+// Exact 3x4 preset grids matching mobile TIMER & TIME screenshots
+const MOBILE_TIMER_PRESETS = [
+  5, 10, 15,
+  30, 60, 120,
+  300, 600, 900,
+  1800, 3600, 7200,
+];
+
+const MOBILE_CLOCK_OFFSETS_MIN = [
+  1, 2, 3,
+  4, 5, 10,
+  15, 30, 45,
+  60, 120, 240,
 ];
 
 interface MobileBottomDockProps {
@@ -75,13 +83,25 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
   const effectiveStake = investPercentMode
     ? Number(((Math.max(0, accountBalance) * investPercent) / 100).toFixed(2))
     : investment;
+  const effectiveStakeDisplay =
+    Math.abs(effectiveStake - Math.round(effectiveStake)) < 0.005
+      ? String(Math.round(effectiveStake))
+      : effectiveStake.toFixed(2);
   const payoutRaw = effectiveStake * (1 + activePair.payout / 100);
   const payoutAmount =
     Math.abs(payoutRaw - Math.round(payoutRaw)) < 0.005
       ? String(Math.round(payoutRaw))
       : payoutRaw.toFixed(2);
 
-  const formatDuration = (sec: number) => {
+  const formatTimerHms = (sec: number) => {
+    const s = Math.max(0, Math.floor(sec));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  };
+
+  const formatTimerButton = (sec: number) => {
     const s = Math.max(0, Math.floor(sec));
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
@@ -94,18 +114,23 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
 
   const displayTime = timeAsClock
     ? formatTzHm(expiryTimestampMs, settings.timezoneOffsetMin)
-    : formatDuration(tradeDurationSec);
+    : formatTimerHms(tradeDurationSec);
 
   const investmentDisplay =
     Math.abs(investment - Math.round(investment)) < 0.005
       ? String(Math.round(investment))
       : investment.toFixed(2);
-
   const [timeDraft, setTimeDraft] = useState(displayTime);
   const [investDraft, setInvestDraft] = useState(
     investPercentMode ? String(investPercent) : investmentDisplay
   );
+  const activeInvestText = investEditing
+    ? investDraft
+    : investPercentMode
+    ? String(investPercent)
+    : investmentDisplay;
   const timeBoxRef = useRef<HTMLDivElement>(null);
+  const timeInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!timeEditing) setTimeDraft(displayTime);
@@ -151,15 +176,25 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
         return;
       }
     }
+    const hms = raw.match(/^(\d{1,2}):(\d{1,2}):(\d{1,2})$/);
+    if (hms) {
+      const total =
+        parseInt(hms[1], 10) * 3600 +
+        parseInt(hms[2], 10) * 60 +
+        parseInt(hms[3], 10);
+      onSetDurationSec(Math.max(5, Math.min(14400, total)));
+      return;
+    }
     const ms = raw.match(/^(\d+):(\d{1,2})$/);
     if (ms) {
       const total = parseInt(ms[1], 10) * 60 + parseInt(ms[2], 10);
-      if (total >= 5) onSetDurationSec(total);
+      onSetDurationSec(Math.max(5, Math.min(14400, total)));
       return;
     }
     const num = parseFloat(raw.replace('m', ''));
     if (!Number.isNaN(num) && num > 0) {
-      onSetDurationSec(Math.round(num * 60));
+      const sec = raw.includes('s') ? Math.round(num) : Math.round(num * 60);
+      onSetDurationSec(Math.max(5, Math.min(14400, sec)));
     }
   };
 
@@ -203,7 +238,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
   const rolloverSlot = utcNowMs - curMinOpen >= 30_000 ? 1 : 0;
 
   return (
-    <div className="flex md:hidden flex-col w-full max-w-full overflow-hidden bg-[#2B3040] shrink-0 select-none z-30 border-t border-[#32384B]">
+    <div className="flex md:hidden flex-col w-full max-w-full bg-[#2B3040] shrink-0 select-none z-30">
       {/* Mobile Trade Ticket matching IMG_0290_8abcec74.PNG */}
       <div className="px-2 min-[340px]:px-3 pt-2 min-[340px]:pt-2.5 pb-2 min-[340px]:pb-2.5 flex flex-col gap-2 min-[340px]:gap-2.5">
         {/* Row 1: Pair Selector + PENDING TRADE */}
@@ -262,18 +297,18 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
               {timeAsClock ? t('timeLabel') : t('timerLabel')}
             </span>
             <div
-              onClick={() => setTimePickerOpen((v) => !v)}
-              className="border border-[#464C61] rounded-[6px] h-[40px] min-[340px]:h-[44px] px-2 min-[340px]:px-3 flex items-center justify-start cursor-pointer min-w-0"
+              onClick={() => {
+                if (!timeEditing) {
+                  setTimePickerOpen((v) => !v);
+                }
+              }}
+              className="border border-[#464C61] rounded-[6px] h-[40px] min-[340px]:h-[44px] px-2.5 min-[340px]:px-3 flex items-center justify-start cursor-pointer min-w-0"
             >
               <input
+                ref={timeInputRef}
                 type="text"
+                readOnly={!timeEditing}
                 value={timeEditing ? timeDraft : displayTime}
-                onFocus={(e) => {
-                  setTimeEditing(true);
-                  setTimeDraft(displayTime);
-                  setTimePickerOpen(true);
-                  e.currentTarget.select();
-                }}
                 onChange={(e) => setTimeDraft(e.target.value)}
                 onBlur={commitTimeDraft}
                 onKeyDown={(e) => {
@@ -284,67 +319,116 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                   }
                 }}
                 aria-label="Trade time"
-                className="w-full min-w-0 bg-transparent text-left text-[13.5px] min-[340px]:text-[15px] font-semibold text-[#8A91A8] tabular-nums focus:text-white focus:outline-none"
+                className="w-full min-w-0 bg-transparent text-left text-[13.5px] min-[340px]:text-[15px] font-semibold text-white tabular-nums focus:text-white focus:outline-none cursor-pointer"
               />
             </div>
 
             {timePickerOpen && (
-              <div className="modal-pop-120fps absolute left-0 bottom-[56px] w-[256px] max-w-[calc(100vw-24px)] bg-[#282D41] border border-[#3C435B] rounded-[8px] shadow-2xl p-2.5 z-50">
-                <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#3A4159]">
+              <div className="modal-pop-120fps absolute left-0 bottom-[calc(100%+10px)] w-[198px] max-w-[calc(100vw-20px)] bg-[#232836] border border-[#2F364A] rounded-[8px] shadow-[0_12px_32px_rgba(0,0,0,0.58)] p-[10px] z-50 font-['Roboto',Arial,Helvetica,sans-serif]">
+                {/* Downward triangle caret pointing to Timer/Time box */}
+                <span
+                  aria-hidden="true"
+                  className="absolute -bottom-[5px] left-[38px] w-[10px] h-[10px] bg-[#232836] border-r border-b border-[#2F364A] rotate-45 pointer-events-none"
+                />
+
+                {/* Top Segmented Tabs: TIMER | TIME */}
+                <div className="flex h-[28px] rounded-[5px] overflow-hidden bg-[#32384B] mb-[10px]">
                   <button
                     type="button"
-                    onClick={() => onChangeDuration(timeAsClock ? -60 : tradeDurationSec > 60 ? -60 : -15)}
-                    aria-label="Decrease time"
-                    className="w-[26px] h-[26px] rounded-full bg-[#363D54] text-white flex items-center justify-center cursor-pointer"
+                    onClick={() => {
+                      if (timeAsClock) onToggleTimeMode();
+                    }}
+                    className={`flex-1 h-full text-[11px] font-bold tracking-[0.04em] uppercase transition-colors cursor-pointer ${
+                      !timeAsClock
+                        ? 'bg-[#0277E8] text-white'
+                        : 'bg-[#32384B] hover:bg-[#3B4258] text-[#D8DFEE]'
+                    }`}
                   >
-                    <Minus className="w-3.5 h-3.5 stroke-[2.4]" />
+                    TIMER
                   </button>
                   <button
                     type="button"
-                    onClick={onToggleTimeMode}
-                    className="flex items-center gap-1 px-2.5 h-[26px] rounded-[4px] bg-[#1F2538] border border-[#3B4666] text-[10.5px] font-bold tracking-[0.04em] text-[#0095FF] cursor-pointer"
+                    onClick={() => {
+                      if (!timeAsClock) onToggleTimeMode();
+                    }}
+                    className={`flex-1 h-full text-[11px] font-bold tracking-[0.04em] uppercase transition-colors cursor-pointer ${
+                      timeAsClock
+                        ? 'bg-[#0277E8] text-white'
+                        : 'bg-[#32384B] hover:bg-[#3B4258] text-[#D8DFEE]'
+                    }`}
                   >
-                    <Clock className="w-3 h-3" />
-                    <span>{t('switchLabel')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onChangeDuration(timeAsClock ? 60 : tradeDurationSec >= 60 ? 60 : 15)}
-                    aria-label="Increase time"
-                    className="w-[26px] h-[26px] rounded-full bg-[#363D54] text-white flex items-center justify-center cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5 stroke-[2.4]" />
+                    TIME
                   </button>
                 </div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {MOBILE_TIME_PRESETS.map((sec, idx) => {
-                    const isLast = idx === MOBILE_TIME_PRESETS.length - 1;
-                    const label = timeAsClock
-                      ? formatTzHm(
-                          curMinOpen + (Math.round(sec / 60) + rolloverSlot) * 60_000,
+
+                {/* 3x4 Preset Grid matching uploaded TIMER & TIME screenshots */}
+                <div className="grid grid-cols-3 gap-[6px]">
+                  {!timeAsClock
+                    ? MOBILE_TIMER_PRESETS.map((sec) => {
+                        const isSelected = tradeDurationSec === sec;
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() => {
+                              onSetDurationSec(sec);
+                              setTimeEditing(false);
+                              setTimePickerOpen(false);
+                            }}
+                            className={`h-[34px] rounded-[5px] text-[11px] font-semibold tabular-nums flex items-center justify-center transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#0277E8] text-white font-bold'
+                                : 'bg-[#434959] hover:bg-[#4F5669] text-[#F0F3FA]'
+                            }`}
+                          >
+                            {formatTimerButton(sec)}
+                          </button>
+                        );
+                      })
+                    : MOBILE_CLOCK_OFFSETS_MIN.map((offsetMin) => {
+                        const sec = offsetMin * 60;
+                        const isSelected = Math.max(60, Math.round(tradeDurationSec / 60) * 60) === sec;
+                        const clockLabel = formatTzHm(
+                          curMinOpen + (offsetMin + rolloverSlot) * 60_000,
                           settings.timezoneOffsetMin
-                        )
-                      : formatDuration(sec);
-                    return (
-                      <button
-                        key={sec}
-                        type="button"
-                        onClick={() => {
-                          onSetDurationSec(sec);
-                          setTimeEditing(false);
-                          setTimePickerOpen(false);
-                        }}
-                        className={`${isLast ? 'col-span-4' : ''} h-[30px] rounded-[4px] border text-[11px] font-semibold tabular-nums flex items-center justify-center cursor-pointer ${
-                          tradeDurationSec === sec
-                            ? 'bg-[#38405A] border-[#0095FF] text-white'
-                            : 'bg-[#2C3246] border-[#424963] text-[#D8DFEE]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
+                        );
+                        return (
+                          <button
+                            key={offsetMin}
+                            type="button"
+                            onClick={() => {
+                              onSetDurationSec(sec);
+                              setTimeEditing(false);
+                              setTimePickerOpen(false);
+                            }}
+                            className={`h-[34px] rounded-[5px] text-[11.5px] font-semibold tabular-nums flex items-center justify-center transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#0277E8] text-white font-bold'
+                                : 'bg-[#434959] hover:bg-[#4F5669] text-[#F0F3FA]'
+                            }`}
+                          >
+                            {clockLabel}
+                          </button>
+                        );
+                      })}
                 </div>
+
+                {/* Full-width Set manually button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTimePickerOpen(false);
+                    setTimeDraft(displayTime);
+                    setTimeEditing(true);
+                    window.requestAnimationFrame(() => {
+                      timeInputRef.current?.focus();
+                      timeInputRef.current?.select();
+                    });
+                  }}
+                  className="w-full h-[34px] mt-[8px] rounded-[5px] bg-[#434959] hover:bg-[#4F5669] active:scale-[0.99] text-[12px] font-semibold text-white flex items-center justify-center transition-all cursor-pointer"
+                >
+                  Set manually
+                </button>
               </div>
             )}
           </div>
@@ -354,72 +438,82 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             <span className="absolute left-2.5 min-[340px]:left-3 top-0 px-1 min-[340px]:px-1.5 bg-[#2B3040] text-[10px] min-[340px]:text-[11px] font-medium text-[#7F879F] z-10 leading-none truncate max-w-[calc(100%-16px)]">
               {t('investment')}
             </span>
-            <div className="border border-[#464C61] rounded-[6px] h-[40px] min-[340px]:h-[44px] px-1.5 min-[340px]:px-2.5 flex items-center justify-between gap-0.5 min-[340px]:gap-1 min-w-0 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => handleInvestStep(-1)}
-                aria-label="Decrease investment"
-                className="w-[20px] h-[20px] min-[340px]:w-[24px] min-[340px]:h-[24px] rounded-full bg-[#3A4054] text-[#D6DBE8] flex items-center justify-center cursor-pointer shrink-0 active:scale-95"
-              >
-                <Minus className="w-3 h-3 min-[340px]:w-3.5 min-[340px]:h-3.5 stroke-[2.5]" />
-              </button>
-              <div className="flex items-center justify-center gap-0.5 min-w-0 flex-1 overflow-hidden">
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={investEditing ? investDraft : investPercentMode ? String(investPercent) : investmentDisplay}
-                  onFocus={(e) => {
-                    setInvestEditing(true);
-                    setInvestDraft(investPercentMode ? String(investPercent) : investmentDisplay);
-                    e.currentTarget.select();
-                  }}
-                  onChange={(e) => {
-                    if (investPercentMode) {
-                      const cleaned = e.target.value.replace(/[^0-9]/g, '');
-                      if (!cleaned) {
-                        setInvestDraft('');
-                        return;
-                      }
-                      const n = parseInt(cleaned, 10);
-                      if (Number.isNaN(n)) return;
-                      if (n > 100) {
-                        setInvestDraft('100');
-                        onChangeInvestPercent(100);
-                      } else {
-                        setInvestDraft(cleaned);
-                        if (n >= 1) onChangeInvestPercent(n);
-                      }
-                    } else {
-                      const raw = e.target.value.replace(/[^0-9.]/g, '');
-                      const dotIdx = raw.indexOf('.');
-                      const cleaned =
-                        dotIdx === -1
-                          ? raw
-                          : `${raw.slice(0, dotIdx + 1)}${raw.slice(dotIdx + 1).replace(/\./g, '')}`;
-                      setInvestDraft(cleaned);
-                      const n = parseFloat(cleaned);
-                      if (!Number.isNaN(n) && n >= 1) {
-                        onChangeInvestment(Number(n.toFixed(2)));
-                      }
-                    }
-                  }}
-                  onBlur={() => {
-                    setInvestEditing(false);
-                    commitInvestDraft(investDraft);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      setInvestEditing(false);
-                      commitInvestDraft(investDraft);
-                      e.currentTarget.blur();
-                    }
-                  }}
-                  aria-label="Mobile investment amount"
-                  className="w-full min-w-0 flex-1 bg-transparent text-right text-[13px] min-[340px]:text-[15px] font-bold text-white tabular-nums focus:outline-none"
-                />
-                <span className="text-[12.5px] min-[340px]:text-[15px] font-bold text-white shrink-0">
-                  {investPercentMode ? '%' : currencySymbol}
-                </span>
+            <div className="border border-[#464C61] rounded-[6px] h-[40px] min-[340px]:h-[44px] px-1.5 min-[340px]:px-2.5 flex items-center justify-between gap-1.5 min-w-0 overflow-hidden">
+              <div className="flex items-center gap-1.5 min-[340px]:gap-2 min-w-0 flex-1 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => handleInvestStep(-1)}
+                  aria-label="Decrease investment"
+                  className="w-[20px] h-[20px] min-[340px]:w-[24px] min-[340px]:h-[24px] rounded-full bg-[#3A4054] text-[#D6DBE8] flex items-center justify-center cursor-pointer shrink-0 active:scale-95"
+                >
+                  <Minus className="w-3 h-3 min-[340px]:w-3.5 min-[340px]:h-3.5 stroke-[2.5]" />
+                </button>
+                <div className="flex items-center justify-start gap-1 min-w-0 overflow-hidden">
+                  <div className="inline-grid items-center min-w-0">
+                    <span
+                      aria-hidden="true"
+                      className="col-start-1 row-start-1 invisible whitespace-pre text-[13px] min-[340px]:text-[15px] font-bold tabular-nums px-0.5"
+                    >
+                      {activeInvestText || '0'}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={activeInvestText}
+                      onFocus={(e) => {
+                        setInvestEditing(true);
+                        setInvestDraft(investPercentMode ? String(investPercent) : investmentDisplay);
+                        e.currentTarget.select();
+                      }}
+                      onChange={(e) => {
+                        if (investPercentMode) {
+                          const cleaned = e.target.value.replace(/[^0-9]/g, '');
+                          if (!cleaned) {
+                            setInvestDraft('');
+                            return;
+                          }
+                          const n = parseInt(cleaned, 10);
+                          if (Number.isNaN(n)) return;
+                          if (n > 100) {
+                            setInvestDraft('100');
+                            onChangeInvestPercent(100);
+                          } else {
+                            setInvestDraft(cleaned);
+                            if (n >= 1) onChangeInvestPercent(n);
+                          }
+                        } else {
+                          const raw = e.target.value.replace(/[^0-9.]/g, '');
+                          const dotIdx = raw.indexOf('.');
+                          const cleaned =
+                            dotIdx === -1
+                              ? raw
+                              : `${raw.slice(0, dotIdx + 1)}${raw.slice(dotIdx + 1).replace(/\./g, '')}`;
+                          setInvestDraft(cleaned);
+                          const n = parseFloat(cleaned);
+                          if (!Number.isNaN(n) && n >= 1) {
+                            onChangeInvestment(Number(n.toFixed(2)));
+                          }
+                        }
+                      }}
+                      onBlur={() => {
+                        setInvestEditing(false);
+                        commitInvestDraft(investDraft);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          setInvestEditing(false);
+                          commitInvestDraft(investDraft);
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      aria-label="Mobile investment amount"
+                      className="col-start-1 row-start-1 w-full min-w-0 bg-transparent text-left text-[13px] min-[340px]:text-[15px] font-bold text-white tabular-nums focus:outline-none"
+                    />
+                  </div>
+                  <span className="text-[12.5px] min-[340px]:text-[15px] font-bold text-white shrink-0">
+                    {investPercentMode ? '%' : currencySymbol}
+                  </span>
+                </div>
               </div>
               <button
                 type="button"
@@ -445,13 +539,24 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
           </div>
         </div>
 
-        {/* Row 3: Payout dotted leader line (matching IMG_0290) */}
-        <div className="flex items-end justify-between text-[12px] min-[340px]:text-[13px] pt-0.5 min-w-0 gap-1">
-          <span className="text-[#8E96B0] font-medium shrink-0">{t('payout')}</span>
-          <span className="flex-1 min-w-[8px] border-b border-dotted border-[#454B60] mx-1.5 min-[340px]:mx-2.5 mb-[4px]" />
-          <span className="text-white font-bold tabular-nums text-[12.5px] min-[340px]:text-[13.5px] whitespace-nowrap shrink-0">
-            {payoutAmount} {currencySymbol}
-          </span>
+        {/* Row 3: Payout (and Investment row directly underneath when in % mode, matching screenshot 3) */}
+        <div className="flex flex-col gap-1 pt-0.5 min-w-0">
+          <div className="flex items-end justify-between text-[12px] min-[340px]:text-[13px] min-w-0 gap-1">
+            <span className="text-[#8E96B0] font-medium shrink-0">{t('payout')}</span>
+            <span className="flex-1 min-w-[8px] border-b border-dotted border-[#454B60] mx-1.5 min-[340px]:mx-2.5 mb-[4px]" />
+            <span className="text-white font-bold tabular-nums text-[12.5px] min-[340px]:text-[13.5px] whitespace-nowrap shrink-0">
+              {payoutAmount} {currencySymbol}
+            </span>
+          </div>
+          {investPercentMode && (
+            <div className="flex items-end justify-between text-[12px] min-[340px]:text-[13px] min-w-0 gap-1">
+              <span className="text-[#8E96B0] font-medium shrink-0">{t('investment')}</span>
+              <span className="flex-1 min-w-[8px] border-b border-dotted border-[#454B60] mx-1.5 min-[340px]:mx-2.5 mb-[4px]" />
+              <span className="text-[#E6EAF2] font-semibold tabular-nums text-[12px] min-[340px]:text-[13px] whitespace-nowrap shrink-0">
+                {effectiveStakeDisplay} {currencySymbol}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Row 4: Side-by-side Buy & Sell (matching IMG_0290) */}

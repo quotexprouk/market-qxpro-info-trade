@@ -146,79 +146,78 @@ export const PairTabsBar: React.FC<PairTabsBarProps> = ({
               }
             }
             const span = Math.max(1, latestExpiry - earliestOpen);
-            const rem = Math.max(0, latestExpiry - nowMs);
-            progressPct = Math.max(6, Math.min(100, (rem / span) * 100));
+            const elapsed = Math.max(0, nowMs - earliestOpen);
+            progressPct = Math.max(4, Math.min(100, (elapsed / span) * 100));
           }
 
           const isDrawAll = hasOpenTrade && Math.abs(projectedReturn - totalStake) < 0.005;
           const isProfit = hasOpenTrade && projectedReturn > totalStake;
-          const lossAmt = Math.max(0, totalStake - projectedReturn);
 
           return (
             <div
               key={pair.id}
               data-pair-tab-card="true"
               onClick={() => onSelectPair(pair.id)}
-              className={`group pointer-events-auto relative h-[42px] min-w-[183px] pt-[5px] pr-[14px] pb-[5px] pl-[11px] rounded-[6px] flex items-center gap-[8px] shrink-0 cursor-pointer transition-colors ${
+              className={`group pointer-events-auto relative h-[42px] min-w-[183px] pt-[5px] pr-[12px] pb-[5px] pl-[10px] rounded-[4px] flex items-center gap-[8px] shrink-0 cursor-pointer transition-all duration-150 ease-out ${
                 isActive
                   ? 'bg-[#000000] text-white'
-                  : 'pair-tab-inactive bg-[#2B3040] hover:bg-[#32384B] border border-[#353A4D] text-white'
+                  : 'pair-tab-inactive bg-[#2B3040] hover:bg-[#4F566D] border border-[#394054] hover:border-[#5E6680] text-white'
               }`}
             >
-              {/* Left-edge vertical trade progress indicator */}
+              {/* Left-edge vertical trade progress indicator (fills upward as trade elapses) */}
               {hasOpenTrade && (
-                <div className="absolute left-0 top-0 bottom-0 w-[3px] rounded-l-[6px] overflow-hidden bg-[#4B5368] pointer-events-none">
+                <div className="absolute left-0 top-0 bottom-0 w-[3px] rounded-l-[4px] overflow-hidden bg-[#4A5168] pointer-events-none">
                   <div
                     className={`absolute left-0 right-0 bottom-0 transition-all duration-300 ${
                       isProfit
                         ? 'bg-[#0FAF59]'
                         : isDrawAll
                         ? 'bg-[#8E96B0]'
-                        : 'bg-[#E54B4B]'
+                        : 'bg-[#EC5543]'
                     }`}
                     style={{ height: `${progressPct}%` }}
                   />
                 </div>
               )}
 
-              {/* Dual Flag Icon Box (div.I7RYG — 21 x 32) */}
-              <div className="w-[21px] h-[32px] flex items-center justify-center shrink-0">
+              {/* Dual Flag Icon Box */}
+              <div className="w-[22px] h-[32px] flex items-center justify-center shrink-0">
                 <img
                   src={pair.icon}
                   alt={pair.symbol}
-                  className="w-[21px] h-[22px] object-contain shrink-0"
+                  className="w-[22px] h-[22px] object-contain shrink-0"
                 />
               </div>
 
               {/* Text Column (16px name + 16px payout row = 32px) */}
-              <div className="flex-1 min-w-[112px] flex flex-col justify-center">
-                <div className="h-[16px] flex items-center text-[12px] font-bold leading-[16px] text-white whitespace-nowrap">
+              <div className="flex-1 min-w-[114px] flex flex-col justify-center">
+                <div className="h-[16px] flex items-center text-[12px] font-bold leading-[16px] text-white whitespace-nowrap tracking-[0.005em]">
                   {pair.symbol}
                 </div>
 
                 {hasOpenTrade ? (
-                  <div className="h-[16px] min-w-[112px] flex items-center gap-1.5 text-[12px] font-bold leading-[16px] tabular-nums">
+                  <div className="h-[16px] min-w-[114px] flex items-center gap-[6px] text-[12px] font-bold leading-[16px] tabular-nums">
                     <span className="text-[#FF8A00]">
                       {pair.payout}%
                     </span>
                     <span
-                      className={`px-1.5 py-[0.5px] rounded-[3px] text-[10.5px] font-extrabold text-white leading-[1.2] whitespace-nowrap ${
+                      className={`inline-flex items-center justify-center h-[16px] px-[8px] min-w-[52px] rounded-[3px] text-[10.5px] font-bold text-white leading-none whitespace-nowrap tabular-nums ${
                         isProfit
                           ? 'bg-[#0FAF59]'
                           : isDrawAll
                           ? 'bg-[#4B5368]'
-                          : 'bg-[#E54B4B]'
+                          : 'bg-[#EC5543]'
                       }`}
                     >
                       {isProfit
-                        ? `+${formatTabAmount(projectedReturn)} ${currencySymbol}`
+                        ? `+${projectedReturn.toFixed(2)} ${currencySymbol}`
                         : isDrawAll
                         ? `${formatTabAmount(totalStake)} ${currencySymbol}`
-                        : `-${formatTabAmount(lossAmt)} ${currencySymbol}`}
+                        : `${formatTabAmount(projectedReturn)} ${currencySymbol}`}
                     </span>
                   </div>
                 ) : (
-                  <div className="h-[16px] min-w-[112px] flex items-center text-[12px] font-bold leading-[16px] text-[#FF8A00] tabular-nums">
+                  <div className="h-[16px] min-w-[114px] flex items-center text-[12px] font-bold leading-[16px] text-[#FF8A00] tabular-nums">
                     {pair.payout}%
                   </div>
                 )}
@@ -243,10 +242,12 @@ export const PairTabsBar: React.FC<PairTabsBarProps> = ({
                 }}
                 aria-label={`Change pair for ${pair.symbol}`}
                 title="Change trade pair"
-                className="w-[18px] h-[20px] rounded-[4px] hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                className={`w-[18px] h-[20px] rounded-[4px] hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer transition-all duration-150 ${
+                  isActive ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                }`}
               >
                 <ChevronDown
-                  className={`w-[14px] h-[14px] text-white/90 transition-transform ${
+                  className={`w-[14px] h-[14px] text-white/95 transition-transform duration-150 ${
                     isThisTabDropdownOpen ? 'rotate-180' : ''
                   }`}
                 />
@@ -267,11 +268,13 @@ export const PairTabsBar: React.FC<PairTabsBarProps> = ({
                   }}
                   aria-label={`Close ${pair.symbol}`}
                   title={`Remove ${pair.symbol}`}
-                  className={`absolute -top-[6px] -right-[7px] w-[18px] h-[18px] rounded-full bg-[#2B3040] border border-[#444C63] hover:bg-[#E54B4B] hover:border-[#E54B4B] text-white flex items-center justify-center transition-all cursor-pointer z-10 shadow-sm ${
-                    isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                  className={`absolute -top-[7px] -right-[7px] w-[19px] h-[19px] rounded-full border-[1.5px] text-white flex items-center justify-center transition-all duration-150 ease-out cursor-pointer z-10 shadow-[0_1px_4px_rgba(0,0,0,0.45)] ${
+                    isActive
+                      ? 'bg-[#000000] border-[#313749] hover:bg-[#1E2230] hover:border-[#4A5168] opacity-100 scale-100'
+                      : 'bg-[#4F566D] border-[#393F52] hover:bg-[#5E6680] hover:border-[#707894] opacity-0 scale-90 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto'
                   }`}
                 >
-                  <X className="w-[10px] h-[10px] stroke-[2.8]" />
+                  <X className="w-[9.5px] h-[9.5px] stroke-[2.8]" />
                 </button>
               )}
 
@@ -284,10 +287,12 @@ export const PairTabsBar: React.FC<PairTabsBarProps> = ({
                   }}
                   aria-label={isPinned ? `Unpin ${pair.symbol}` : `Pin ${pair.symbol}`}
                   title={isPinned ? `Unpin ${pair.symbol}` : `Pin ${pair.symbol}`}
-                  className={`absolute top-[15px] -right-[7px] w-[18px] h-[18px] rounded-full border text-white flex items-center justify-center transition-all cursor-pointer z-10 shadow-sm ${
+                  className={`absolute top-[15px] -right-[7px] w-[19px] h-[19px] rounded-full border-[1.5px] text-white flex items-center justify-center transition-all duration-150 ease-out cursor-pointer z-10 shadow-[0_1px_4px_rgba(0,0,0,0.45)] ${
                     isPinned
-                      ? 'bg-[#026FD3] border-[#3DB1FF] opacity-100'
-                      : 'bg-[#363D52] border-[#4D5670] hover:bg-[#026FD3] hover:border-[#026FD3] opacity-0 group-hover:opacity-100'
+                      ? 'bg-[#026FD3] border-[#3DB1FF] hover:bg-[#0D7FE8] opacity-100 scale-100 pointer-events-auto'
+                      : isActive
+                      ? 'bg-[#000000] border-[#313749] hover:bg-[#026FD3] hover:border-[#026FD3] opacity-0 scale-90 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto'
+                      : 'bg-[#4F566D] border-[#393F52] hover:bg-[#026FD3] hover:border-[#026FD3] opacity-0 scale-90 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto'
                   }`}
                 >
                   <svg

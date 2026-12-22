@@ -9,12 +9,15 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Cloud,
+  CloudOff,
   Copy,
   Eye,
   EyeOff,
   ImagePlus,
   KeyRound,
   Lock,
+  LogOut,
   Mail,
   MessageSquarePlus,
   Power,
@@ -27,7 +30,9 @@ import {
   Trash2,
   Unlock,
   UserCheck,
+  UserPlus,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -37,6 +42,7 @@ import {
   UserReminderMessage,
 } from '../types/trading';
 import { getCurrencyConfig } from '../data/currencies';
+import { VipAdminRecord } from '../firebase';
 import { AccountProfileState } from './WorkspacePages';
 import {
   createDemoIndicatorLicense,
@@ -49,9 +55,7 @@ import {
 } from '../data/vipLicenses';
 
 export const VIP_ACCESS_ADMIN_EMAILS = [
-  'quotex.pro_info@yahoo.com',
-  'market-qx-info@gmail.com',
-  'qx.noreply@quotex.com',
+  'cr24.7.support@gmail.com',
 ] as const;
 
 export const VIP_ACCESS_VALID_PASSWORDS = [
@@ -434,6 +438,7 @@ interface VipAccessGateModalProps {
   open: boolean;
   trustedDevice?: TrustedVipDeviceRecord | null;
   onClose: () => void;
+  onConnectGoogleAdmin?: () => Promise<boolean>;
   onGenerateDemoCode: (code: string) => void;
   onClearDemoCode: () => void;
   onVerified: (session: VipAccessSession) => void;
@@ -443,10 +448,12 @@ export const VipAccessGateModal: React.FC<VipAccessGateModalProps> = ({
   open,
   trustedDevice = null,
   onClose,
+  onConnectGoogleAdmin,
   onGenerateDemoCode,
   onClearDemoCode,
   onVerified,
 }) => {
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [step, setStep] = useState<'credentials' | 'otp'>('credentials');
   const [isQuickTrustedMode, setIsQuickTrustedMode] = useState(false);
   const [emailInput, setEmailInput] = useState('');
@@ -467,6 +474,10 @@ export const VipAccessGateModal: React.FC<VipAccessGateModalProps> = ({
     const justOpened = open && !prevOpenRef.current;
     prevOpenRef.current = open;
     if (!justOpened) return;
+    if (onConnectGoogleAdmin) {
+      setErrorMsg(null);
+      return;
+    }
 
     const hasValidTrustedDevice = Boolean(
       trustedDevice &&
@@ -696,7 +707,58 @@ export const VipAccessGateModal: React.FC<VipAccessGateModalProps> = ({
           </div>
         </div>
 
-        {step === 'credentials' ? (
+        {onConnectGoogleAdmin ? (
+          <div className="p-6 flex flex-col gap-4">
+            <p className="text-[12.5px] text-[#9BA3BC] leading-relaxed text-center">
+              Sign in with the Main Owner Gmail (<span className="text-white font-semibold">cr24.7.support@gmail.com</span>) or an authorized Sub-Admin Gmail added in Admin Permissions.
+            </p>
+
+            {errorMsg && (
+              <div className="flex items-start gap-2 px-3 py-2.5 rounded-[5px] bg-[#DE4A3F]/15 border border-[#DE4A3F]/40 text-[#FF7A70] text-[12px] font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={googleLoading}
+              onClick={async () => {
+                setErrorMsg(null);
+                setGoogleLoading(true);
+                try {
+                  const ok = await onConnectGoogleAdmin();
+                  if (!ok) {
+                    setErrorMsg(
+                      'Access denied. Only the Main Owner or an authorized Sub-Admin Gmail can open VIP ACCESS.'
+                    );
+                  }
+                } catch {
+                  setErrorMsg('Google sign-in failed. Please allow popups and try again.');
+                } finally {
+                  setGoogleLoading(false);
+                }
+              }}
+              className="w-full h-[44px] px-4 rounded-[6px] bg-white hover:bg-[#F1F5F9] disabled:opacity-60 text-[#111827] text-[13.5px] font-extrabold flex items-center justify-center gap-2.5 cursor-pointer transition-colors"
+            >
+              <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+              </svg>
+              <span>{googleLoading ? 'Verifying...' : 'Continue with Google'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleClose}
+              className="h-[38px] px-4 rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] text-[#D6DBE8] text-[12.5px] font-bold cursor-pointer transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : step === 'credentials' ? (
           <form onSubmit={handleCredentialsSubmit} className="p-6 flex flex-col gap-4">
             <p className="text-[12.5px] text-[#9BA3BC] leading-relaxed text-center">
               Enter your authorized admin email address and license password to unlock VIP Access.
@@ -1325,7 +1387,8 @@ type ActiveControlModal =
   | { type: 'message'; userId: string }
   | { type: 'lock'; userId: string }
   | { type: 'vip'; userId: string }
-  | { type: 'close'; userId: string };
+  | { type: 'close'; userId: string }
+  | { type: 'balance'; userId: string };
 
 interface VipAccessPageProps {
   session: VipAccessSession;
@@ -1335,6 +1398,23 @@ interface VipAccessPageProps {
   profile: AccountProfileState;
   managedUsers: ManagedUserRecord[];
   utcNowMs: number;
+  isCloudAdminConnected?: boolean;
+  isSuperAdmin?: boolean;
+  superAdminEmail?: string;
+  cloudAuthEmail?: string | null;
+  vipAdminsList?: VipAdminRecord[];
+  onConnectCloudAdmin?: () => Promise<boolean>;
+  onSwitchGoogleAccount?: () => Promise<void>;
+  onAddVipAdmin?: (email: string, label: string) => Promise<{ ok: boolean; msg: string }>;
+  onRemoveVipAdmin?: (email: string) => Promise<{ ok: boolean; msg: string }>;
+  onSetUserLiveBalance?: (
+    user: ManagedUserRecord,
+    newLiveBalance: number
+  ) => Promise<{ ok: boolean; syncedCloud: boolean; message: string }>;
+  onSetUserVipIndicators?: (
+    user: ManagedUserRecord,
+    enabled: boolean
+  ) => Promise<{ ok: boolean; syncedCloud: boolean; message: string }>;
   onUpdateUser: (userId: string, updater: (prev: ManagedUserRecord) => ManagedUserRecord) => void;
   onPreviewClosedUser: (user: ManagedUserRecord) => void;
   onOpenVipMembers?: () => void;
@@ -1350,6 +1430,17 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   profile,
   managedUsers,
   utcNowMs,
+  isCloudAdminConnected = false,
+  isSuperAdmin = false,
+  superAdminEmail = 'cr24.7.support@gmail.com',
+  cloudAuthEmail = null,
+  vipAdminsList = [],
+  onConnectCloudAdmin,
+  onSwitchGoogleAccount,
+  onAddVipAdmin,
+  onRemoveVipAdmin,
+  onSetUserLiveBalance,
+  onSetUserVipIndicators,
   onUpdateUser,
   onPreviewClosedUser,
   onOpenVipMembers,
@@ -1405,14 +1496,62 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
     'min'
   );
 
-  // Control Modal 3: VIP Indicators / VIP Members toggle states
-  const [vipIndDraft, setVipIndDraft] = useState(true);
-  const [vipMemDraft, setVipMemDraft] = useState(true);
+  // Control Modal 3: VIP Indicators access toggle state
+  const [vipIndDraft, setVipIndDraft] = useState(false);
+  const [vipSaving, setVipSaving] = useState(false);
+  const [vipFeedback, setVipFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   // Control Modal 4: Close Account states
   const [closeReasonDraft, setCloseReasonDraft] = useState(
     'Account closed due to administrative policy violation or security review.'
   );
+
+  // Control Modal 5: Live Balance Edit states
+  const [balanceMode, setBalanceMode] = useState<'set' | 'add' | 'sub'>('set');
+  const [balanceDraft, setBalanceDraft] = useState('500');
+  const [balanceSaving, setBalanceSaving] = useState(false);
+  const [balanceFeedback, setBalanceFeedback] = useState<{ ok: boolean; msg: string } | null>(
+    null
+  );
+  const [connectingCloud, setConnectingCloud] = useState(false);
+
+  // Super Admin: Delegated Sub-Admin Gmail management
+  const [adminEmailInput, setAdminEmailInput] = useState('');
+  const [adminLabelInput, setAdminLabelInput] = useState('');
+  const [adminSaving, setAdminSaving] = useState(false);
+  const [adminRemovingEmail, setAdminRemovingEmail] = useState<string | null>(null);
+  const [adminPermFeedback, setAdminPermFeedback] = useState<{ ok: boolean; msg: string } | null>(
+    null
+  );
+
+  const handleAddAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddVipAdmin || adminSaving) return;
+    setAdminSaving(true);
+    setAdminPermFeedback(null);
+    try {
+      const res = await onAddVipAdmin(adminEmailInput, adminLabelInput);
+      setAdminPermFeedback(res);
+      if (res.ok) {
+        setAdminEmailInput('');
+        setAdminLabelInput('');
+      }
+    } finally {
+      setAdminSaving(false);
+    }
+  };
+
+  const handleRemoveAdminClick = async (email: string) => {
+    if (!onRemoveVipAdmin || adminRemovingEmail) return;
+    setAdminRemovingEmail(email);
+    setAdminPermFeedback(null);
+    try {
+      const res = await onRemoveVipAdmin(email);
+      setAdminPermFeedback(res);
+    } finally {
+      setAdminRemovingEmail(null);
+    }
+  };
 
   const selectedModalUser = useMemo(
     () =>
@@ -1443,13 +1582,19 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
       setLockDurationValue('10');
       setLockDurationUnit('min');
     } else if (next.type === 'vip') {
-      setVipIndDraft(target.vipIndicatorsEnabled);
-      setVipMemDraft(target.vipMembersEnabled);
+      setVipIndDraft(Boolean(target.vipIndicatorsEnabled));
+      setVipSaving(false);
+      setVipFeedback(null);
     } else if (next.type === 'close') {
       setCloseReasonDraft(
         target.closedReason ||
           'Account closed due to administrative policy violation or security review.'
       );
+    } else if (next.type === 'balance') {
+      setBalanceMode('set');
+      setBalanceDraft(String(target.liveBalance));
+      setBalanceFeedback(null);
+      setBalanceSaving(false);
     }
     setControlModal(next);
   };
@@ -1524,15 +1669,31 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
     setControlModal(null);
   };
 
-  const handleVipToggleSave = (e: React.FormEvent) => {
+  const handleVipToggleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedModalUser) return;
-    onUpdateUser(selectedModalUser.id, (u) => ({
-      ...u,
-      vipIndicatorsEnabled: vipIndDraft,
-      vipMembersEnabled: vipMemDraft,
-    }));
-    setControlModal(null);
+    if (!selectedModalUser || vipSaving) return;
+    setVipSaving(true);
+    setVipFeedback(null);
+    try {
+      if (onSetUserVipIndicators) {
+        const res = await onSetUserVipIndicators(selectedModalUser, vipIndDraft);
+        setVipFeedback({ ok: res.ok, msg: res.message });
+      } else {
+        onUpdateUser(selectedModalUser.id, (u) => ({
+          ...u,
+          vipIndicatorsEnabled: vipIndDraft,
+          lastAdminVipUpdatedAtMs: Date.now(),
+        }));
+        setVipFeedback({
+          ok: true,
+          msg: isBn
+            ? 'VIP Indicators স্ট্যাটাস আপডেট হয়েছে।'
+            : 'VIP Indicators access updated.',
+        });
+      }
+    } finally {
+      setVipSaving(false);
+    }
   };
 
   const handleCloseToggle = (closeAccount: boolean) => {
@@ -1549,11 +1710,79 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
     setControlModal(null);
   };
 
+  const computedPreviewBalance = useMemo(() => {
+    if (!selectedModalUser) return 0;
+    const parsed = Number(balanceDraft);
+    const val = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    if (balanceMode === 'set') return Math.max(0, Math.min(100_000_000, Number(val.toFixed(2))));
+    if (balanceMode === 'add') {
+      return Math.max(
+        0,
+        Math.min(100_000_000, Number((selectedModalUser.liveBalance + val).toFixed(2)))
+      );
+    }
+    return Math.max(0, Number((selectedModalUser.liveBalance - val).toFixed(2)));
+  }, [selectedModalUser, balanceMode, balanceDraft]);
+
+  const handleBalanceSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedModalUser || balanceSaving) return;
+    const parsed = Number(balanceDraft);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setBalanceFeedback({
+        ok: false,
+        msg: isBn ? 'সঠিক ধনাত্মক সংখ্যা লিখুন।' : 'Please enter a valid non-negative amount.',
+      });
+      return;
+    }
+
+    const nextLiveBalance = computedPreviewBalance;
+    setBalanceSaving(true);
+    setBalanceFeedback(null);
+    try {
+      if (onSetUserLiveBalance) {
+        const res = await onSetUserLiveBalance(selectedModalUser, nextLiveBalance);
+        if (!res.ok) {
+          setBalanceFeedback({ ok: false, msg: res.message });
+          setBalanceSaving(false);
+          return;
+        }
+        setBalanceFeedback({ ok: true, msg: res.message });
+        window.setTimeout(() => {
+          setControlModal(null);
+          setBalanceSaving(false);
+        }, 420);
+      } else {
+        onUpdateUser(selectedModalUser.id, (u) => ({
+          ...u,
+          liveBalance: nextLiveBalance,
+          lastAdminBalanceSetAtMs: Date.now(),
+        }));
+        setControlModal(null);
+        setBalanceSaving(false);
+      }
+    } catch {
+      setBalanceFeedback({
+        ok: false,
+        msg: isBn ? 'ব্যালেন্স আপডেট করা যায়নি।' : 'Could not update balance. Please try again.',
+      });
+      setBalanceSaving(false);
+    }
+  };
+
+  const handleCloudConnectClick = async () => {
+    if (!onConnectCloudAdmin || connectingCloud) return;
+    setConnectingCloud(true);
+    try {
+      await onConnectCloudAdmin();
+    } finally {
+      setConnectingCloud(false);
+    }
+  };
+
   const totalUsersCount = managedUsers.length;
   const onlineUsersCount = managedUsers.filter((u) => u.isOnline && !u.isClosed).length;
-  const vipEnabledCount = managedUsers.filter(
-    (u) => u.vipIndicatorsEnabled || u.vipMembersEnabled
-  ).length;
+  const vipEnabledCount = managedUsers.filter((u) => u.vipIndicatorsEnabled).length;
   const lockedUsersCount = managedUsers.filter(
     (u) => u.lockState?.locked && (u.lockState.unlockAtMs === null || utcNowMs < u.lockState.unlockAtMs)
   ).length;
@@ -1566,7 +1795,7 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
         u.lockState?.locked && (u.lockState.unlockAtMs === null || utcNowMs < u.lockState.unlockAtMs)
       );
       if (statusFilter === 'online' && (!u.isOnline || u.isClosed)) return false;
-      if (statusFilter === 'vip' && !u.vipIndicatorsEnabled && !u.vipMembersEnabled) return false;
+      if (statusFilter === 'vip' && !u.vipIndicatorsEnabled) return false;
       if (statusFilter === 'locked' && !isUserLocked) return false;
       if (statusFilter === 'closed' && !u.isClosed) return false;
 
@@ -1694,6 +1923,38 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                   className="w-[15px] h-[15px] object-contain shrink-0"
                 />
                 <span>{isBn ? 'ভিআইপি মেম্বারস' : 'VIP Members'}</span>
+              </button>
+            )}
+
+            {!isCloudAdminConnected && onConnectCloudAdmin && (
+              <button
+                type="button"
+                disabled={connectingCloud}
+                onClick={() => void handleCloudConnectClick()}
+                className="h-[38px] px-3.5 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] disabled:opacity-60 text-white text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+              >
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {connectingCloud
+                    ? isBn
+                      ? 'যুক্ত হচ্ছে...'
+                      : 'Connecting...'
+                    : isBn
+                    ? 'Google অ্যাডমিন কানেক্ট'
+                    : 'Connect Google Admin'}
+                </span>
+              </button>
+            )}
+
+            {cloudAuthEmail && onSwitchGoogleAccount && (
+              <button
+                type="button"
+                onClick={() => void onSwitchGoogleAccount()}
+                title={cloudAuthEmail}
+                className="h-[38px] px-3 rounded-[6px] bg-[#211836] hover:bg-[#2C2047] border border-[#6E34BC]/70 text-[#D8B8FF] text-[11.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span>{isBn ? 'জিমেইল পরিবর্তন' : 'Switch Gmail'}</span>
               </button>
             )}
 
@@ -2047,6 +2308,164 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
             </div>
           </div>
         </div>
+
+        {/* SUPER ADMIN ONLY: Delegated Sub-Admin Permissions Manager */}
+        {isSuperAdmin && (
+          <div className="bg-[#212636] border border-[#6E34BC]/60 rounded-[8px] p-5 sm:p-6 flex flex-col gap-4 shadow-[0_8px_28px_rgba(0,0,0,0.25)]">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-3.5">
+                <div className="w-[46px] h-[46px] rounded-[10px] bg-[#211836] border border-[#8F4DFF] flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-5 h-5 text-[#D8B8FF]" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-[16px] font-extrabold text-white">
+                      {isBn ? 'অ্যাডমিন পারমিশন (Sub-Admin Gmail)' : 'Admin Permissions (Sub-Admin Access)'}
+                    </h3>
+                    <span className="px-2 py-[2px] rounded-[4px] bg-[#8F4DFF]/20 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10px] font-extrabold uppercase">
+                      {isBn ? 'শুধুমাত্র মেইন মালিক' : 'Super Admin Only'}
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-[#9BA3BC] mt-1">
+                    {isBn
+                      ? 'এখানে যেসব Gmail অ্যাড করবেন, শুধুমাত্র তারাই ওই Gmail দিয়ে Google লগইন করে VIP ACCESS ও ইউজার কন্ট্রোল ব্যবহার করতে পারবে।'
+                      : 'Only the Gmail addresses added here can sign in with Google and access VIP ACCESS user controls from any device.'}
+                  </p>
+                </div>
+              </div>
+              <div className="px-3 py-1.5 rounded-[5px] bg-[#141824] border border-[#0FAF59]/45 text-[#2CE07F] text-[11px] font-bold">
+                {isBn ? 'মেইন মালিক: ' : 'Main Owner: '}
+                <span className="font-mono-num">{superAdminEmail}</span>
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleAddAdminSubmit}
+              className="grid grid-cols-1 md:grid-cols-[1.4fr_1fr_auto] gap-2.5"
+            >
+              <input
+                type="email"
+                required
+                value={adminEmailInput}
+                onChange={(e) => {
+                  setAdminEmailInput(e.target.value);
+                  setAdminPermFeedback(null);
+                }}
+                placeholder={isBn ? 'নতুন অ্যাডমিনের Gmail লিখুন (যেমন: helper@gmail.com)' : 'Enter Gmail address (e.g. helper@gmail.com)'}
+                className="h-[40px] px-3 rounded-[6px] bg-[#141824] border border-[#2E354B] focus:border-[#8F4DFF] outline-none text-[13px] text-white placeholder-[#68718C]"
+              />
+              <input
+                type="text"
+                maxLength={60}
+                value={adminLabelInput}
+                onChange={(e) => setAdminLabelInput(e.target.value)}
+                placeholder={isBn ? 'নাম / পরিচয় (ঐচ্ছিক)' : 'Name / Label (optional)'}
+                className="h-[40px] px-3 rounded-[6px] bg-[#141824] border border-[#2E354B] focus:border-[#8F4DFF] outline-none text-[13px] text-white placeholder-[#68718C]"
+              />
+              <button
+                type="submit"
+                disabled={adminSaving}
+                className="h-[40px] px-5 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-60 text-white text-[12.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <UserPlus className="w-4 h-4 shrink-0" />
+                <span>
+                  {adminSaving
+                    ? isBn
+                      ? 'যোগ হচ্ছে...'
+                      : 'Adding...'
+                    : isBn
+                    ? 'অ্যাডমিন যোগ করুন'
+                    : 'Add Admin'}
+                </span>
+              </button>
+            </form>
+
+            {adminPermFeedback && (
+              <div
+                className={`px-3 py-2 rounded-[6px] border text-[12px] font-semibold ${
+                  adminPermFeedback.ok
+                    ? 'bg-[#0FAF59]/12 border-[#0FAF59]/40 text-[#2CE07F]'
+                    : 'bg-[#DE4A3F]/15 border-[#EC5543]/45 text-[#FF8C82]'
+                }`}
+              >
+                {adminPermFeedback.msg}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2">
+              <div className="text-[11px] font-bold text-[#8E96B0] uppercase tracking-[0.04em]">
+                {isBn
+                  ? `অনুমোদিত সাব-অ্যাডমিন লিস্ট (${vipAdminsList.length})`
+                  : `Authorized Sub-Admins (${vipAdminsList.length})`}
+              </div>
+
+              {vipAdminsList.length === 0 ? (
+                <div className="px-4 py-3.5 rounded-[6px] bg-[#141824] border border-[#2B3246] text-[12px] text-[#7D859F]">
+                  {isBn
+                    ? 'এখনো কোনো সাব-অ্যাডমিন যোগ করা হয়নি। শুধুমাত্র মেইন মালিকের Gmail অ্যাডমিন প্যানেল ব্যবহার করতে পারবে।'
+                    : 'No sub-admins added yet. Only the Main Owner Gmail can access the Admin Panel.'}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {vipAdminsList.map((adm) => (
+                    <div
+                      key={adm.email}
+                      className="px-3.5 py-2.5 rounded-[6px] bg-[#141824] border border-[#2B3246] flex flex-wrap items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0 flex items-center gap-2.5">
+                        <span className="w-7 h-7 rounded-[6px] bg-[#211836] border border-[#6E34BC]/70 flex items-center justify-center shrink-0">
+                          <Mail className="w-3.5 h-3.5 text-[#D8B8FF]" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-bold text-white truncate">
+                            {adm.email}
+                          </div>
+                          <div className="text-[11px] text-[#8E96B0] truncate">
+                            {adm.label || (isBn ? 'অনুমোদিত সাব-অ্যাডমিন' : 'Authorized Sub-Admin')}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={adminRemovingEmail === adm.email}
+                        onClick={() => void handleRemoveAdminClick(adm.email)}
+                        className="h-[32px] px-3 rounded-[5px] bg-[#2E181B] hover:bg-[#3C1E22] disabled:opacity-60 border border-[#EC5543]/55 text-[#FF8C82] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>
+                          {adminRemovingEmail === adm.email
+                            ? '...'
+                            : isBn
+                            ? 'রিমুভ'
+                            : 'Remove'}
+                        </span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Non-super-admin subtle role badge when signed in as delegated Sub-Admin */}
+        {isCloudAdminConnected && !isSuperAdmin && cloudAuthEmail && (
+          <div className="px-4 py-3 rounded-[8px] bg-[#211836]/70 border border-[#6E34BC]/50 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#D8B8FF]">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span className="font-semibold">
+                {isBn
+                  ? `আপনি অনুমোদিত সাব-অ্যাডমিন (${cloudAuthEmail}) হিসেবে যুক্ত আছেন।`
+                  : `Signed in as authorized Sub-Admin (${cloudAuthEmail}).`}
+              </span>
+            </div>
+            <span className="text-[11px] text-[#9BA3BC]">
+              {isBn
+                ? 'অ্যাডমিন পারমিশন শুধুমাত্র মেইন মালিক পরিবর্তন করতে পারবেন।'
+                : 'Only the Main Owner can manage admin permissions.'}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* ====================================================================
@@ -2078,6 +2497,42 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                           {totalUsersCount} {isBn ? 'ইউজার' : 'Total'} • {onlineUsersCount}{' '}
                           {isBn ? 'অনলাইন' : 'Online'}
                         </span>
+                        {onConnectCloudAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCloudConnectClick()}
+                            disabled={connectingCloud}
+                            className={`px-2 py-[2px] rounded-[4px] border text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                              isCloudAdminConnected
+                                ? 'bg-[#0FAF59]/15 border-[#0FAF59]/45 text-[#2CE07F]'
+                                : 'bg-[#F5A623]/15 hover:bg-[#F5A623]/25 border-[#F5A623]/45 text-[#FFC470]'
+                            }`}
+                            title={
+                              isCloudAdminConnected
+                                ? `Cloud Admin Connected (${cloudAuthEmail || 'Verified'})`
+                                : 'Connect Google Admin for cross-device live balance sync'
+                            }
+                          >
+                            {isCloudAdminConnected ? (
+                              <Cloud className="w-3 h-3 shrink-0" />
+                            ) : (
+                              <CloudOff className="w-3 h-3 shrink-0" />
+                            )}
+                            <span>
+                              {connectingCloud
+                                ? isBn
+                                  ? 'কানেক্ট হচ্ছে...'
+                                  : 'Connecting...'
+                                : isCloudAdminConnected
+                                ? isBn
+                                  ? 'ক্লাউড সিঙ্ক অন'
+                                  : 'Cloud Sync ON'
+                                : isBn
+                                ? 'ক্লাউড সিঙ্ক কানেক্ট'
+                                : 'Connect Cloud Sync'}
+                            </span>
+                          </button>
+                        )}
                       </div>
                       <p className="text-[11.5px] text-[#8E96B0] truncate">
                         {isBn
@@ -2275,6 +2730,12 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                                     CURRENT
                                   </span>
                                 )}
+                                {user.isCloudSynced && (
+                                  <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0FAF59]/18 border border-[#0FAF59]/45 text-[#2CE07F] text-[9.5px] font-extrabold uppercase inline-flex items-center gap-0.5">
+                                    <Cloud className="w-2.5 h-2.5" />
+                                    <span>CLOUD</span>
+                                  </span>
+                                )}
                                 {isLocked && (
                                   <span className="px-1.5 py-[1px] rounded-[3px] bg-[#FF8A00]/18 border border-[#FF8A00]/45 text-[#FFC470] text-[9.5px] font-extrabold">
                                     LOCKED
@@ -2367,7 +2828,7 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                               </span>
                             </button>
 
-                            {/* Button 3: VIP Indicators & Members Toggle */}
+                            {/* Button 3: VIP Indicators Access Toggle */}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -2409,7 +2870,20 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                               </span>
                             </button>
 
-                            {/* Button 5 (+): Toggle Full Details */}
+                            {/* Button 5: Balance (Edit & Save Live Balance) */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openControlModal({ type: 'balance', userId: user.id });
+                              }}
+                              className="h-[32px] px-2.5 rounded-[5px] bg-[#122B20] hover:bg-[#173A2B] border border-[#0FAF59]/60 text-[#2CE07F] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Wallet className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isBn ? 'ব্যালেন্স' : 'Balance'}</span>
+                            </button>
+
+                            {/* Expand Toggle: Full Details */}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -2448,15 +2922,6 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                                 }`}
                               >
                                 VIP Indicators: {user.vipIndicatorsEnabled ? 'ON' : 'OFF'}
-                              </span>
-                              <span
-                                className={`px-2 py-1 rounded-[4px] text-[10.5px] font-extrabold border ${
-                                  user.vipMembersEnabled
-                                    ? 'bg-[#8F4DFF]/20 border-[#A36BFF]/45 text-[#D8B8FF]'
-                                    : 'bg-[#1E2333] border-[#2E354B] text-[#7D859F]'
-                                }`}
-                              >
-                                VIP Members: {user.vipMembersEnabled ? 'ON' : 'OFF'}
                               </span>
                               {isLocked && (
                                 <span className="px-2 py-1 rounded-[4px] bg-[#FF8A00]/18 border border-[#FF8A00]/45 text-[#FFC470] text-[10.5px] font-bold font-mono-num">
@@ -2588,8 +3053,12 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                         : 'Account Lock Control'
                       : controlModal.type === 'vip'
                       ? isBn
-                        ? 'ভিআইপি ইন্ডিকেটর ও মেম্বারস কন্ট্রোল'
-                        : 'VIP Indicators & Members Access'
+                        ? 'ভিআইপি ইন্ডিকেটর এক্সেস কন্ট্রোল'
+                        : 'VIP Indicators Access'
+                      : controlModal.type === 'balance'
+                      ? isBn
+                        ? 'লাইভ ব্যালেন্স কন্ট্রোল'
+                        : 'Edit Live Balance'
                       : isBn
                       ? 'অ্যাকাউন্ট ক্লোজ / রিঅ্যাক্টিভ'
                       : 'Close / Reactivate Account'}
@@ -2889,19 +3358,68 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                 </form>
               )}
 
-              {/* MODAL 3: VIP INDICATORS & VIP MEMBERS ACCESS TOGGLE (PER-USER ONLY) */}
+              {/* MODAL 3: VIP INDICATORS ACCESS TOGGLE (PER-USER ONLY, NO LICENSE REQUIRED WHEN ON) */}
               {controlModal.type === 'vip' && (
                 <form onSubmit={handleVipToggleSave} className="p-5 flex flex-col gap-4">
                   <p className="text-[12px] text-[#9BA3BC] leading-relaxed">
-                    Toggle VIP Indicators and VIP Members access exclusively for{' '}
-                    <strong className="text-white">{selectedModalUser.nickname}</strong>. Other
-                    users will not be affected.
+                    {isBn ? (
+                      <>
+                        শুধুমাত্র <strong className="text-white">{selectedModalUser.nickname}</strong>-এর
+                        জন্য VIP Indicators এক্সেস চালু বা বন্ধ করুন। ON করলে কোনো লাইসেন্স ছাড়াই
+                        ইউজার সাথে সাথে VIP Indicators ব্যবহার করতে পারবে।
+                      </>
+                    ) : (
+                      <>
+                        Turn VIP Indicators access ON or OFF exclusively for{' '}
+                        <strong className="text-white">{selectedModalUser.nickname}</strong>. When
+                        turned ON, the user gets instant access without needing a license key.
+                      </>
+                    )}
                   </p>
 
-                  {/* Switch 1: VIP Indicators */}
+                  {/* Cloud Sync Status */}
+                  <div
+                    className={`px-3 py-2.5 rounded-[6px] border flex items-center justify-between gap-2 text-[11px] ${
+                      isCloudAdminConnected
+                        ? 'bg-[#0FAF59]/10 border-[#0FAF59]/35 text-[#2CE07F]'
+                        : 'bg-[#F5A623]/10 border-[#F5A623]/35 text-[#FFC470]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isCloudAdminConnected ? (
+                        <Cloud className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <CloudOff className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="font-semibold leading-snug">
+                        {isCloudAdminConnected
+                          ? isBn
+                            ? 'ক্লাউড সিঙ্ক চালু — অন্য ডিভাইস/IP-তেও সাথে সাথে ON/OFF হবে।'
+                            : 'Cloud Sync active — updates immediately across devices & IPs.'
+                          : isBn
+                          ? 'অন্য ডিভাইস/IP-তে পাঠাতে Google Admin কানেক্ট করুন (লোকাল সেশনে সাথে সাথে কাজ করবে)।'
+                          : 'Connect Google Admin to sync across devices & IPs (updates local session instantly).'}
+                      </span>
+                    </div>
+                    {!isCloudAdminConnected && onConnectCloudAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCloudConnectClick()}
+                        disabled={connectingCloud}
+                        className="shrink-0 px-2.5 py-1 rounded-[4px] bg-[#F5A623] hover:bg-[#FFB53D] text-[#151824] font-extrabold text-[10.5px] cursor-pointer"
+                      >
+                        {connectingCloud ? '...' : isBn ? 'কানেক্ট' : 'Connect'}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Single Switch: VIP Indicators */}
                   <button
                     type="button"
-                    onClick={() => setVipIndDraft((v) => !v)}
+                    onClick={() => {
+                      setVipIndDraft((v) => !v);
+                      setVipFeedback(null);
+                    }}
                     className="w-full p-3.5 rounded-[7px] bg-[#141824] border border-[#2E354B] hover:border-[#495374] flex items-center justify-between gap-3 cursor-pointer"
                   >
                     <div className="flex items-center gap-3 text-left">
@@ -2913,7 +3431,9 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                       <div>
                         <div className="text-[13px] font-bold text-white">VIP Indicators</div>
                         <div className="text-[11px] text-[#8E96B0]">
-                          Allow candlestick signal indicator & panel access
+                          {isBn
+                            ? 'ক্যান্ডেলস্টিক সিগন্যাল ইন্ডিকেটর ও প্যানেল এক্সেস'
+                            : 'Allow candlestick signal indicator & panel access'}
                         </div>
                       </div>
                     </div>
@@ -2928,55 +3448,53 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                     </span>
                   </button>
 
-                  {/* Switch 2: VIP Members */}
-                  <button
-                    type="button"
-                    onClick={() => setVipMemDraft((v) => !v)}
-                    className="w-full p-3.5 rounded-[7px] bg-[#141824] border border-[#2E354B] hover:border-[#495374] flex items-center justify-between gap-3 cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 text-left">
-                      <img
-                        src="/assets/icons/icon_live_vip.png"
-                        alt="VIP Members"
-                        className="w-5 h-5 object-contain"
-                      />
-                      <div>
-                        <div className="text-[13px] font-bold text-white">VIP Members</div>
-                        <div className="text-[11px] text-[#8E96B0]">
-                          Allow VIP Membership & leaderboard controls access
-                        </div>
-                      </div>
-                    </div>
-                    <span
-                      className={`px-3 py-1 rounded-[5px] text-[11px] font-extrabold ${
-                        vipMemDraft
-                          ? 'bg-[#8F4DFF] text-white'
-                          : 'bg-[#2B3040] text-[#8E96B0]'
+                  {vipFeedback && (
+                    <div
+                      className={`px-3 py-2 rounded-[6px] border text-[11.5px] font-semibold ${
+                        vipFeedback.ok
+                          ? 'bg-[#0FAF59]/12 border-[#0FAF59]/40 text-[#2CE07F]'
+                          : 'bg-[#DE4A3F]/15 border-[#EC5543]/45 text-[#FF8C82]'
                       }`}
                     >
-                      {vipMemDraft ? 'ON' : 'OFF'}
-                    </span>
-                  </button>
+                      {vipFeedback.msg}
+                    </div>
+                  )}
 
                   <div className="flex items-center gap-2 pt-1">
                     <button
                       type="button"
                       onClick={() => {
-                        const bothOn = vipIndDraft && vipMemDraft;
-                        setVipIndDraft(!bothOn);
-                        setVipMemDraft(!bothOn);
+                        setVipIndDraft((v) => !v);
+                        setVipFeedback(null);
                       }}
                       className="h-[38px] px-3.5 rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] text-[#D6DBE8] text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Power className="w-3.5 h-3.5" />
-                      <span>{vipIndDraft && vipMemDraft ? 'Turn Both OFF' : 'Turn Both ON'}</span>
+                      <span>
+                        {vipIndDraft
+                          ? isBn
+                            ? 'বন্ধ করুন (OFF)'
+                            : 'Turn OFF'
+                          : isBn
+                          ? 'চালু করুন (ON)'
+                          : 'Turn ON'}
+                      </span>
                     </button>
                     <button
                       type="submit"
-                      className="flex-1 h-[38px] px-4 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                      disabled={vipSaving}
+                      className="flex-1 h-[38px] px-4 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-60 text-white text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <Check className="w-4 h-4" />
-                      <span>Save User VIP Status</span>
+                      <span>
+                        {vipSaving
+                          ? isBn
+                            ? 'সেভ হচ্ছে...'
+                            : 'Saving...'
+                          : isBn
+                          ? 'VIP Indicators সেভ করুন'
+                          : 'Save VIP Indicators'}
+                      </span>
                     </button>
                   </div>
                 </form>
@@ -3051,6 +3569,220 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* MODAL 5: EDIT LIVE BALANCE */}
+              {controlModal.type === 'balance' && (() => {
+                const modalCurSymbol =
+                  getCurrencyConfig(selectedModalUser.currency as CurrencyCode).symbol || '$';
+                const fmtMoney = (n: number) =>
+                  `${modalCurSymbol}${n.toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}`;
+                return (
+                  <form onSubmit={handleBalanceSubmit} className="p-5 flex flex-col gap-4">
+                    {/* Current & New Preview Row */}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="p-3 rounded-[6px] bg-[#141824] border border-[#2C3348]">
+                        <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                          {isBn ? 'বর্তমান লাইভ ব্যালেন্স' : 'Current Live Balance'}
+                        </div>
+                        <div className="text-[16px] font-extrabold font-mono-num text-white mt-0.5">
+                          {fmtMoney(selectedModalUser.liveBalance)}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-[6px] bg-[#0FAF59]/10 border border-[#0FAF59]/40">
+                        <div className="text-[10px] font-bold text-[#2CE07F] uppercase">
+                          {isBn ? 'নতুন লাইভ ব্যালেন্স' : 'New Live Balance'}
+                        </div>
+                        <div className="text-[16px] font-extrabold font-mono-num text-[#2CE07F] mt-0.5">
+                          {fmtMoney(computedPreviewBalance)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Cloud Sync Status */}
+                    <div
+                      className={`px-3 py-2.5 rounded-[6px] border flex items-center justify-between gap-2 text-[11px] ${
+                        isCloudAdminConnected
+                          ? 'bg-[#0FAF59]/10 border-[#0FAF59]/35 text-[#2CE07F]'
+                          : 'bg-[#F5A623]/10 border-[#F5A623]/35 text-[#FFC470]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {isCloudAdminConnected ? (
+                          <Cloud className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <CloudOff className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="font-semibold leading-snug">
+                          {isCloudAdminConnected
+                            ? isBn
+                              ? 'ক্লাউড সিঙ্ক চালু — অন্য ডিভাইস বা IP-তেও ইনস্ট্যান্ট আপডেট হবে।'
+                              : 'Cloud Sync active — updates immediately across devices & IPs.'
+                            : isBn
+                            ? 'অন্য ডিভাইস/IP-তে পাঠাতে Google Admin কানেক্ট করুন (লোকাল সেশনে সাথে সাথে কাজ করবে)।'
+                            : 'Connect Google Admin to sync across devices & IPs (updates local session instantly).'}
+                        </span>
+                      </div>
+                      {!isCloudAdminConnected && onConnectCloudAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCloudConnectClick()}
+                          disabled={connectingCloud}
+                          className="shrink-0 px-2.5 py-1 rounded-[4px] bg-[#F5A623] hover:bg-[#FFB53D] text-[#151824] font-extrabold text-[10.5px] cursor-pointer"
+                        >
+                          {connectingCloud
+                            ? '...'
+                            : isBn
+                            ? 'কানেক্ট'
+                            : 'Connect'}
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Mode Switch: Set / Add / Subtract */}
+                    <div className="grid grid-cols-3 gap-1.5 bg-[#141824] p-1 rounded-[6px] border border-[#2C3348]">
+                      {(
+                        [
+                          ['set', isBn ? 'সেট করুন' : 'Set Exact'],
+                          ['add', isBn ? 'যোগ (+)' : 'Add (+)'],
+                          ['sub', isBn ? 'বিয়োগ (-)' : 'Subtract (-)'],
+                        ] as const
+                      ).map(([modeKey, label]) => (
+                        <button
+                          key={modeKey}
+                          type="button"
+                          onClick={() => {
+                            setBalanceMode(modeKey);
+                            setBalanceFeedback(null);
+                            if (modeKey === 'set') {
+                              setBalanceDraft(String(selectedModalUser.liveBalance));
+                            } else {
+                              setBalanceDraft('500');
+                            }
+                          }}
+                          className={`h-[32px] rounded-[4px] text-[11.5px] font-bold cursor-pointer transition-colors ${
+                            balanceMode === modeKey
+                              ? 'bg-[#0FAF59] text-white'
+                              : 'text-[#9BA3BC] hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Numeric Input */}
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#9BA3BC] mb-1">
+                        {balanceMode === 'set'
+                          ? isBn
+                            ? `লাইভ ব্যালেন্স অ্যামাউন্ট (${selectedModalUser.currency})`
+                            : `New Live Balance Amount (${selectedModalUser.currency})`
+                          : balanceMode === 'add'
+                          ? isBn
+                            ? `কত যোগ করবেন (${selectedModalUser.currency})`
+                            : `Amount to Add (${selectedModalUser.currency})`
+                          : isBn
+                          ? `কত বিয়োগ করবেন (${selectedModalUser.currency})`
+                          : `Amount to Subtract (${selectedModalUser.currency})`}
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[14px] font-extrabold text-[#2CE07F]">
+                          {modalCurSymbol}
+                        </span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="100000000"
+                          value={balanceDraft}
+                          onChange={(e) => {
+                            setBalanceDraft(e.target.value);
+                            setBalanceFeedback(null);
+                          }}
+                          placeholder="500.00"
+                          className="w-full h-[42px] pl-8 pr-3.5 rounded-[5px] bg-[#141824] border border-[#323A52] focus:border-[#0FAF59] text-[15px] font-extrabold font-mono-num text-white focus:outline-none"
+                          required
+                          autoFocus
+                        />
+                      </div>
+
+                      {/* Quick Presets */}
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {[0, 100, 500, 1000, 5000, 10000].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => {
+                              setBalanceDraft(String(preset));
+                              setBalanceFeedback(null);
+                            }}
+                            className={`px-2.5 py-1 rounded-[4px] border text-[11px] font-mono-num font-bold cursor-pointer transition-colors ${
+                              Number(balanceDraft) === preset
+                                ? 'bg-[#0FAF59]/20 border-[#0FAF59] text-[#2CE07F]'
+                                : 'bg-[#141824] border-[#2E354B] text-[#AEB6CC] hover:text-white'
+                            }`}
+                          >
+                            {modalCurSymbol}
+                            {preset.toLocaleString('en-US')}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {balanceFeedback && (
+                      <div
+                        className={`px-3 py-2 rounded-[5px] border text-[11.5px] font-bold flex items-center gap-2 ${
+                          balanceFeedback.ok
+                            ? 'bg-[#0FAF59]/15 border-[#0FAF59]/45 text-[#2CE07F]'
+                            : 'bg-[#DE4A3F]/15 border-[#EC5543]/45 text-[#FF8C82]'
+                        }`}
+                      >
+                        {balanceFeedback.ok ? (
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>{balanceFeedback.msg}</span>
+                      </div>
+                    )}
+
+                    <div className="text-[11px] text-[#8E96B0] leading-snug">
+                      {isBn
+                        ? 'সেভ করলেই এই ব্যালেন্স ইউজারের লাইভ অ্যাকাউন্টে যোগ হবে। ওই ব্যালেন্স দিয়ে করা প্রতিটি ট্রেড লিডারবোর্ড, ট্রেড হিস্ট্রি এবং অ্যানালিটিক পেজে রিয়েল ট্রেডের মতো দেখাবে।'
+                        : 'Once saved, this balance immediately appears in the user’s Live account. Trades placed with it show in Leaderboard, Trade History, and Analytics like real trades.'}
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setControlModal(null)}
+                        className="h-[38px] px-4 rounded-[6px] bg-[#2B3040] hover:bg-[#353C54] text-[#D6DBE8] text-[12.5px] font-bold cursor-pointer"
+                      >
+                        {isBn ? 'বাতিল' : 'Cancel'}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={balanceSaving}
+                        className="flex-1 h-[38px] px-4 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-60 text-white text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Wallet className="w-4 h-4" />
+                        <span>
+                          {balanceSaving
+                            ? isBn
+                              ? 'সেভ হচ্ছে...'
+                              : 'Saving...'
+                            : isBn
+                            ? 'ব্যালেন্স সেভ করুন'
+                            : 'Save Balance'}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                );
+              })()}
             </motion.div>
           </div>
         )}

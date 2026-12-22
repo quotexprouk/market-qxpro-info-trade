@@ -26,6 +26,51 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isValidEmailId(emailId) {
+      return emailId is string
+        && emailId.size() >= 5
+        && emailId.size() <= 160
+        && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,12}$');
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'cr24.7.support@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (
+        isVerifiedUser() && (
+          (request.auth.token.email is string &&
+            exists(/databases/$(database)/documents/vipAdmins/$(request.auth.token.email.lower()))) ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        )
+      );
+    }
+
+    function isValidVipAdmin(data, adminEmail) {
+      return data.keys().hasAll([
+        'email',
+        'label',
+        'addedByEmail',
+        'addedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'email',
+        'label',
+        'addedByEmail',
+        'addedAt'
+      ]) &&
+      isValidEmailId(data.email) &&
+      data.email == adminEmail &&
+      data.label is string &&
+      data.label.size() <= 60 &&
+      isValidEmailId(data.addedByEmail) &&
+      data.addedByEmail == request.auth.token.email.lower() &&
+      data.addedAt is timestamp;
+    }
+
     function isValidLeaderboardEntry(data) {
       return data.keys().hasAll([
         'ownerUid',
@@ -80,6 +125,141 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidWalletAccount(data, accountUid) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'accountUid',
+        'nickname',
+        'country',
+        'currency',
+        'liveBalance',
+        'demoBalance',
+        'isOnline',
+        'lastAdminBalanceSetAtMs',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'accountUid',
+        'nickname',
+        'country',
+        'currency',
+        'liveBalance',
+        'demoBalance',
+        'isOnline',
+        'lastAdminBalanceSetAtMs',
+        'vipIndicatorsGranted',
+        'lastAdminVipUpdatedAtMs',
+        'adminReminderJson',
+        'lastAdminMessageAtMs',
+        'adminLockJson',
+        'lastAdminLockUpdatedAtMs',
+        'adminIsClosed',
+        'adminClosedReason',
+        'lastAdminCloseUpdatedAtMs',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      isValidId(data.accountUid) &&
+      data.accountUid == accountUid &&
+      data.accountUid.size() <= 32 &&
+      data.nickname is string &&
+      data.nickname.size() >= 1 &&
+      data.nickname.size() <= 48 &&
+      data.country is string &&
+      data.country.size() >= 2 &&
+      data.country.size() <= 40 &&
+      data.currency is string &&
+      data.currency.size() >= 2 &&
+      data.currency.size() <= 8 &&
+      data.currency.matches('^[A-Z]{2,8}$') &&
+      (data.liveBalance is int || data.liveBalance is float) &&
+      data.liveBalance >= 0 &&
+      data.liveBalance <= 100000000 &&
+      (data.demoBalance is int || data.demoBalance is float) &&
+      data.demoBalance >= 0 &&
+      data.demoBalance <= 100000000 &&
+      data.isOnline is bool &&
+      (data.lastAdminBalanceSetAtMs is int || data.lastAdminBalanceSetAtMs is float) &&
+      data.lastAdminBalanceSetAtMs >= 0 &&
+      (!('vipIndicatorsGranted' in data) || data.vipIndicatorsGranted is bool) &&
+      (!('lastAdminVipUpdatedAtMs' in data) || ((data.lastAdminVipUpdatedAtMs is int || data.lastAdminVipUpdatedAtMs is float) && data.lastAdminVipUpdatedAtMs >= 0)) &&
+      (!('adminReminderJson' in data) || (data.adminReminderJson is string && data.adminReminderJson.size() <= 4000)) &&
+      (!('lastAdminMessageAtMs' in data) || ((data.lastAdminMessageAtMs is int || data.lastAdminMessageAtMs is float) && data.lastAdminMessageAtMs >= 0)) &&
+      (!('adminLockJson' in data) || (data.adminLockJson is string && data.adminLockJson.size() <= 1500)) &&
+      (!('lastAdminLockUpdatedAtMs' in data) || ((data.lastAdminLockUpdatedAtMs is int || data.lastAdminLockUpdatedAtMs is float) && data.lastAdminLockUpdatedAtMs >= 0)) &&
+      (!('adminIsClosed' in data) || data.adminIsClosed is bool) &&
+      (!('adminClosedReason' in data) || (data.adminClosedReason is string && data.adminClosedReason.size() <= 500)) &&
+      (!('lastAdminCloseUpdatedAtMs' in data) || ((data.lastAdminCloseUpdatedAtMs is int || data.lastAdminCloseUpdatedAtMs is float) && data.lastAdminCloseUpdatedAtMs >= 0)) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, ownerUid) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'accountUid',
+        'email',
+        'nickname',
+        'country',
+        'currency',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'accountUid',
+        'email',
+        'nickname',
+        'country',
+        'currency',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      data.ownerUid == ownerUid &&
+      isValidId(data.accountUid) &&
+      data.accountUid.size() <= 32 &&
+      data.email is string &&
+      data.email.size() >= 3 &&
+      data.email.size() <= 160 &&
+      data.nickname is string &&
+      data.nickname.size() >= 1 &&
+      data.nickname.size() <= 48 &&
+      data.country is string &&
+      data.country.size() >= 2 &&
+      data.country.size() <= 40 &&
+      data.currency is string &&
+      data.currency.size() >= 2 &&
+      data.currency.size() <= 8 &&
+      data.currency.matches('^[A-Z]{2,8}$') &&
+      data.updatedAt is timestamp;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isVerifiedUser() && isValidId(adminUid) && adminUid == request.auth.uid;
+      allow list, create, update, delete: if false;
+    }
+
+    match /vipAdmins/{adminEmail} {
+      allow get: if isVerifiedUser()
+        && request.auth.token.email is string
+        && isValidEmailId(adminEmail)
+        && (isSuperAdmin() || request.auth.token.email.lower() == adminEmail);
+
+      allow list: if isSuperAdmin();
+
+      allow create: if isSuperAdmin()
+        && isValidEmailId(adminEmail)
+        && isValidVipAdmin(incoming(), adminEmail)
+        && incoming().addedAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidEmailId(adminEmail)
+        && isValidVipAdmin(incoming(), adminEmail)
+        && incoming().email == existing().email
+        && incoming().addedAt == request.time;
+
+      allow delete: if isSuperAdmin() && isValidEmailId(adminEmail);
+    }
+
     match /leaderboardEntries/{entryId} {
       allow get: if isValidId(entryId) && existing().isPublic == true;
       allow list: if existing().isPublic == true;
@@ -113,6 +293,119 @@ service cloud.firestore {
         && isValidId(entryId)
         && entryId == request.auth.uid
         && existing().ownerUid == request.auth.uid;
+    }
+
+    match /walletAccounts/{accountUid} {
+      allow get: if isVerifiedUser()
+        && isValidId(accountUid)
+        && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(accountUid)
+        && isValidWalletAccount(incoming(), accountUid)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            incoming().ownerUid == request.auth.uid &&
+            incoming().liveBalance == 0 &&
+            incoming().lastAdminBalanceSetAtMs == 0 &&
+            (!('vipIndicatorsGranted' in incoming()) || incoming().vipIndicatorsGranted == false) &&
+            (!('lastAdminVipUpdatedAtMs' in incoming()) || incoming().lastAdminVipUpdatedAtMs == 0) &&
+            (!('adminReminderJson' in incoming()) || incoming().adminReminderJson == '') &&
+            (!('lastAdminMessageAtMs' in incoming()) || incoming().lastAdminMessageAtMs == 0) &&
+            (!('adminLockJson' in incoming()) || incoming().adminLockJson == '') &&
+            (!('lastAdminLockUpdatedAtMs' in incoming()) || incoming().lastAdminLockUpdatedAtMs == 0) &&
+            (!('adminIsClosed' in incoming()) || incoming().adminIsClosed == false) &&
+            (!('adminClosedReason' in incoming()) || incoming().adminClosedReason == '') &&
+            (!('lastAdminCloseUpdatedAtMs' in incoming()) || incoming().lastAdminCloseUpdatedAtMs == 0)
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(accountUid)
+        && isValidWalletAccount(incoming(), accountUid)
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'liveBalance',
+            'lastAdminBalanceSetAtMs',
+            'vipIndicatorsGranted',
+            'lastAdminVipUpdatedAtMs',
+            'adminReminderJson',
+            'lastAdminMessageAtMs',
+            'adminLockJson',
+            'lastAdminLockUpdatedAtMs',
+            'adminIsClosed',
+            'adminClosedReason',
+            'lastAdminCloseUpdatedAtMs',
+            'nickname',
+            'country',
+            'currency',
+            'demoBalance',
+            'isOnline',
+            'updatedAt'
+          ])) ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().accountUid == existing().accountUid &&
+            incoming().lastAdminBalanceSetAtMs == existing().lastAdminBalanceSetAtMs &&
+            (
+              incoming().liveBalance <= existing().liveBalance ||
+              (existing().liveBalance > 0 && incoming().liveBalance <= existing().liveBalance * 2)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'nickname',
+              'country',
+              'currency',
+              'liveBalance',
+              'demoBalance',
+              'isOnline',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(accountUid);
+    }
+
+    match /userProfiles/{ownerUid} {
+      allow get: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && (ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid
+        && isValidUserProfile(incoming(), ownerUid)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && isValidUserProfile(incoming(), ownerUid)
+        && incoming().updatedAt == request.time
+        && incoming().ownerUid == existing().ownerUid
+        && (
+          ownerUid == request.auth.uid || isAdmin()
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'accountUid',
+          'email',
+          'nickname',
+          'country',
+          'currency',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && (ownerUid == request.auth.uid || isAdmin());
     }
   }
 }

@@ -268,5 +268,12 @@ export interface ManagedUserRecord {
   isClosed: boolean;
   closedReason: string;
   closedAtMs: number | null;
+  cloudOwnerUid?: string;
+  isCloudSynced?: boolean;
+  lastAdminBalanceSetAtMs?: number;
+  lastAdminVipUpdatedAtMs?: number;
+  lastAdminMessageAtMs?: number;
+  lastAdminLockUpdatedAtMs?: number;
+  lastAdminCloseUpdatedAtMs?: number;
 }
 

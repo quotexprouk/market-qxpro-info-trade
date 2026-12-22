@@ -32,7 +32,7 @@ export interface DemoIndicatorLicense {
 
 export interface VipIndicatorsSession {
   verified: true;
-  mode: 'permanent' | 'demo';
+  mode: 'permanent' | 'demo' | 'admin';
   licenseKey: string;
   email?: string;
   verifiedAt: number;
@@ -179,6 +179,15 @@ export function loadVipIndicatorsSession(nowMs = Date.now()): VipIndicatorsSessi
         verifiedAt: typeof parsed.verifiedAt === 'number' ? parsed.verifiedAt : nowMs,
         expiresAtMs: parsed.expiresAtMs,
         durationLabel: parsed.durationLabel,
+      };
+    }
+    if (parsed.mode === 'admin') {
+      return {
+        verified: true,
+        mode: 'admin',
+        licenseKey: parsed.licenseKey,
+        email: typeof parsed.email === 'string' ? parsed.email : undefined,
+        verifiedAt: typeof parsed.verifiedAt === 'number' ? parsed.verifiedAt : nowMs,
       };
     }
     // Existing saved permanent sessions keep working seamlessly

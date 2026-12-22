@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Globe,
   HelpCircle,
   Info,
   Lock,
@@ -56,6 +57,22 @@ export const SubNavHeader: React.FC<SubNavHeaderProps> = ({
     { id: 'analytics', label: 'Analytics' },
   ];
 
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileDropdownRef = useRef<HTMLDivElement>(null);
+  const activeTabObj = tabs.find((t) => t.id === activeTab) ?? tabs[0];
+  const otherTabs = tabs.filter((t) => t.id !== activeTab);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (mobileDropdownRef.current && !mobileDropdownRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [mobileMenuOpen]);
+
   const curCfg = getCurrencyConfig(accountCurrency);
   const formattedBal = `${liveBalance.toLocaleString('en-US', {
     minimumFractionDigits: 2,
@@ -63,9 +80,44 @@ export const SubNavHeader: React.FC<SubNavHeaderProps> = ({
   })}${currencySymbol}`;
 
   return (
-    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-4 border-b border-[#2A3042]">
-      {/* Left Pill Nav */}
-      <div className="inline-flex items-center bg-[#232838] rounded-[6px] p-1 overflow-x-auto no-scrollbar max-w-full">
+    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-4 md:border-b md:border-[#2A3042]">
+      {/* Mobile Collapsible Single-Button Dropdown (< md) matching IMG_0321 & IMG_0322 */}
+      <div className="relative md:hidden w-full" ref={mobileDropdownRef}>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen((v) => !v)}
+          aria-expanded={mobileMenuOpen}
+          className="w-full h-[50px] px-4 rounded-[6px] bg-[#464D62] hover:bg-[#4F576E] text-white text-[15.5px] font-bold flex items-center justify-between transition-colors cursor-pointer"
+        >
+          <span>{activeTabObj.label}</span>
+          {mobileMenuOpen ? (
+            <ChevronUp className="w-[18px] h-[18px] text-[#DCE2F0] stroke-[2.4] shrink-0" />
+          ) : (
+            <ChevronDown className="w-[18px] h-[18px] text-[#DCE2F0] stroke-[2.4] shrink-0" />
+          )}
+        </button>
+
+        {mobileMenuOpen && (
+          <div className="mt-2 w-full rounded-[6px] bg-[#2B3040] border border-[#363D52] overflow-hidden divide-y divide-[#363D52] shadow-[0_12px_28px_rgba(0,0,0,0.4)]">
+            {otherTabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onSelectTab(t.id);
+                }}
+                className="w-full h-[46px] px-4 text-left text-[15px] font-bold text-white hover:bg-[#353B4F] active:bg-[#3C4359] flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop/Tablet Horizontal Pill Nav (>= md) */}
+      <div className="hidden md:inline-flex items-center bg-[#232838] rounded-[6px] p-1 overflow-x-auto no-scrollbar max-w-full">
         {tabs.map((t) => {
           const active = t.id === activeTab;
           return (
@@ -85,9 +137,9 @@ export const SubNavHeader: React.FC<SubNavHeaderProps> = ({
         })}
       </div>
 
-      {/* Right Currency & Balance Summary */}
+      {/* Right Currency & Balance Summary (hidden on mobile per screenshot) */}
       {showRightBalances && (
-        <div className="flex flex-wrap items-center gap-5 sm:gap-7 shrink-0">
+        <div className="hidden md:flex flex-wrap items-center gap-5 sm:gap-7 shrink-0">
           <div>
             <div className="text-[10.5px] text-[#7D859F] mb-0.5">My current currency</div>
             <div className="flex items-center gap-2">
@@ -253,17 +305,17 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           onOpenExchangeCurrency={onOpenExchangeCurrency}
         />
 
-        {/* 4-Column Account Grid matching Screenshot 010422 */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1.05fr_1.05fr_1fr_0.95fr] gap-6 pt-5">
+        {/* 4-Column Account Grid (stacked cleanly on mobile matching IMG_0321-0323) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1.05fr_1.05fr_1fr_0.95fr] gap-6 pt-3 md:pt-5">
           {/* Column 1: Personal data */}
           <form
             onSubmit={handleSave}
-            className="xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-3.5"
+            className="xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-4 md:gap-3.5"
           >
-            <h3 className="text-[14px] font-bold text-white">Personal data:</h3>
+            <h3 className="text-[19px] md:text-[14px] font-bold text-white">Personal data:</h3>
 
-            {/* Avatar + Upload Profile Picture + Email + ID + Not verified */}
-            <div className="flex items-center gap-3.5 pb-1">
+            {/* Avatar + Upload Profile Picture + Email + ID + Status */}
+            <div className="flex items-center gap-4 md:gap-3.5 pb-1">
               <input
                 ref={avatarInputRef}
                 type="file"
@@ -282,34 +334,45 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   <img
                     src={draft.avatarUrl}
                     alt="Profile Avatar"
-                    className="w-[62px] h-[62px] rounded-full object-cover border-2 border-[#3E4661] group-hover:border-[#0095FF] transition-colors"
+                    className="w-[78px] h-[78px] md:w-[62px] md:h-[62px] rounded-full object-cover border-2 border-[#3E4661] group-hover:border-[#0095FF] transition-colors"
                   />
                 ) : (
                   <img
                     src="/assets/icons/acc_avatar.png"
                     alt="Profile Avatar"
-                    className="w-[62px] h-[64px] object-contain group-hover:opacity-85 transition-opacity"
+                    className="w-[78px] h-[80px] md:w-[62px] md:h-[64px] object-contain group-hover:opacity-85 transition-opacity"
                   />
                 )}
-                <span className="absolute -top-0.5 -right-0.5 w-[22px] h-[22px] rounded-full bg-[#2C3246] group-hover:bg-[#0095FF] border border-[#3E4661] group-hover:border-[#0095FF] flex items-center justify-center text-[#9EA6BE] group-hover:text-white transition-colors">
-                  <Camera className="w-3 h-3" />
+                <span className="absolute -top-0.5 -right-0.5 w-[26px] h-[26px] md:w-[22px] md:h-[22px] rounded-[6px] md:rounded-full bg-[#363C50] group-hover:bg-[#0095FF] border border-[#464D66] group-hover:border-[#0095FF] flex items-center justify-center text-[#9EA6BE] group-hover:text-white transition-colors">
+                  <Camera className="w-3.5 h-3.5 md:w-3 md:h-3" />
                 </span>
               </button>
 
               <div className="min-w-0">
-                <div className="text-[12.5px] font-bold text-white truncate">{accountEmail}</div>
-                <div className="text-[11px] text-[#8E96B0] tabular-nums mt-0.5">
+                <div className="text-[15.5px] md:text-[12.5px] font-bold text-white truncate">
+                  {accountEmail}
+                </div>
+                <div className="text-[13.5px] md:text-[11px] text-[#C6CCE0] md:text-[#8E96B0] tabular-nums mt-1 md:mt-0.5">
                   ID: {accountId}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 mt-1">
-                  <span className="inline-flex items-center gap-1 px-1.5 py-[2px] rounded-[3px] bg-[#E64D3D] text-white text-[10px] font-bold leading-none">
-                    <X className="w-2.5 h-2.5 stroke-[3]" />
-                    <span>Not verified</span>
-                  </span>
+                <div className="flex flex-wrap items-center gap-2 mt-1.5 md:mt-1">
+                  {draft.uploadedDocName ? (
+                    <span className="inline-flex items-center gap-1.5 text-[13px] md:text-[11px] font-bold text-white leading-none">
+                      <span className="w-[17px] h-[17px] md:w-[14px] md:h-[14px] rounded-[4px] bg-[#0FAF59] text-white flex items-center justify-center shrink-0">
+                        <Check className="w-3 h-3 md:w-2.5 md:h-2.5 stroke-[3]" />
+                      </span>
+                      <span>Verified</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-[3px] md:py-[2px] rounded-[3px] bg-[#E64D3D] text-white text-[11px] md:text-[10px] font-bold leading-none">
+                      <X className="w-2.5 h-2.5 stroke-[3]" />
+                      <span>Not verified</span>
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => avatarInputRef.current?.click()}
-                    className="text-[10.5px] font-bold text-[#0095FF] hover:text-[#3CB0FF] cursor-pointer transition-colors"
+                    className="hidden md:inline-block text-[10.5px] font-bold text-[#0095FF] hover:text-[#3CB0FF] cursor-pointer transition-colors"
                   >
                     {draft.avatarUrl ? 'Change photo' : 'Upload photo'}
                   </button>
@@ -317,34 +380,34 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     <button
                       type="button"
                       onClick={handleRemoveAvatar}
-                      className="text-[10.5px] font-semibold text-[#8E96B0] hover:text-[#EC5543] cursor-pointer transition-colors"
+                      className="text-[11.5px] md:text-[10.5px] font-semibold text-[#8E96B0] hover:text-[#EC5543] cursor-pointer transition-colors"
                     >
                       Remove
                     </button>
                   )}
                 </div>
                 {avatarError && (
-                  <div className="text-[10.5px] text-[#EC5543] mt-1">{avatarError}</div>
+                  <div className="text-[11px] md:text-[10.5px] text-[#EC5543] mt-1">{avatarError}</div>
                 )}
               </div>
             </div>
 
             {/* Nickname */}
-            <div className="relative pt-1.5">
-              <span className="absolute left-3 top-0 px-1 bg-[#1B1F2C] text-[10.5px] text-[#7D859F] leading-none z-10">
+            <div className="relative pt-2 md:pt-1.5">
+              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
                 Nickname
               </span>
               <input
                 type="text"
                 value={draft.nickname}
                 onChange={(e) => setDraft({ ...draft, nickname: e.target.value })}
-                className="w-full h-[40px] px-3 rounded-[5px] border border-[#32384D] bg-transparent text-[13px] font-medium text-white focus:outline-none focus:border-[#0095FF]"
+                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] font-medium text-white focus:outline-none focus:border-[#0095FF]"
               />
             </div>
 
-            {/* First Name (Blank by default per user instructions) */}
-            <div className="relative pt-1.5">
-              <span className="absolute left-3 top-0 px-1 bg-[#1B1F2C] text-[10.5px] text-[#7D859F] leading-none z-10">
+            {/* First Name */}
+            <div className="relative pt-2 md:pt-1.5">
+              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
                 First Name
               </span>
               <input
@@ -352,13 +415,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 value={draft.firstName}
                 onChange={(e) => setDraft({ ...draft, firstName: e.target.value })}
                 placeholder="Enter first name"
-                className="w-full h-[40px] px-3 rounded-[5px] border border-[#32384D] bg-transparent text-[13px] text-white placeholder-[#4E556E] focus:outline-none focus:border-[#0095FF]"
+                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
               />
             </div>
 
-            {/* Last Name (Blank by default) */}
-            <div className="relative pt-1.5">
-              <span className="absolute left-3 top-0 px-1 bg-[#1B1F2C] text-[10.5px] text-[#7D859F] leading-none z-10">
+            {/* Last Name */}
+            <div className="relative pt-2 md:pt-1.5">
+              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
                 Last Name
               </span>
               <input
@@ -366,13 +429,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 value={draft.lastName}
                 onChange={(e) => setDraft({ ...draft, lastName: e.target.value })}
                 placeholder="Enter last name"
-                className="w-full h-[40px] px-3 rounded-[5px] border border-[#32384D] bg-transparent text-[13px] text-white placeholder-[#4E556E] focus:outline-none focus:border-[#0095FF]"
+                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
               />
             </div>
 
-            {/* Date of birth (Blank by default) */}
-            <div className="relative pt-1.5">
-              <span className="absolute left-3 top-0 px-1 bg-[#1B1F2C] text-[10.5px] text-[#7D859F] leading-none z-10">
+            {/* Date of birth */}
+            <div className="relative pt-2 md:pt-1.5">
+              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
                 Date of birth
               </span>
               <input
@@ -380,35 +443,35 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 value={draft.dob}
                 onChange={(e) => setDraft({ ...draft, dob: e.target.value })}
                 placeholder="mm/dd/yyyy"
-                className="w-full h-[40px] px-3 rounded-[5px] border border-[#32384D] bg-transparent text-[13px] text-white placeholder-[#4E556E] focus:outline-none focus:border-[#0095FF]"
+                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
               />
             </div>
 
             {/* Email + Verified tag */}
-            <div className="relative pt-1.5">
-              <span className="absolute left-3 top-0 px-1 bg-[#1B1F2C] text-[10.5px] text-[#7D859F] leading-none z-10">
+            <div className="relative pt-2 md:pt-1.5">
+              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
                 Email
               </span>
-              <span className="absolute right-3 top-0 px-1 bg-[#1B1F2C] text-[10px] font-bold text-[#0FAF59] leading-none z-10">
+              <span className="absolute right-3.5 md:right-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10px] font-bold text-[#0FAF59] leading-none z-10">
                 Verified
               </span>
               <input
                 type="email"
                 readOnly
                 value={accountEmail}
-                className="w-full h-[40px] px-3 rounded-[5px] border border-[#32384D] bg-transparent text-[13px] text-[#8E96B0] focus:outline-none"
+                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-[#B8C0D6] md:text-[#8E96B0] focus:outline-none"
               />
             </div>
 
             {/* Country */}
-            <div className="relative pt-1.5">
-              <span className="absolute left-3 top-0 px-1 bg-[#1B1F2C] text-[10.5px] text-[#7D859F] leading-none z-10">
+            <div className="relative pt-2 md:pt-1.5">
+              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
                 Country
               </span>
               <select
                 value={draft.country}
                 onChange={(e) => setDraft({ ...draft, country: e.target.value })}
-                className="w-full h-[40px] px-3 rounded-[5px] border border-[#32384D] bg-[#1B1F2C] text-[13px] text-white focus:outline-none focus:border-[#0095FF]"
+                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#1C1F2D] text-[15px] md:text-[13px] text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
               >
                 <option value="">Select country</option>
                 <option value="Bangladesh">Bangladesh</option>
@@ -420,11 +483,12 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 <option value="Indonesia">Indonesia</option>
                 <option value="United Arab Emirates">United Arab Emirates</option>
               </select>
+              <ChevronDown className="w-4 h-4 text-[#9BA3BC] absolute right-3.5 top-1/2 translate-y-[-25%] pointer-events-none" />
             </div>
 
-            {/* Address (Blank by default) */}
-            <div className="relative pt-1.5">
-              <span className="absolute left-3 top-0 px-1 bg-[#1B1F2C] text-[10.5px] text-[#7D859F] leading-none z-10">
+            {/* Address */}
+            <div className="relative pt-2 md:pt-1.5">
+              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
                 Address
               </span>
               <input
@@ -432,21 +496,21 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 value={draft.address}
                 onChange={(e) => setDraft({ ...draft, address: e.target.value })}
                 placeholder="Enter address"
-                className="w-full h-[40px] px-3 rounded-[5px] border border-[#32384D] bg-transparent text-[13px] text-white placeholder-[#4E556E] focus:outline-none focus:border-[#0095FF]"
+                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
               />
             </div>
 
             <button
               type="submit"
-              className="mt-1 h-[40px] w-full rounded-[5px] bg-[#0095FF] hover:bg-[#1AA1FF] active:scale-[0.99] transition-all text-white text-[13px] font-bold cursor-pointer"
+              className="mt-1 h-[48px] md:h-[40px] w-full rounded-[6px] md:rounded-[5px] bg-[#0095FF] hover:bg-[#1AA1FF] active:scale-[0.99] transition-all text-white text-[14.5px] md:text-[13px] font-bold cursor-pointer"
             >
               {savedToast ? '✓ Saved' : 'Save'}
             </button>
           </form>
 
           {/* Column 2: Documents verification */}
-          <div className="xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-3.5">
-            <h3 className="text-[14px] font-bold text-white">Documents verification:</h3>
+          <div className="pt-6 md:pt-0 border-t border-dashed border-[#343B52] md:border-t-0 xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-3.5">
+            <h3 className="text-[19px] md:text-[14px] font-bold text-white">Documents verification:</h3>
 
             <div className="rounded-[6px] bg-[#1D283C] border border-[#0095FF]/55 p-4">
               <button
@@ -506,25 +570,27 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             </div>
           </div>
 
-          {/* Column 3: Security */}
-          <div className="xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-4">
-            <h3 className="text-[14px] font-bold text-white">Security:</h3>
+          {/* Column 3: Security matching IMG_0323 */}
+          <div className="pt-6 md:pt-0 border-t border-dashed border-[#343B52] md:border-t-0 xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-5 md:gap-4">
+            <h3 className="text-[19px] md:text-[14px] font-bold text-white">Security:</h3>
 
-            <div className="flex items-start gap-2.5">
-              <span className="w-[18px] h-[18px] rounded-full bg-[#0FAF59] text-white flex items-center justify-center mt-0.5 shrink-0">
-                <Check className="w-3 h-3 stroke-[3]" />
+            <div className="flex items-start gap-3 md:gap-2.5">
+              <span className="w-[22px] h-[22px] md:w-[18px] md:h-[18px] rounded-full bg-[#0FAF59] text-white flex items-center justify-center mt-0.5 shrink-0">
+                <Check className="w-3.5 h-3.5 md:w-3 md:h-3 stroke-[3]" />
               </span>
               <div>
-                <div className="text-[13px] font-bold text-white">Two-step verification</div>
-                <div className="flex items-center gap-1.5 text-[11.5px] text-[#7D859F] mt-0.5">
+                <div className="text-[16px] md:text-[13px] font-bold text-white leading-tight">
+                  Two-step verification
+                </div>
+                <div className="flex items-center gap-2 text-[14px] md:text-[11.5px] text-[#9AA2BA] md:text-[#7D859F] mt-1.5 md:mt-0.5">
                   <span>Receiving codes via Email</span>
-                  <Pencil className="w-3 h-3 text-[#0095FF]" />
+                  <Pencil className="w-3.5 h-3.5 md:w-3 md:h-3 text-[#0095FF] fill-[#0095FF]/20" />
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-col gap-3 pb-4 border-b border-[#2A3042]">
-              <label className="flex items-center gap-3 cursor-pointer">
+            <div className="flex flex-col gap-4 md:gap-3 pb-6 md:pb-4 border-b border-dashed border-[#343B52] md:border-solid md:border-[#2A3042]">
+              <label className="flex items-center gap-3.5 md:gap-3 cursor-pointer">
                 <button
                   type="button"
                   role="switch"
@@ -534,22 +600,24 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     setDraft(next);
                     onSaveProfile(next);
                   }}
-                  className={`w-[36px] h-[19px] rounded-full transition-colors relative cursor-pointer ${
-                    draft.twoFactorLogin ? 'bg-[#0095FF]' : 'bg-[#32384D]'
+                  className={`w-[46px] h-[26px] md:w-[40px] md:h-[22px] rounded-full border-[1.5px] border-[#0277E8] transition-colors relative cursor-pointer shrink-0 ${
+                    draft.twoFactorLogin ? 'bg-[#0277E8]' : 'bg-[#1C1F2D]'
                   }`}
                 >
                   <span
-                    className={`absolute top-[2.5px] w-[14px] h-[14px] rounded-full bg-white transition-transform ${
-                      draft.twoFactorLogin ? 'translate-x-[19px]' : 'translate-x-[2.5px]'
+                    className={`absolute top-1/2 -translate-y-1/2 w-[18px] h-[18px] md:w-[15px] md:h-[15px] rounded-full transition-all duration-150 ${
+                      draft.twoFactorLogin
+                        ? 'left-[22px] md:left-[20px] bg-white'
+                        : 'left-[2.5px] md:left-[2px] bg-[#0277E8]'
                     }`}
                   />
                 </button>
-                <span className="text-[12.5px] font-semibold text-white">
+                <span className="text-[15.5px] md:text-[12.5px] font-bold md:font-semibold text-white">
                   To enter the platform
                 </span>
               </label>
 
-              <label className="flex items-center gap-3 cursor-pointer">
+              <label className="flex items-center gap-3.5 md:gap-3 cursor-pointer">
                 <button
                   type="button"
                   role="switch"
@@ -559,25 +627,31 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     setDraft(next);
                     onSaveProfile(next);
                   }}
-                  className={`w-[36px] h-[19px] rounded-full transition-colors relative cursor-pointer ${
-                    draft.twoFactorWithdraw ? 'bg-[#0095FF]' : 'bg-[#32384D]'
+                  className={`w-[46px] h-[26px] md:w-[40px] md:h-[22px] rounded-full border-[1.5px] border-[#0277E8] transition-colors relative cursor-pointer shrink-0 ${
+                    draft.twoFactorWithdraw ? 'bg-[#0277E8]' : 'bg-[#1C1F2D]'
                   }`}
                 >
                   <span
-                    className={`absolute top-[2.5px] w-[14px] h-[14px] rounded-full bg-white transition-transform ${
-                      draft.twoFactorWithdraw ? 'translate-x-[19px]' : 'translate-x-[2.5px]'
+                    className={`absolute top-1/2 -translate-y-1/2 w-[18px] h-[18px] md:w-[15px] md:h-[15px] rounded-full transition-all duration-150 ${
+                      draft.twoFactorWithdraw
+                        ? 'left-[22px] md:left-[20px] bg-white'
+                        : 'left-[2.5px] md:left-[2px] bg-[#0277E8]'
                     }`}
                   />
                 </button>
-                <span className="text-[12.5px] font-semibold text-white">To withdraw funds</span>
+                <span className="text-[15.5px] md:text-[12.5px] font-bold md:font-semibold text-white">
+                  To withdraw funds
+                </span>
               </label>
             </div>
 
-            <div className="flex items-start gap-2.5">
-              <Lock className="w-4 h-4 text-[#7D859F] mt-0.5 shrink-0" />
+            <div className="flex items-start gap-3 md:gap-2.5 pb-6 md:pb-0 border-b border-dashed border-[#343B52] md:border-b-0">
+              <Lock className="w-[18px] h-[18px] md:w-4 md:h-4 text-[#7D859F] mt-0.5 shrink-0 fill-[#7D859F]" />
               <div className="flex-1">
-                <div className="text-[13px] font-bold text-white">Password</div>
-                <div className="text-[11.5px] text-[#7D859F] mt-0.5">
+                <div className="text-[16px] md:text-[13px] font-bold text-white leading-tight">
+                  Password
+                </div>
+                <div className="text-[14px] md:text-[11.5px] text-[#9AA2BA] md:text-[#7D859F] mt-1.5 md:mt-0.5">
                   Change your account password
                 </div>
                 <button
@@ -586,7 +660,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     setChangingPass((v) => !v);
                     setPassMsg(null);
                   }}
-                  className="mt-1.5 text-[12px] font-bold text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer"
+                  className="mt-2.5 md:mt-1.5 text-[14.5px] md:text-[12px] font-bold text-[#0095FF] hover:text-[#3DB1FF] cursor-pointer"
                 >
                   Change
                 </button>
@@ -596,12 +670,12 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     <input
                       type="password"
                       placeholder="Current password"
-                      className="h-[32px] px-2.5 rounded-[4px] bg-[#191D2A] border border-[#32384D] text-[12px] text-white"
+                      className="h-[34px] px-2.5 rounded-[4px] bg-[#191D2A] border border-[#32384D] text-[12px] text-white"
                     />
                     <input
                       type="password"
                       placeholder="New password"
-                      className="h-[32px] px-2.5 rounded-[4px] bg-[#191D2A] border border-[#32384D] text-[12px] text-white"
+                      className="h-[34px] px-2.5 rounded-[4px] bg-[#191D2A] border border-[#32384D] text-[12px] text-white"
                     />
                     <button
                       type="button"
@@ -609,7 +683,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                         setChangingPass(false);
                         setPassMsg('Password updated (Demo)');
                       }}
-                      className="h-[30px] rounded-[4px] bg-[#0095FF] text-white text-[11.5px] font-bold cursor-pointer"
+                      className="h-[32px] rounded-[4px] bg-[#0095FF] text-white text-[11.5px] font-bold cursor-pointer"
                     >
                       Update Password
                     </button>
@@ -623,12 +697,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             </div>
           </div>
 
-          {/* Column 4: Language, Timezone & Delete My account */}
-          <div className="flex flex-col gap-4 pt-1">
-            <div className="relative pt-1.5">
-              <span className="absolute left-3 top-0 px-1 bg-[#1B1F2C] text-[10.5px] text-[#7D859F] leading-none z-10">
+          {/* Column 4: Language, Timezone & Delete My account matching IMG_0323 */}
+          <div className="flex flex-col gap-5 md:gap-4 pt-1">
+            <div className="relative pt-2 md:pt-1.5">
+              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
                 Language
               </span>
+              <Globe className="w-[18px] h-[18px] md:w-4 md:h-4 text-[#9BA3BC] absolute left-3.5 md:left-3 top-1/2 translate-y-[-25%] pointer-events-none z-10" />
               <select
                 value={draft.language}
                 onChange={(e) => {
@@ -636,7 +711,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   setDraft(next);
                   onSaveProfile(next);
                 }}
-                className="w-full h-[42px] px-3 rounded-[5px] border border-[#32384D] bg-[#1B1F2C] text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF]"
+                className="w-full h-[52px] md:h-[42px] pl-10 md:pl-9 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#1C1F2D] text-[15px] md:text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
               >
                 <option value="English">English</option>
                 <option value="Bengali">বাংলা (Bengali)</option>
@@ -644,10 +719,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 <option value="Spanish">Español</option>
                 <option value="Portuguese">Português</option>
               </select>
+              <ChevronDown className="w-4 h-4 text-[#9BA3BC] absolute right-3.5 top-1/2 translate-y-[-25%] pointer-events-none" />
             </div>
 
-            <div className="relative pt-1.5">
-              <span className="absolute left-3 top-0 px-1 bg-[#1B1F2C] text-[10.5px] text-[#7D859F] leading-none z-10">
+            <div className="relative pt-2 md:pt-1.5">
+              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
                 Timezone
               </span>
               <select
@@ -660,7 +736,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   setDraft(next);
                   onSaveProfile(next);
                 }}
-                className="w-full h-[42px] px-3 rounded-[5px] border border-[#32384D] bg-[#1B1F2C] text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF]"
+                className="w-full h-[52px] md:h-[42px] px-4 md:px-3 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#1C1F2D] text-[15px] md:text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
               >
                 {TIMEZONE_OPTIONS.map((tz) => (
                   <option key={tz.offsetMin} value={tz.offsetMin}>
@@ -668,16 +744,19 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </option>
                 ))}
               </select>
+              <ChevronDown className="w-4 h-4 text-[#9BA3BC] absolute right-3.5 top-1/2 translate-y-[-25%] pointer-events-none" />
             </div>
 
-            <button
-              type="button"
-              onClick={onDeleteAccountClick}
-              className="mt-2 inline-flex items-center gap-2 text-[#DE4A3F] hover:text-[#FF6256] text-[12px] font-bold w-fit cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5 stroke-[2.6]" />
-              <span>Delete My account</span>
-            </button>
+            <div className="mt-1 py-5 md:py-0 border-t border-b border-dashed border-[#343B52] md:border-none">
+              <button
+                type="button"
+                onClick={onDeleteAccountClick}
+                className="inline-flex items-center gap-2.5 md:gap-2 text-[#E64D3D] hover:text-[#FF6256] text-[15.5px] md:text-[12px] font-bold w-fit cursor-pointer"
+              >
+                <X className="w-[18px] h-[18px] md:w-3.5 md:h-3.5 stroke-[2.8]" />
+                <span>Delete My account</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

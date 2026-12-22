@@ -24,11 +24,136 @@ type AnalyticsPeriod = 'Month' | 'Week' | 'Today';
 
 const TOP_5_TRADERS_INSTRUMENTS = [
   { name: 'BRLUSD_otc', pct: 32, color: '#00C853' },
-  { name: 'EURJPY', pct: 19, color: '#0088FF' },
-  { name: 'CADCHF_otc', pct: 18, color: '#C9184A' },
-  { name: 'USDNGN_otc', pct: 16, color: '#F59E0B' },
-  { name: 'USDARS_otc', pct: 15, color: '#8B5CF6' },
+  { name: 'CADCHF_otc', pct: 18, color: '#0091FF' },
+  { name: 'EURJPY', pct: 18, color: '#FF5E5B' },
+  { name: 'USDARS_otc', pct: 17, color: '#A80729' },
+  { name: 'USDBDT_otc', pct: 16, color: '#FF9800' },
 ];
+
+const DISTRIBUTION_COLORS = [
+  '#5B6BFF',
+  '#00C853',
+  '#0091FF',
+  '#FF5E5B',
+  '#A80729',
+  '#FF9800',
+  '#E5D04A',
+];
+
+function buildPieSlicePath(
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number,
+  startAngle: number,
+  endAngle: number
+): string {
+  const sweep = endAngle - startAngle;
+  // Handle full circle safely
+  if (sweep >= Math.PI * 2 - 0.0001) {
+    const mid = startAngle + Math.PI;
+    return [
+      buildPieSlicePath(cx, cy, outerR, innerR, startAngle, mid),
+      buildPieSlicePath(cx, cy, outerR, innerR, mid, endAngle),
+    ].join(' ');
+  }
+  const largeArc = sweep > Math.PI ? 1 : 0;
+  const x1 = cx + outerR * Math.cos(startAngle);
+  const y1 = cy + outerR * Math.sin(startAngle);
+  const x2 = cx + outerR * Math.cos(endAngle);
+  const y2 = cy + outerR * Math.sin(endAngle);
+  const x3 = cx + innerR * Math.cos(endAngle);
+  const y3 = cy + innerR * Math.sin(endAngle);
+  const x4 = cx + innerR * Math.cos(startAngle);
+  const y4 = cy + innerR * Math.sin(startAngle);
+
+  return [
+    `M ${x1.toFixed(2)} ${y1.toFixed(2)}`,
+    `A ${outerR} ${outerR} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+    `L ${x3.toFixed(2)} ${y3.toFixed(2)}`,
+    `A ${innerR} ${innerR} 0 ${largeArc} 0 ${x4.toFixed(2)} ${y4.toFixed(2)}`,
+    'Z',
+  ].join(' ');
+}
+
+/**
+ * Monotone cubic Hermite spline path so smooth area charts never overshoot
+ * above 100% or below flat baselines.
+ */
+function buildSmoothCurvePath(pts: Array<{ x: number; y: number }>): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
+  if (pts.length === 2) {
+    return `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)} L ${pts[1].x.toFixed(2)} ${pts[1].y.toFixed(2)}`;
+  }
+
+  const n = pts.length;
+  const dx: number[] = [];
+  const dy: number[] = [];
+  const m: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx[i] = pts[i + 1].x - pts[i].x || 1;
+    dy[i] = pts[i + 1].y - pts[i].y;
+    m[i] = dy[i] / dx[i];
+  }
+
+  const t: number[] = new Array(n).fill(0);
+  t[0] = m[0];
+  t[n - 1] = m[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (m[i - 1] * m[i] <= 0) {
+      t[i] = 0;
+    } else {
+      t[i] = (m[i - 1] + m[i]) / 2;
+    }
+  }
+
+  // Fritsch-Carlson monotonicity limiter
+  for (let i = 0; i < n - 1; i++) {
+    if (m[i] === 0) {
+      t[i] = 0;
+      t[i + 1] = 0;
+    } else {
+      const a = t[i] / m[i];
+      const b = t[i + 1] / m[i];
+      const s = a * a + b * b;
+      if (s > 9) {
+        const tau = 3 / Math.sqrt(s);
+        t[i] = tau * a * m[i];
+        t[i + 1] = tau * b * m[i];
+      }
+    }
+  }
+
+  let d = `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    const c1x = pts[i].x + h;
+    const c1y = pts[i].y + t[i] * h;
+    const c2x = pts[i + 1].x - h;
+    const c2y = pts[i + 1].y - t[i + 1] * h;
+    d += ` C ${c1x.toFixed(2)} ${c1y.toFixed(2)}, ${c2x.toFixed(2)} ${c2y.toFixed(2)}, ${pts[i + 1].x.toFixed(2)} ${pts[i + 1].y.toFixed(2)}`;
+  }
+  return d;
+}
+
+function buildNiceTicks(minVal: number, maxVal: number, targetSteps = 5): number[] {
+  const low = Math.min(0, minVal);
+  const high = Math.max(0, maxVal);
+  const rawSpan = Math.max(1e-6, high - low);
+  const roughStep = rawSpan / targetSteps;
+  const pow = Math.pow(10, Math.floor(Math.log10(roughStep)));
+  const norm = roughStep / pow;
+  const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  const step = niceNorm * pow;
+  const tickMin = Math.floor(low / step) * step;
+  const tickMax = Math.ceil(high / step) * step;
+  const ticks: number[] = [];
+  for (let v = tickMin; v <= tickMax + step * 0.001; v += step) {
+    ticks.push(Number(v.toFixed(4)));
+  }
+  return ticks;
+}
 
 export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   accountEmail,
@@ -47,7 +172,13 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   onOpenExchangeCurrency,
 }) => {
   const [period, setPeriod] = useState<AnalyticsPeriod>('Month');
-  const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
+  const [hoveredTopSlice, setHoveredTopSlice] = useState<string | null>(null);
+  const [hoveredDistSlice, setHoveredDistSlice] = useState<string | null>(null);
+  const [hoveredPnlBar, setHoveredPnlBar] = useState<{
+    symbol: string;
+    pnl: number;
+    idx: number;
+  } | null>(null);
 
   const periodStartMs = useMemo(() => {
     if (period === 'Today') return utcNowMs - 86_400_000;
@@ -181,13 +312,25 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
       cur.pnl = Number((cur.pnl + (tr.profit ?? 0)).toFixed(2));
       map.set(tr.symbol, cur);
     }
-    return Array.from(map.entries()).map(([symbol, v]) => ({
-      symbol,
-      count: v.count,
-      pnl: v.pnl,
-      pct: Math.round((v.count / Math.max(1, settledLiveTrades.length)) * 100),
-    }));
+    return Array.from(map.entries())
+      .map(([symbol, v]) => ({
+        symbol,
+        count: v.count,
+        pnl: v.pnl,
+        pct: Math.round((v.count / Math.max(1, settledLiveTrades.length)) * 100),
+      }))
+      .sort((a, b) => b.count - a.count);
   }, [settledLiveTrades]);
+
+  const pnlSortedInstruments = useMemo(
+    () => [...instrumentStats].sort((a, b) => b.pnl - a.pnl).slice(0, 7),
+    [instrumentStats]
+  );
+
+  const distInstruments = useMemo(
+    () => instrumentStats.slice(0, 7),
+    [instrumentStats]
+  );
 
   const fmtVal = (v: number) =>
     `${v < 0 ? '-' : ''}${Math.abs(v).toLocaleString('en-US', {
@@ -203,73 +346,141 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
           maximumFractionDigits: 2,
         })}`;
 
-  const renderFiveSegmentBar = (value: number) => {
-    const abs = Math.abs(value);
-    const activeBars =
-      abs === 0 ? 0 : abs < 50 ? 1 : abs < 250 ? 2 : abs < 750 ? 3 : abs < 1500 ? 4 : 5;
-    const isNeg = value < 0;
+  // 4-segment horizontal bar meter matching screenshot scale (-1K–0 | 0–1K | +1K | fade)
+  const renderFourSegmentBar = (value: number) => {
+    let segColors = ['#383F52', '#383F52', '#383F52', '#383F52'];
+    if (value <= -1000) {
+      segColors = ['#E64D3D', '#383F52', '#383F52', '#383F52'];
+    } else if (value <= -250) {
+      segColors = ['#E64D3D', '#383F52', '#383F52', '#383F52'];
+    } else if (value >= 2500) {
+      segColors = ['#E64D3D', '#F5A623', '#0FAF59', '#0FAF59'];
+    } else if (value >= 1000) {
+      segColors = ['#383F52', '#F5A623', '#0FAF59', '#383F52'];
+    } else if (value >= 500) {
+      segColors = ['#383F52', '#F5A623', '#383F52', '#383F52'];
+    }
     return (
-      <div className="flex items-center gap-[3px] mt-1.5">
-        {[0, 1, 2, 3, 4].map((idx) => (
+      <div className="flex items-center gap-[3px] mt-[8px]">
+        {segColors.map((col, idx) => (
           <span
             key={idx}
-            className={`h-[4px] w-[9px] rounded-[1px] ${
-              idx < activeBars
-                ? isNeg
-                  ? 'bg-[#E64D3D]'
-                  : 'bg-[#0FAF59]'
-                : 'bg-[#363D52]'
-            }`}
+            className="h-[5px] w-[15px] rounded-[1px]"
+            style={{ backgroundColor: col }}
           />
         ))}
       </div>
     );
   };
 
-  // Build SVG Donut arcs
-  const donutSegments = useMemo(() => {
-    const radius = 56;
-    const circumference = 2 * Math.PI * radius;
-    let offset = 0;
+  // Top 5 pie slices with exact internal centered percentages
+  const top5Slices = useMemo(() => {
+    const total = TOP_5_TRADERS_INSTRUMENTS.reduce((acc, s) => acc + s.pct, 0) || 1;
+    const cx = 112;
+    const cy = 112;
+    const innerR = 21;
+    const outerR = 104;
+    const labelR = 66;
+    let angle = -Math.PI / 2;
+
     return TOP_5_TRADERS_INSTRUMENTS.map((seg) => {
-      const len = (seg.pct / 100) * circumference;
-      const item = {
+      const sweep = (seg.pct / total) * Math.PI * 2;
+      const startAngle = angle;
+      const endAngle = angle + sweep;
+      const midAngle = startAngle + sweep / 2;
+      angle = endAngle;
+      return {
         ...seg,
-        dashArray: `${len} ${circumference - len}`,
-        dashOffset: -offset,
+        cx,
+        cy,
+        innerR,
+        outerR,
+        startAngle,
+        endAngle,
+        labelX: cx + labelR * Math.cos(midAngle),
+        labelY: cy + labelR * Math.sin(midAngle),
       };
-      offset += len;
-      return item;
     });
   }, []);
 
-  // Build SVG polyline helper
-  const renderLineSvg = (
+  // User distribution pie slices
+  const distSlices = useMemo(() => {
+    const total = distInstruments.reduce((acc, s) => acc + s.count, 0) || 1;
+    const cx = 74;
+    const cy = 74;
+    const innerR = 14;
+    const outerR = 68;
+    let angle = -Math.PI / 2;
+
+    return distInstruments.map((seg, idx) => {
+      const sweep = (seg.count / total) * Math.PI * 2;
+      const startAngle = angle;
+      const endAngle = angle + sweep;
+      angle = endAngle;
+      return {
+        ...seg,
+        color: DISTRIBUTION_COLORS[idx % DISTRIBUTION_COLORS.length],
+        cx,
+        cy,
+        innerR,
+        outerR,
+        startAngle,
+        endAngle,
+      };
+    });
+  }, [distInstruments]);
+
+  const renderAreaChart = (
+    id: string,
     values: number[],
     yTicks: number[],
     minY: number,
     maxY: number,
-    formatY: (n: number) => string
+    formatY: (n: number) => string,
+    baselineYVal: number
   ) => {
-    const W = 720;
-    const H = 190;
-    const padL = 34;
-    const padR = 16;
-    const padT = 14;
+    const W = 540;
+    const H = 250;
+    const padL = 32;
+    const padR = 10;
+    const padT = 16;
     const padB = 28;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
-    const range = Math.max(1, maxY - minY);
+    const range = Math.max(1e-6, maxY - minY);
 
-    const points = values.map((val, i) => {
+    const pts = values.map((val, i) => {
       const x = padL + (i / Math.max(1, values.length - 1)) * plotW;
       const clamped = Math.max(minY, Math.min(maxY, val));
       const y = padT + plotH - ((clamped - minY) / range) * plotH;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
+      return { x, y };
     });
 
+    const linePath = buildSmoothCurvePath(pts);
+    const baselineClamped = Math.max(minY, Math.min(maxY, baselineYVal));
+    const baseY = padT + plotH - ((baselineClamped - minY) / range) * plotH;
+    const areaPath =
+      pts.length > 1
+        ? `${linePath} L ${pts[pts.length - 1].x.toFixed(2)} ${baseY.toFixed(2)} L ${pts[0].x.toFixed(2)} ${baseY.toFixed(2)} Z`
+        : '';
+
+    const hasPositiveArea = values.some((v) => v > baselineYVal);
+
     return (
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-[200px] overflow-visible">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-[250px] block">
+        <defs>
+          <linearGradient
+            id={`ana-grad-${id}`}
+            x1="0"
+            y1={hasPositiveArea ? '0' : '1'}
+            x2="0"
+            y2={hasPositiveArea ? '1' : '0'}
+          >
+            <stop offset="0%" stopColor="#0FAF59" stopOpacity="0.42" />
+            <stop offset="100%" stopColor="#0FAF59" stopOpacity="0.06" />
+          </linearGradient>
+        </defs>
+
         {yTicks.map((tick) => {
           const y = padT + plotH - ((tick - minY) / range) * plotH;
           return (
@@ -279,16 +490,16 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 y1={y}
                 x2={W - padR}
                 y2={y}
-                stroke="#2E3448"
+                stroke="#353C50"
                 strokeWidth="1"
               />
               <text
-                x={padL - 8}
+                x={padL - 10}
                 y={y + 3.5}
                 textAnchor="end"
-                fill="#8E96B0"
+                fill="#B0B7C9"
                 fontSize="10.5"
-                fontFamily="Inter, sans-serif"
+                fontFamily="Roboto, Inter, sans-serif"
               >
                 {formatY(tick)}
               </text>
@@ -296,30 +507,36 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
           );
         })}
 
-        <polyline
-          fill="none"
-          stroke="#0FAF59"
-          strokeWidth="2"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-          points={points.join(' ')}
-        />
+        {areaPath && <path d={areaPath} fill={`url(#ana-grad-${id})`} />}
+        {linePath && (
+          <path
+            d={linePath}
+            fill="none"
+            stroke="#0FAF59"
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        )}
 
         {dateLabels.map((lbl, idx) => {
-          const step = dateLabels.length > 10 ? 1 : 1;
-          if (idx % step !== 0) return null;
           const x = padL + (idx / Math.max(1, dateLabels.length - 1)) * plotW;
+          const isLast = idx === dateLabels.length - 1;
+          const displayLbl =
+            period === 'Month' && isLast && lbl.length > 7
+              ? `${lbl.slice(0, 4)}...`
+              : lbl;
           return (
             <text
               key={`${lbl}-${idx}`}
               x={x}
-              y={H - 6}
-              textAnchor="middle"
-              fill="#8E96B0"
-              fontSize="10"
-              fontFamily="Inter, sans-serif"
+              y={H - 8}
+              textAnchor={idx === 0 ? 'start' : isLast ? 'end' : 'middle'}
+              fill="#B0B7C9"
+              fontSize="9.5"
+              fontFamily="Roboto, Inter, sans-serif"
             >
-              {lbl}
+              {displayLbl}
             </text>
           );
         })}
@@ -327,19 +544,33 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
     );
   };
 
-  const maxAbsProfit = Math.max(0, ...profitSeries.map((v) => Math.abs(v)));
-  const profitTicks =
-    maxAbsProfit === 0
-      ? [0]
-      : [-Math.ceil(maxAbsProfit), 0, Math.ceil(maxAbsProfit)];
-  const profitMin = maxAbsProfit === 0 ? -1 : -Math.ceil(maxAbsProfit);
-  const profitMax = maxAbsProfit === 0 ? 1 : Math.ceil(maxAbsProfit);
+  // Dynamic P/L line chart scale (falls back to clean 0..-25 grid when all 0)
+  const profitMinRaw = Math.min(0, ...profitSeries);
+  const profitMaxRaw = Math.max(0, ...profitSeries);
+  const allProfitZero = profitMinRaw === 0 && profitMaxRaw === 0;
+  const profitTicks = allProfitZero
+    ? [0, -5, -10, -15, -20, -25]
+    : buildNiceTicks(profitMinRaw, profitMaxRaw, 5).sort((a, b) => b - a);
+  const profitMin = Math.min(...profitTicks);
+  const profitMax = Math.max(...profitTicks);
 
-  const countPct = stats.count > 0 ? Math.min(100, stats.count * 10) : 0;
+  // Profit & Loss bar chart scale
+  const barMinRaw = Math.min(0, ...pnlSortedInstruments.map((i) => i.pnl));
+  const barMaxRaw = Math.max(0, ...pnlSortedInstruments.map((i) => i.pnl));
+  const allBarsZero = pnlSortedInstruments.length === 0 || (barMinRaw === 0 && barMaxRaw === 0);
+  const barTicks = allBarsZero
+    ? [15, 10, 5, 0, -5]
+    : buildNiceTicks(barMinRaw, barMaxRaw, 4).sort((a, b) => b - a);
+  const barMin = Math.min(...barTicks);
+  const barMax = Math.max(...barTicks);
+
+  const countRingCirc = 2 * Math.PI * 24;
+  const countPct = stats.count > 0 ? Math.min(100, Math.max(12, Math.round((stats.count / 150) * 100))) : 0;
+  const winRingColor = stats.winRate >= 70 ? '#0FAF59' : '#F5A623';
 
   return (
-    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
-      <div className="max-w-[1440px] mx-auto">
+    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll select-none">
+      <main className="m-[10px] p-[10px] bg-[#212634] rounded-[4px] min-h-[calc(100%-20px)]">
         <SubNavHeader
           activeTab="analytics"
           accountCurrency={accountCurrency}
@@ -350,63 +581,71 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
           showRightBalances={false}
         />
 
-        {/* Profile / Account Balance Summary Bar matching Screenshot 013558 */}
-        <div className="py-4 flex flex-wrap items-center justify-between gap-4 border-b border-[#252A3B]">
-          <div className="flex flex-wrap items-center gap-5 sm:gap-7">
-            <div className="flex items-center gap-3">
+        {/* Profile Summary Strip matching div.analytics__profile (38px desktop row) */}
+        <div className="mt-[18px] mb-[18px] min-h-[38px] flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-x-[22px] gap-y-3 min-h-[38px]">
+            {/* Avatar + Email + ID */}
+            <div className="flex items-center gap-[12px]">
               {avatarUrl ? (
                 <img
                   src={avatarUrl}
                   alt="User"
-                  className="w-[38px] h-[38px] rounded-full object-cover border border-[#3E4661]"
+                  className="w-[38px] h-[38px] rounded-full object-cover border border-[#323A4F]"
                 />
               ) : (
-                <img
-                  src="/assets/icons/acc_avatar.png"
-                  alt="User"
-                  className="w-[38px] h-[38px] object-contain"
-                />
+                <div className="w-[38px] h-[38px] rounded-full bg-[#1C273A] flex items-center justify-center overflow-hidden shrink-0">
+                  <svg viewBox="0 0 38 38" className="w-[38px] h-[38px]" aria-hidden="true">
+                    <circle cx="19" cy="14" r="6.5" fill="#0095FF" />
+                    <path
+                      d="M7 35c0-6.8 5.4-11.2 12-11.2S31 28.2 31 35v3H7v-3Z"
+                      fill="#0095FF"
+                    />
+                  </svg>
+                </div>
               )}
-              <div>
-                <div className="text-[11px] text-[#8E96B0] leading-tight">
+              <div className="flex flex-col justify-center">
+                <div className="text-[11px] text-[#8E96B0] leading-[1.2]">
                   {accountEmail}
                 </div>
-                <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className="text-[13px] font-bold text-white tabular-nums">
+                <div className="flex items-center gap-[6px] mt-[3px]">
+                  <span className="text-[13.5px] font-bold text-white tabular-nums leading-[1.15]">
                     ID: {accountId}
                   </span>
-                  <img
-                    src="/assets/icons/more/ana_id_badge.png"
-                    alt="Verified Badge"
-                    className="w-[14px] h-[11px] object-contain"
-                  />
+                  <svg
+                    viewBox="0 0 16 16"
+                    className="w-[12px] h-[12px] text-[#0FAF59] shrink-0"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M14.7 1.3a.6.6 0 0 0-.64-.14L1.4 6.1a.6.6 0 0 0 .02 1.13l4.98 1.77 1.77 4.98a.6.6 0 0 0 1.13.02l4.94-12.66a.6.6 0 0 0-.14-.64Z" />
+                  </svg>
                 </div>
               </div>
             </div>
 
-            <div className="h-[26px] w-px bg-[#2A3042] hidden sm:block" />
+            <div className="h-[28px] w-px bg-[#30374A] hidden sm:block" />
 
-            <div>
-              <div className="text-[11px] text-[#7D859F]">Location</div>
-              <div className="text-[13px] font-bold text-white mt-0.5">
+            <div className="flex flex-col justify-center">
+              <div className="text-[11px] text-[#7D859F] leading-[1.2]">Location</div>
+              <div className="text-[13.5px] font-bold text-white mt-[3px] leading-[1.15]">
                 {locationCountry || 'Bangladesh'}
               </div>
             </div>
 
-            <div className="h-[26px] w-px bg-[#2A3042] hidden sm:block" />
+            <div className="h-[28px] w-px bg-[#30374A] hidden sm:block" />
 
-            <div>
-              <div className="text-[11px] text-[#7D859F]">In the account</div>
-              <div className="text-[13.5px] font-bold text-white tabular-nums mt-0.5">
+            <div className="flex flex-col justify-center">
+              <div className="text-[11px] text-[#7D859F] leading-[1.2]">In the account</div>
+              <div className="text-[13.5px] font-bold text-white tabular-nums mt-[3px] leading-[1.15]">
                 {fmtBal(liveBalance)}
               </div>
             </div>
 
-            <div className="h-[26px] w-px bg-[#2A3042] hidden sm:block" />
+            <div className="h-[28px] w-px bg-[#30374A] hidden sm:block" />
 
-            <div>
-              <div className="text-[11px] text-[#7D859F]">In the demo</div>
-              <div className="text-[13.5px] font-bold text-white tabular-nums mt-0.5">
+            <div className="flex flex-col justify-center">
+              <div className="text-[11px] text-[#7D859F] leading-[1.2]">In the demo</div>
+              <div className="text-[13.5px] font-bold text-white tabular-nums mt-[3px] leading-[1.15]">
                 {fmtBal(demoBalance)}
               </div>
             </div>
@@ -415,353 +654,540 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
               type="button"
               onClick={onToggleBalanceHidden}
               title={balanceHidden ? 'Show balances' : 'Hide balances'}
-              className="w-[34px] h-[34px] rounded-[5px] bg-[#252A3C] hover:bg-[#2F364C] flex items-center justify-center text-[#9EA6BE] hover:text-white transition-colors cursor-pointer"
+              className="w-[38px] h-[34px] rounded-[5px] bg-[#2B3144] hover:bg-[#353D54] flex items-center justify-center text-white transition-colors cursor-pointer"
             >
               {balanceHidden ? (
-                <EyeOff className="w-4 h-4" />
+                <EyeOff className="w-[15px] h-[15px]" />
               ) : (
-                <Eye className="w-4 h-4" />
+                <Eye className="w-[15px] h-[15px]" />
               )}
             </button>
           </div>
 
-          {/* Right Period Dropdown */}
-          <div className="relative">
+          {/* Period Selector */}
+          <div className="relative w-full sm:w-[190px]">
             <select
               value={period}
               onChange={(e) => setPeriod(e.target.value as AnalyticsPeriod)}
-              className="appearance-none h-[36px] pl-3.5 pr-9 rounded-[5px] bg-[#242939] border border-[#32384F] text-[12.5px] font-semibold text-white focus:outline-none focus:border-[#0095FF] cursor-pointer"
+              className="appearance-none w-full h-[38px] pl-[14px] pr-[34px] rounded-[5px] bg-[#212634] border border-[#343B50] text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF] cursor-pointer"
             >
               <option value="Month">Month</option>
               <option value="Week">Week</option>
               <option value="Today">Today</option>
             </select>
-            <ChevronDown className="w-3.5 h-3.5 text-[#8E96B0] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+            <ChevronDown className="w-[14px] h-[14px] text-[#9AA3BD] pointer-events-none absolute right-[12px] top-1/2 -translate-y-1/2" />
           </div>
         </div>
 
-        {/* Main 2-Column Analytics Dashboard */}
-        <div className="grid grid-cols-1 lg:grid-cols-[370px_1fr] xl:grid-cols-[410px_1fr] gap-5 pt-5">
+        {/* Two-Column Analytics Body (equal 50/50 split with exact 20px column gap) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-[20px] items-stretch">
           {/* LEFT COLUMN */}
-          <div className="flex flex-col gap-5">
-            {/* General data card */}
-            <div className="bg-[#232838] rounded-[6px] p-5 border border-[#2C3144]">
-              <h2 className="text-[14px] font-bold text-white mb-5">General data</h2>
+          <div className="flex flex-col gap-[20px] min-w-0">
+            {/* Card 1: General data */}
+            <section className="bg-[#272C3B] rounded-[4px] border border-[#2F3548] overflow-hidden">
+              <div className="px-[20px] py-[16px] border-b border-[#343B4F]">
+                <h2 className="text-[15.5px] font-bold text-white leading-tight">
+                  General data
+                </h2>
+              </div>
 
-              {/* Top Row: Ring + Trades profit + Ring */}
-              <div className="grid grid-cols-3 gap-3 pb-5 border-b border-[#2D3347] items-start">
-                {/* Trades count ring */}
-                <div className="flex flex-col items-start">
-                  <div className="relative w-[54px] h-[54px] flex items-center justify-center">
-                    <svg viewBox="0 0 44 44" className="w-full h-full -rotate-90">
-                      <circle
-                        cx="22"
-                        cy="22"
-                        r="18"
-                        fill="none"
-                        stroke="#363D52"
-                        strokeWidth="4"
-                      />
-                      <circle
-                        cx="22"
-                        cy="22"
-                        r="18"
-                        fill="none"
-                        stroke="#0095FF"
-                        strokeWidth="4"
-                        strokeDasharray={`${(countPct / 100) * 113.1} 113.1`}
-                        strokeLinecap="round"
-                      />
-                    </svg>
-                    <span className="absolute text-[15px] font-extrabold text-white tabular-nums">
-                      {stats.count}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-[#7D859F] mt-2">Trades count</div>
-                </div>
-
-                {/* Trades profit */}
-                <div className="pt-1">
-                  <div
-                    className={`text-[17px] font-extrabold tabular-nums leading-tight ${
-                      stats.profit > 0
-                        ? 'text-[#0FAF59]'
-                        : stats.profit < 0
-                        ? 'text-[#E64D3D]'
-                        : 'text-white'
-                    }`}
-                  >
-                    {fmtVal(stats.profit)}
-                  </div>
-                  {renderFiveSegmentBar(stats.profit)}
-                  <div className="text-[11px] text-[#7D859F] mt-3">Trades profit</div>
-                </div>
-
-                {/* Profitable trades ring */}
-                <div className="flex flex-col items-start">
-                  <div className="relative w-[54px] h-[54px] flex items-center justify-center">
-                    <svg viewBox="0 0 44 44" className="w-full h-full -rotate-90">
-                      <circle
-                        cx="22"
-                        cy="22"
-                        r="18"
-                        fill="none"
-                        stroke="#363D52"
-                        strokeWidth="4"
-                      />
-                      <circle
-                        cx="22"
-                        cy="22"
-                        r="18"
-                        fill="none"
-                        stroke="#0FAF59"
-                        strokeWidth="4"
-                        strokeDasharray={`${(stats.winRate / 100) * 113.1} 113.1`}
-                        strokeLinecap="round"
-                      />
-                    </svg>
-                    <div className="absolute flex flex-col items-center leading-none">
-                      <span className="text-[14px] font-extrabold text-white tabular-nums">
-                        {stats.profitableCount}
-                      </span>
-                      <span className="text-[8.5px] font-semibold text-[#8E96B0] mt-0.5">
-                        {stats.winRate}%
+              {/* div.analytics__profile-statistics__container (padding: 20px) */}
+              <div className="p-[20px]">
+                {/* Row 1 (margin-top 12px, margin-bottom 34px, padding-bottom 34px) */}
+                <div className="grid grid-cols-3 gap-x-[16px] mt-[8px] mb-[34px] pb-[34px] border-b border-[#343B4F] items-start">
+                  {/* Trades count green ring */}
+                  <div className="flex flex-col items-start">
+                    <div className="relative w-[56px] h-[56px] flex items-center justify-center">
+                      <svg viewBox="0 0 56 56" className="w-[56px] h-[56px] -rotate-90">
+                        <circle
+                          cx="28"
+                          cy="28"
+                          r="24"
+                          fill="none"
+                          stroke="#383F52"
+                          strokeWidth="6"
+                        />
+                        <circle
+                          cx="28"
+                          cy="28"
+                          r="24"
+                          fill="none"
+                          stroke="#0FAF59"
+                          strokeWidth="6"
+                          strokeDasharray={`${(countPct / 100) * countRingCirc} ${countRingCirc}`}
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                      <span className="absolute text-[16.5px] font-bold text-white tabular-nums">
+                        {stats.count}
                       </span>
                     </div>
+                    <div className="text-[12.5px] text-[#8E96B0] mt-[12px] leading-snug">
+                      Trades count
+                    </div>
                   </div>
-                  <div className="text-[11px] text-[#7D859F] mt-2">Profitable trades</div>
-                </div>
-              </div>
 
-              {/* Middle Row */}
-              <div className="grid grid-cols-3 gap-3 py-5 border-b border-[#2D3347]">
-                <div>
-                  <div className="text-[16px] font-extrabold text-white tabular-nums">
-                    {fmtVal(stats.avgProfit)}
+                  {/* Trades profit */}
+                  <div className="pt-[2px]">
+                    <div className="text-[18px] font-bold text-white tabular-nums leading-[1.2]">
+                      {fmtVal(stats.profit)}
+                    </div>
+                    {renderFourSegmentBar(stats.profit)}
+                    <div className="text-[12.5px] text-[#8E96B0] mt-[14px] leading-snug">
+                      Trades profit
+                    </div>
                   </div>
-                  {renderFiveSegmentBar(stats.avgProfit)}
-                  <div className="text-[11px] text-[#7D859F] mt-2.5">Average profit</div>
-                </div>
-                <div>
-                  <div className="text-[16px] font-extrabold text-white tabular-nums">
-                    {fmtVal(stats.netTurnover)}
-                  </div>
-                  {renderFiveSegmentBar(stats.netTurnover)}
-                  <div className="text-[11px] text-[#7D859F] mt-2.5">Net turnover</div>
-                </div>
-                <div>
-                  <div className="text-[16px] font-extrabold text-white tabular-nums">
-                    {fmtVal(stats.hedgedTrades)}
-                  </div>
-                  {renderFiveSegmentBar(stats.hedgedTrades)}
-                  <div className="text-[11px] text-[#7D859F] mt-2.5">Hedged trades</div>
-                </div>
-              </div>
 
-              {/* Bottom Row */}
-              <div className="grid grid-cols-3 gap-3 pt-5 pb-4">
-                <div>
-                  <div className="text-[16px] font-extrabold text-white tabular-nums">
-                    {fmtVal(stats.minAmount)}
-                  </div>
-                  {renderFiveSegmentBar(stats.minAmount)}
-                  <div className="text-[11px] text-[#7D859F] mt-2.5 leading-snug">
-                    Min trade amount
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[16px] font-extrabold text-white tabular-nums">
-                    {fmtVal(stats.maxAmount)}
-                  </div>
-                  {renderFiveSegmentBar(stats.maxAmount)}
-                  <div className="text-[11px] text-[#7D859F] mt-2.5 leading-snug">
-                    Max trade amount
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[16px] font-extrabold text-white tabular-nums">
-                    {fmtVal(stats.maxProfit)}
-                  </div>
-                  {renderFiveSegmentBar(stats.maxProfit)}
-                  <div className="text-[11px] text-[#7D859F] mt-2.5 leading-snug">
-                    Max trade profit
-                  </div>
-                </div>
-              </div>
-
-              {/* Color Scale Legend matching Screenshot */}
-              <div className="inline-flex flex-col gap-1.5 bg-[#1D2230] border border-[#2B3145] rounded-[5px] p-2.5 mt-1">
-                <div className="flex items-center gap-1">
-                  <span className="h-[6px] w-[26px] rounded-[1px] bg-[#E64D3D]" />
-                  <span className="h-[6px] w-[26px] rounded-[1px] bg-[#F59E0B]" />
-                  <span className="h-[6px] w-[26px] rounded-[1px] bg-[#0FAF59]" />
-                  <span className="h-[6px] w-[26px] rounded-[1px] bg-[#1F5445]" />
-                </div>
-                <div className="flex items-center gap-3 text-[10px] font-semibold text-[#8E96B0] tabular-nums">
-                  <span>-1K–0</span>
-                  <span>0–1K</span>
-                  <span>+1K</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Top 5 most profitable instruments among traders */}
-            <div className="bg-[#232838] rounded-[6px] p-5 border border-[#2C3144]">
-              <h2 className="text-[14px] font-bold text-white mb-5">
-                Top 5 most profitable instruments among traders
-              </h2>
-
-              <div className="flex flex-col sm:flex-row items-center gap-6">
-                {/* Donut Chart */}
-                <div className="relative w-[170px] h-[170px] shrink-0">
-                  <svg viewBox="0 0 160 160" className="w-full h-full -rotate-90">
-                    {donutSegments.map((seg) => {
-                      const isHovered = hoveredSlice === seg.name;
-                      return (
+                  {/* Profitable trades amber ring */}
+                  <div className="flex flex-col items-start">
+                    <div className="relative w-[56px] h-[56px] flex items-center justify-center">
+                      <svg viewBox="0 0 56 56" className="w-[56px] h-[56px] -rotate-90">
                         <circle
-                          key={seg.name}
-                          cx="80"
-                          cy="80"
-                          r="56"
+                          cx="28"
+                          cy="28"
+                          r="24"
                           fill="none"
-                          stroke={seg.color}
-                          strokeWidth={isHovered ? 38 : 34}
-                          strokeDasharray={seg.dashArray}
-                          strokeDashoffset={seg.dashOffset}
-                          onMouseEnter={() => setHoveredSlice(seg.name)}
-                          onMouseLeave={() => setHoveredSlice(null)}
-                          className="transition-all duration-150 cursor-pointer"
+                          stroke="#383F52"
+                          strokeWidth="6"
                         />
+                        <circle
+                          cx="28"
+                          cy="28"
+                          r="24"
+                          fill="none"
+                          stroke={winRingColor}
+                          strokeWidth="6"
+                          strokeDasharray={`${(stats.winRate / 100) * countRingCirc} ${countRingCirc}`}
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                      <div className="absolute flex flex-col items-center leading-none">
+                        <span className="text-[15px] font-bold text-white tabular-nums">
+                          {stats.profitableCount}
+                        </span>
+                        <span className="text-[10px] font-normal text-[#A2AAC0] mt-[2px] tabular-nums">
+                          {stats.winRate}%
+                        </span>
+                      </div>
+                    </div>
+                    <div className="text-[12.5px] text-[#8E96B0] mt-[12px] leading-snug">
+                      Profitable trades
+                    </div>
+                  </div>
+                </div>
+
+                {/* Row 2 */}
+                <div className="grid grid-cols-3 gap-x-[16px] mb-[34px] pb-[34px] border-b border-[#343B4F] items-start">
+                  <div>
+                    <div className="text-[18px] font-bold text-white tabular-nums leading-[1.2]">
+                      {fmtVal(stats.avgProfit)}
+                    </div>
+                    {renderFourSegmentBar(stats.avgProfit)}
+                    <div className="text-[12.5px] text-[#8E96B0] mt-[14px] leading-snug">
+                      Average profit
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[18px] font-bold text-white tabular-nums leading-[1.2]">
+                      {fmtVal(stats.netTurnover)}
+                    </div>
+                    {renderFourSegmentBar(stats.netTurnover)}
+                    <div className="text-[12.5px] text-[#8E96B0] mt-[14px] leading-snug">
+                      Net turnover
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[18px] font-bold text-white tabular-nums leading-[1.2]">
+                      {fmtVal(stats.hedgedTrades)}
+                    </div>
+                    {renderFourSegmentBar(stats.hedgedTrades)}
+                    <div className="text-[12.5px] text-[#8E96B0] mt-[14px] leading-snug">
+                      Hedged trades
+                    </div>
+                  </div>
+                </div>
+
+                {/* Row 3 */}
+                <div className="grid grid-cols-3 gap-x-[16px] pb-[8px] items-start">
+                  <div>
+                    <div className="text-[18px] font-bold text-white tabular-nums leading-[1.2]">
+                      {fmtVal(stats.minAmount)}
+                    </div>
+                    {renderFourSegmentBar(stats.minAmount)}
+                    <div className="text-[12.5px] text-[#8E96B0] mt-[14px] leading-snug">
+                      Min trade amount
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[18px] font-bold text-white tabular-nums leading-[1.2]">
+                      {fmtVal(stats.maxAmount)}
+                    </div>
+                    {renderFourSegmentBar(stats.maxAmount)}
+                    <div className="text-[12.5px] text-[#8E96B0] mt-[14px] leading-snug">
+                      Max trade amount
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[18px] font-bold text-white tabular-nums leading-[1.2]">
+                      {fmtVal(stats.maxProfit)}
+                    </div>
+                    {renderFourSegmentBar(stats.maxProfit)}
+                    <div className="text-[12.5px] text-[#8E96B0] mt-[14px] leading-snug">
+                      Max trade profit
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* div.analytics__profile-statistics__navigation */}
+              <div className="px-[20px] pb-[20px]">
+                <div className="inline-flex flex-col gap-[6px] bg-[#2E3446] border border-[#384056] rounded-[4px] px-[10px] py-[8px]">
+                  <div className="flex items-center gap-[4px]">
+                    <span className="h-[7px] w-[32px] rounded-[1px] bg-[#E64D3D]" />
+                    <span className="h-[7px] w-[32px] rounded-[1px] bg-[#F5A623]" />
+                    <span className="h-[7px] w-[32px] rounded-[1px] bg-[#0FAF59]" />
+                    <span
+                      className="h-[7px] w-[32px] rounded-[1px]"
+                      style={{
+                        background:
+                          'linear-gradient(to right, #0FAF59 0%, rgba(15, 175, 89, 0.08) 100%)',
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center gap-[4px] text-[10.5px] text-[#9AA3BD] tabular-nums leading-none">
+                    <span className="w-[32px] whitespace-nowrap">-1K–0</span>
+                    <span className="w-[32px] whitespace-nowrap">0–1K</span>
+                    <span className="w-[32px] whitespace-nowrap">+1K</span>
+                    <span className="w-[32px]" />
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Card 2: Top 5 most profitable instruments among traders */}
+            <section className="bg-[#272C3B] rounded-[4px] border border-[#2F3548] overflow-hidden flex-1 flex flex-col">
+              <div className="px-[20px] py-[16px] border-b border-[#343B4F]">
+                <h2 className="text-[15.5px] font-bold text-white leading-tight">
+                  Top 5 most profitable instruments among traders
+                </h2>
+              </div>
+
+              <div className="flex-1 px-[24px] py-[34px] min-h-[360px] flex flex-col sm:flex-row items-center justify-center gap-[32px] sm:gap-[40px]">
+                {/* Thick Pie Chart with small dark center hole */}
+                <div className="w-[224px] h-[224px] shrink-0">
+                  <svg viewBox="0 0 224 224" className="w-full h-full">
+                    {top5Slices.map((seg) => {
+                      const isHovered = hoveredTopSlice === seg.name;
+                      const outerR = isHovered ? seg.outerR + 4 : seg.outerR;
+                      return (
+                        <g
+                          key={seg.name}
+                          onMouseEnter={() => setHoveredTopSlice(seg.name)}
+                          onMouseLeave={() => setHoveredTopSlice(null)}
+                          className="cursor-pointer"
+                        >
+                          <path
+                            d={buildPieSlicePath(
+                              seg.cx,
+                              seg.cy,
+                              outerR,
+                              seg.innerR,
+                              seg.startAngle,
+                              seg.endAngle
+                            )}
+                            fill={seg.color}
+                            opacity={hoveredTopSlice && !isHovered ? 0.78 : 1}
+                            className="transition-all duration-150"
+                          />
+                          <text
+                            x={seg.labelX}
+                            y={seg.labelY}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fill="#FFFFFF"
+                            fontSize="11"
+                            fontWeight="600"
+                            fontFamily="Roboto, Inter, sans-serif"
+                            className="pointer-events-none"
+                          >
+                            {seg.pct}%
+                          </text>
+                        </g>
                       );
                     })}
-                    <circle cx="80" cy="80" r="32" fill="#232838" />
                   </svg>
-                  {/* Percentage labels centered around donut */}
-                  <span className="absolute top-[36px] right-[26px] text-[10.5px] font-bold text-white pointer-events-none">
-                    32%
-                  </span>
-                  <span className="absolute bottom-[30px] right-[44px] text-[10.5px] font-bold text-white pointer-events-none">
-                    19%
-                  </span>
-                  <span className="absolute bottom-[28px] left-[36px] text-[10.5px] font-bold text-white pointer-events-none">
-                    18%
-                  </span>
-                  <span className="absolute top-[60px] left-[16px] text-[10.5px] font-bold text-white pointer-events-none">
-                    16%
-                  </span>
-                  <span className="absolute top-[22px] left-[40px] text-[10.5px] font-bold text-white pointer-events-none">
-                    15%
-                  </span>
                 </div>
 
-                {/* Legend */}
-                <div className="flex flex-col gap-2.5 w-full">
+                {/* Right-aligned Legend */}
+                <div className="flex flex-col gap-[14px]">
                   {TOP_5_TRADERS_INSTRUMENTS.map((seg) => (
                     <div
                       key={seg.name}
-                      onMouseEnter={() => setHoveredSlice(seg.name)}
-                      onMouseLeave={() => setHoveredSlice(null)}
-                      className={`flex items-center gap-2 text-[11.5px] font-bold cursor-pointer transition-opacity ${
-                        hoveredSlice && hoveredSlice !== seg.name
+                      onMouseEnter={() => setHoveredTopSlice(seg.name)}
+                      onMouseLeave={() => setHoveredTopSlice(null)}
+                      className={`flex items-center gap-[10px] text-[12.5px] font-bold text-white cursor-pointer transition-opacity whitespace-nowrap ${
+                        hoveredTopSlice && hoveredTopSlice !== seg.name
                           ? 'opacity-55'
                           : 'opacity-100'
                       }`}
                     >
                       <span
-                        className="w-[8px] h-[8px] rounded-full shrink-0"
+                        className="w-[10px] h-[10px] rounded-full shrink-0"
                         style={{ backgroundColor: seg.color }}
                       />
-                      <span className="text-white">{seg.name}</span>
-                      <span className="text-[#8E96B0]">{seg.pct}%</span>
+                      <span>
+                        {seg.name} {seg.pct}%
+                      </span>
                     </div>
                   ))}
                 </div>
               </div>
-            </div>
+            </section>
           </div>
 
           {/* RIGHT COLUMN */}
-          <div className="flex flex-col gap-5 min-w-0">
-            {/* Statistics of profitable trades */}
-            <div className="bg-[#232838] rounded-[6px] p-5 border border-[#2C3144]">
-              <h2 className="text-[14px] font-bold text-white mb-4">
-                Statistics of profitable trades
-              </h2>
-              {renderLineSvg(profitSeries, profitTicks, profitMin, profitMax, (n) =>
-                `${n}`
-              )}
-            </div>
+          <div className="flex flex-col gap-[20px] min-w-0">
+            {/* Card 1: Statistics of profitable trades */}
+            <section className="bg-[#272C3B] rounded-[4px] border border-[#2F3548] overflow-hidden">
+              <div className="px-[20px] py-[16px] border-b border-[#343B4F]">
+                <h2 className="text-[15.5px] font-bold text-white leading-tight">
+                  Statistics of profitable trades
+                </h2>
+              </div>
+              <div className="px-[18px] py-[20px]">
+                {renderAreaChart(
+                  'profit',
+                  profitSeries,
+                  profitTicks,
+                  profitMin,
+                  profitMax,
+                  (n) => `${n}`,
+                  0
+                )}
+              </div>
+            </section>
 
-            {/* Percentage % of profitable trades */}
-            <div className="bg-[#232838] rounded-[6px] p-5 border border-[#2C3144]">
-              <h2 className="text-[14px] font-bold text-white mb-4">
-                Percentage % of profitable trades
-              </h2>
-              {renderLineSvg(winRateSeries, [0, 25, 50, 75, 100], 0, 100, (n) =>
-                `${n}`
-              )}
-            </div>
+            {/* Card 2: Percentage % of profitable trades */}
+            <section className="bg-[#272C3B] rounded-[4px] border border-[#2F3548] overflow-hidden">
+              <div className="px-[20px] py-[16px] border-b border-[#343B4F]">
+                <h2 className="text-[15.5px] font-bold text-white leading-tight">
+                  Percentage % of profitable trades
+                </h2>
+              </div>
+              <div className="px-[18px] py-[20px]">
+                {renderAreaChart(
+                  'winrate',
+                  winRateSeries,
+                  [100, 75, 50, 25, 0],
+                  0,
+                  100,
+                  (n) => `${n}`,
+                  0
+                )}
+              </div>
+            </section>
 
-            {/* Bottom 2 Side-by-Side Instrument Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div className="bg-[#232838] rounded-[6px] p-5 border border-[#2C3144] min-h-[150px] flex flex-col justify-between">
-                <h3 className="text-[13.5px] font-bold text-white mb-3">
-                  Statistics Profit &amp; Loss by instruments
-                </h3>
-                {instrumentStats.length === 0 ? (
-                  <div className="flex-1 flex items-center justify-center text-[12px] text-[#7D859F] py-5">
-                    No live trades recorded for this period yet
+            {/* Bottom 2-Column Split Row */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-[20px] flex-1">
+              {/* Left: Statistics Profit & Loss by instruments */}
+              <section className="bg-[#272C3B] rounded-[4px] border border-[#2F3548] overflow-hidden flex flex-col min-h-[340px]">
+                <div className="px-[18px] py-[16px] border-b border-[#343B4F]">
+                  <h3 className="text-[14.5px] font-bold text-white leading-tight">
+                    Statistics Profit &amp; Loss by instruments
+                  </h3>
+                </div>
+
+                <div className="relative flex-1 px-[14px] pt-[20px] pb-[18px] flex flex-col justify-center">
+                  {(() => {
+                    const W = 280;
+                    const H = 260;
+                    const padL = 28;
+                    const padR = 8;
+                    const padT = 12;
+                    const padB = 64;
+                    const plotW = W - padL - padR;
+                    const plotH = H - padT - padB;
+                    const range = Math.max(1e-6, barMax - barMin);
+                    const zeroY = padT + plotH - ((0 - barMin) / range) * plotH;
+                    const count = pnlSortedInstruments.length;
+                    const slotW = count > 0 ? plotW / count : plotW;
+                    const barW = Math.min(18, Math.max(10, slotW * 0.44));
+
+                    return (
+                      <>
+                        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-[260px] block">
+                          {barTicks.map((tick) => {
+                            const y = padT + plotH - ((tick - barMin) / range) * plotH;
+                            return (
+                              <g key={tick}>
+                                <line
+                                  x1={padL}
+                                  y1={y}
+                                  x2={W - padR}
+                                  y2={y}
+                                  stroke="#353C50"
+                                  strokeWidth="1"
+                                />
+                                <text
+                                  x={padL - 8}
+                                  y={y + 3.5}
+                                  textAnchor="end"
+                                  fill="#B0B7C9"
+                                  fontSize="10.5"
+                                  fontFamily="Roboto, Inter, sans-serif"
+                                >
+                                  {tick}
+                                </text>
+                              </g>
+                            );
+                          })}
+
+                          {pnlSortedInstruments.map((item, idx) => {
+                            const cx = padL + slotW * (idx + 0.5);
+                            const valY = padT + plotH - ((item.pnl - barMin) / range) * plotH;
+                            const isPos = item.pnl >= 0;
+                            const topY = isPos ? valY : zeroY;
+                            const barH = Math.max(2, Math.abs(valY - zeroY));
+                            return (
+                              <g
+                                key={item.symbol}
+                                onMouseEnter={() =>
+                                  setHoveredPnlBar({
+                                    symbol: item.symbol,
+                                    pnl: item.pnl,
+                                    idx,
+                                  })
+                                }
+                                onMouseLeave={() => setHoveredPnlBar(null)}
+                                className="cursor-pointer"
+                              >
+                                <rect
+                                  x={cx - barW / 2}
+                                  y={topY}
+                                  width={barW}
+                                  height={barH}
+                                  fill={isPos ? '#0FAF59' : '#C93B32'}
+                                  opacity={
+                                    hoveredPnlBar && hoveredPnlBar.symbol !== item.symbol
+                                      ? 0.65
+                                      : 1
+                                  }
+                                />
+                                <text
+                                  x={cx}
+                                  y={H - padB + 14}
+                                  textAnchor="end"
+                                  fill="#B0B7C9"
+                                  fontSize="9.5"
+                                  fontFamily="Roboto, Inter, sans-serif"
+                                  transform={`rotate(-45 ${cx} ${H - padB + 14})`}
+                                >
+                                  {item.symbol}
+                                </text>
+                              </g>
+                            );
+                          })}
+                        </svg>
+
+                        {pnlSortedInstruments.length === 0 && (
+                          <div className="pointer-events-none absolute inset-x-0 top-[44%] -translate-y-1/2 text-center text-[11.5px] text-[#7D859F] px-4">
+                            No live trades recorded for this period yet
+                          </div>
+                        )}
+
+                        {hoveredPnlBar && (
+                          <div className="pointer-events-none absolute top-[14px] right-[14px] bg-[#1C212E] border border-[#384056] rounded-[4px] px-[8px] py-[4px] text-[11px] font-bold text-white shadow-md">
+                            {hoveredPnlBar.symbol}:{' '}
+                            <span
+                              className={
+                                hoveredPnlBar.pnl >= 0
+                                  ? 'text-[#0FAF59]'
+                                  : 'text-[#E64D3D]'
+                              }
+                            >
+                              {hoveredPnlBar.pnl >= 0 ? '+' : ''}
+                              {fmtVal(hoveredPnlBar.pnl)}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              </section>
+
+              {/* Right: Distribution of trades by instruments, % */}
+              <section className="bg-[#272C3B] rounded-[4px] border border-[#2F3548] overflow-hidden flex flex-col min-h-[340px]">
+                <div className="px-[18px] py-[16px] border-b border-[#343B4F]">
+                  <h3 className="text-[14.5px] font-bold text-white leading-tight">
+                    Distribution of trades by instruments, %
+                  </h3>
+                </div>
+
+                {distSlices.length === 0 ? (
+                  <div className="flex-1 px-[20px] py-[24px] flex flex-col items-center justify-center gap-[14px]">
+                    <div className="w-[128px] h-[128px] rounded-full border-[38px] border-[#32384B]" />
+                    <div className="text-[11.5px] text-[#7D859F] text-center">
+                      No live trades recorded for this period yet
+                    </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-2.5">
-                    {instrumentStats.slice(0, 5).map((item) => (
-                      <div key={item.symbol} className="flex items-center justify-between text-[12px]">
-                        <span className="font-semibold text-[#D6DBE8]">{item.symbol}</span>
-                        <span
-                          className={`font-bold tabular-nums ${
-                            item.pnl >= 0 ? 'text-[#0FAF59]' : 'text-[#E64D3D]'
+                  <div className="flex-1 px-[16px] py-[24px] flex flex-col sm:flex-row items-center justify-center gap-[18px]">
+                    <div className="w-[144px] h-[144px] shrink-0">
+                      <svg viewBox="0 0 148 148" className="w-full h-full">
+                        {distSlices.map((seg) => {
+                          const isHovered = hoveredDistSlice === seg.symbol;
+                          return (
+                            <path
+                              key={seg.symbol}
+                              d={buildPieSlicePath(
+                                seg.cx,
+                                seg.cy,
+                                isHovered ? seg.outerR + 3 : seg.outerR,
+                                seg.innerR,
+                                seg.startAngle,
+                                seg.endAngle
+                              )}
+                              fill={seg.color}
+                              opacity={hoveredDistSlice && !isHovered ? 0.72 : 1}
+                              onMouseEnter={() => setHoveredDistSlice(seg.symbol)}
+                              onMouseLeave={() => setHoveredDistSlice(null)}
+                              className="cursor-pointer transition-all duration-150"
+                            />
+                          );
+                        })}
+                      </svg>
+                    </div>
+
+                    <div className="flex flex-col gap-[10px]">
+                      {distSlices.map((seg) => (
+                        <div
+                          key={seg.symbol}
+                          onMouseEnter={() => setHoveredDistSlice(seg.symbol)}
+                          onMouseLeave={() => setHoveredDistSlice(null)}
+                          className={`flex items-center gap-[8px] text-[11.5px] font-bold text-white whitespace-nowrap cursor-pointer transition-opacity ${
+                            hoveredDistSlice && hoveredDistSlice !== seg.symbol
+                              ? 'opacity-55'
+                              : 'opacity-100'
                           }`}
                         >
-                          {item.pnl >= 0 ? '+' : ''}
-                          {fmtVal(item.pnl)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="bg-[#232838] rounded-[6px] p-5 border border-[#2C3144] min-h-[150px] flex flex-col justify-between">
-                <h3 className="text-[13.5px] font-bold text-white mb-3">
-                  Distribution of trades by instruments, %
-                </h3>
-                {instrumentStats.length === 0 ? (
-                  <div className="flex-1 flex items-center justify-center text-[12px] text-[#7D859F] py-5">
-                    No live trades recorded for this period yet
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2.5">
-                    {instrumentStats.slice(0, 5).map((item) => (
-                      <div key={item.symbol} className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between text-[11.5px]">
-                          <span className="font-semibold text-[#D6DBE8]">{item.symbol}</span>
-                          <span className="font-bold text-white">{item.pct}%</span>
-                        </div>
-                        <div className="h-[5px] rounded-full bg-[#1B1F2C] overflow-hidden">
-                          <div
-                            className="h-full bg-[#0095FF] rounded-full"
-                            style={{ width: `${item.pct}%` }}
+                          <span
+                            className="w-[8px] h-[8px] rounded-full shrink-0"
+                            style={{ backgroundColor: seg.color }}
                           />
+                          <span>
+                            {seg.symbol} {seg.pct}%
+                          </span>
                         </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
                 )}
-              </div>
+              </section>
             </div>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

@@ -4,6 +4,7 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signOut,
   User,
 } from 'firebase/auth';
 import {
@@ -12,6 +13,8 @@ import {
   doc,
   Firestore,
   FirestoreSettings,
+  getDoc,
+  getDocs,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
@@ -20,6 +23,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -185,6 +189,14 @@ export async function signInWithGooglePopup(): Promise<User> {
   return res.user;
 }
 
+export async function signOutFirebaseAuth(): Promise<void> {
+  try {
+    await signOut(auth);
+  } catch (err) {
+    console.error('Firebase sign-out warning:', err);
+  }
+}
+
 export function subscribePublicLeaderboardOverrides(
   onData: (entries: PublicLeaderboardOverride[]) => void,
   onError?: (err: unknown) => void
@@ -318,4 +330,721 @@ export async function publishGlobalLeaderboardRefreshSignal(nonce: number): Prom
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+/* ============================================================================
+   CROSS-DEVICE LIVE WALLET & ADMIN BALANCE CONTROL (FIRESTORE SYNC)
+   ============================================================================ */
+
+export const CLOUD_ADMIN_EMAIL = 'cr24.7.support@gmail.com';
+const WALLET_ACCOUNTS_COLLECTION = 'walletAccounts';
+const USER_PROFILES_COLLECTION = 'userProfiles';
+const VIP_ADMINS_COLLECTION = 'vipAdmins';
+
+export interface CloudWalletAccount {
+  ownerUid: string;
+  accountUid: string;
+  nickname: string;
+  country: string;
+  currency: string;
+  liveBalance: number;
+  demoBalance: number;
+  isOnline: boolean;
+  lastAdminBalanceSetAtMs: number;
+  vipIndicatorsGranted?: boolean;
+  lastAdminVipUpdatedAtMs?: number;
+  adminReminderJson?: string;
+  lastAdminMessageAtMs?: number;
+  adminLockJson?: string;
+  lastAdminLockUpdatedAtMs?: number;
+  adminIsClosed?: boolean;
+  adminClosedReason?: string;
+  lastAdminCloseUpdatedAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface CloudUserProfile {
+  ownerUid: string;
+  accountUid: string;
+  email: string;
+  nickname: string;
+  country: string;
+  currency: string;
+  updatedAtMs?: number;
+}
+
+function sanitizeDocId(raw: string, fallback: string): string {
+  const clean = raw.replace(/[^a-zA-Z0-9_-]/g, '');
+  return (clean || fallback).slice(0, 32);
+}
+
+function sanitizeCurrency(raw: string): string {
+  const clean = raw.toUpperCase().replace(/[^A-Z]/g, '');
+  return (clean.length >= 2 ? clean : 'USD').slice(0, 8);
+}
+
+export interface VipAdminRecord {
+  email: string;
+  label: string;
+  addedByEmail: string;
+  addedAtMs?: number;
+}
+
+function normalizeEmailId(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+export function isValidAdminEmailFormat(raw: string): boolean {
+  const clean = normalizeEmailId(raw);
+  return clean.length >= 5 && clean.length <= 160 && /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,12}$/.test(clean);
+}
+
+export function isVerifiedSuperAdmin(user: User | null = auth.currentUser): boolean {
+  if (!user || !user.emailVerified) return false;
+  return (user.email ?? '').trim().toLowerCase() === CLOUD_ADMIN_EMAIL;
+}
+
+export function isVerifiedCloudAdmin(user: User | null = auth.currentUser): boolean {
+  return isVerifiedSuperAdmin(user);
+}
+
+export async function checkIsCloudAdmin(user: User | null = auth.currentUser): Promise<boolean> {
+  if (!user || !user.emailVerified) return false;
+  const emailLower = (user.email ?? '').trim().toLowerCase();
+  if (emailLower === CLOUD_ADMIN_EMAIL) return true;
+  if (isValidAdminEmailFormat(emailLower)) {
+    try {
+      const vipSnap = await getDoc(doc(db, VIP_ADMINS_COLLECTION, emailLower));
+      if (vipSnap.exists()) return true;
+    } catch {
+      // Ignore permission or network error and check fallback collection
+    }
+  }
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeMyVipAdminStatus(
+  email: string,
+  onChange: (isApprovedAdmin: boolean) => void
+): () => void {
+  const cleanEmail = normalizeEmailId(email);
+  if (!isValidAdminEmailFormat(cleanEmail)) {
+    onChange(false);
+    return () => {};
+  }
+  if (cleanEmail === CLOUD_ADMIN_EMAIL) {
+    onChange(true);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, VIP_ADMINS_COLLECTION, cleanEmail),
+    (snap) => {
+      onChange(snap.exists());
+    },
+    (error) => {
+      console.error('VIP admin status check warning:', error);
+      onChange(false);
+    }
+  );
+}
+
+export function subscribeVipAdminsList(
+  onData: (admins: VipAdminRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(collection(db, VIP_ADMINS_COLLECTION), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: VipAdminRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        const addedAtRaw = d.addedAt as { toMillis?: () => number } | undefined;
+        const addedAtMs =
+          addedAtRaw && typeof addedAtRaw.toMillis === 'function' ? addedAtRaw.toMillis() : 0;
+        list.push({
+          email: String(d.email ?? docSnap.id).toLowerCase(),
+          label: String(d.label ?? ''),
+          addedByEmail: String(d.addedByEmail ?? CLOUD_ADMIN_EMAIL).toLowerCase(),
+          addedAtMs,
+        });
+      });
+      list.sort((a, b) => (b.addedAtMs ?? 0) - (a.addedAtMs ?? 0));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, VIP_ADMINS_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function addVipAdminEmail(rawEmail: string, rawLabel = ''): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  if (!isVerifiedSuperAdmin(user)) throw new Error('SUPER_ADMIN_ONLY');
+
+  const cleanEmail = normalizeEmailId(rawEmail);
+  if (!isValidAdminEmailFormat(cleanEmail)) {
+    throw new Error('INVALID_EMAIL');
+  }
+  const cleanLabel = rawLabel.trim().slice(0, 60);
+  const addedByEmail = normalizeEmailId(user.email || CLOUD_ADMIN_EMAIL);
+
+  const path = `${VIP_ADMINS_COLLECTION}/${cleanEmail}`;
+  try {
+    await setDoc(doc(db, VIP_ADMINS_COLLECTION, cleanEmail), {
+      email: cleanEmail,
+      label: cleanLabel,
+      addedByEmail,
+      addedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removeVipAdminEmail(rawEmail: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  if (!isVerifiedSuperAdmin(user)) throw new Error('SUPER_ADMIN_ONLY');
+
+  const cleanEmail = normalizeEmailId(rawEmail);
+  if (!isValidAdminEmailFormat(cleanEmail)) return;
+  const path = `${VIP_ADMINS_COLLECTION}/${cleanEmail}`;
+  try {
+    await deleteDoc(doc(db, VIP_ADMINS_COLLECTION, cleanEmail));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeMyCloudWallet(
+  ownerUid: string,
+  onData: (wallet: CloudWalletAccount | null) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(
+    collection(db, WALLET_ACCOUNTS_COLLECTION),
+    where('ownerUid', '==', ownerUid),
+    limit(5)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      let best: CloudWalletAccount | null = null;
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+        const updatedAtMs =
+          updatedAtRaw && typeof updatedAtRaw.toMillis === 'function'
+            ? updatedAtRaw.toMillis()
+            : snapshot.metadata.hasPendingWrites
+            ? Date.now()
+            : 0;
+        const item: CloudWalletAccount = {
+          ownerUid: String(d.ownerUid ?? ownerUid),
+          accountUid: String(d.accountUid ?? docSnap.id),
+          nickname: String(d.nickname ?? `#${docSnap.id}`),
+          country: String(d.country ?? 'Bangladesh'),
+          currency: String(d.currency ?? 'USD'),
+          liveBalance: Math.max(0, Number(d.liveBalance ?? 0)),
+          demoBalance: Math.max(0, Number(d.demoBalance ?? 10000)),
+          isOnline: Boolean(d.isOnline),
+          lastAdminBalanceSetAtMs: Math.max(0, Number(d.lastAdminBalanceSetAtMs ?? 0)),
+          vipIndicatorsGranted: Boolean(d.vipIndicatorsGranted),
+          lastAdminVipUpdatedAtMs: Math.max(0, Number(d.lastAdminVipUpdatedAtMs ?? 0)),
+          adminReminderJson: typeof d.adminReminderJson === 'string' ? d.adminReminderJson : '',
+          lastAdminMessageAtMs: Math.max(0, Number(d.lastAdminMessageAtMs ?? 0)),
+          adminLockJson: typeof d.adminLockJson === 'string' ? d.adminLockJson : '',
+          lastAdminLockUpdatedAtMs: Math.max(0, Number(d.lastAdminLockUpdatedAtMs ?? 0)),
+          adminIsClosed: Boolean(d.adminIsClosed),
+          adminClosedReason: typeof d.adminClosedReason === 'string' ? d.adminClosedReason : '',
+          lastAdminCloseUpdatedAtMs: Math.max(0, Number(d.lastAdminCloseUpdatedAtMs ?? 0)),
+          updatedAtMs,
+        };
+        if (!best || (item.updatedAtMs ?? 0) >= (best.updatedAtMs ?? 0)) {
+          best = item;
+        }
+      });
+      onData(best);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, WALLET_ACCOUNTS_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export function subscribeAdminCloudWallets(
+  onData: (wallets: CloudWalletAccount[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(collection(db, WALLET_ACCOUNTS_COLLECTION), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: CloudWalletAccount[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+        const updatedAtMs =
+          updatedAtRaw && typeof updatedAtRaw.toMillis === 'function'
+            ? updatedAtRaw.toMillis()
+            : snapshot.metadata.hasPendingWrites
+            ? Date.now()
+            : 0;
+        list.push({
+          ownerUid: String(d.ownerUid ?? ''),
+          accountUid: String(d.accountUid ?? docSnap.id),
+          nickname: String(d.nickname ?? `#${docSnap.id}`),
+          country: String(d.country ?? 'Bangladesh'),
+          currency: String(d.currency ?? 'USD'),
+          liveBalance: Math.max(0, Number(d.liveBalance ?? 0)),
+          demoBalance: Math.max(0, Number(d.demoBalance ?? 10000)),
+          isOnline: Boolean(d.isOnline),
+          lastAdminBalanceSetAtMs: Math.max(0, Number(d.lastAdminBalanceSetAtMs ?? 0)),
+          vipIndicatorsGranted: Boolean(d.vipIndicatorsGranted),
+          lastAdminVipUpdatedAtMs: Math.max(0, Number(d.lastAdminVipUpdatedAtMs ?? 0)),
+          adminReminderJson: typeof d.adminReminderJson === 'string' ? d.adminReminderJson : '',
+          lastAdminMessageAtMs: Math.max(0, Number(d.lastAdminMessageAtMs ?? 0)),
+          adminLockJson: typeof d.adminLockJson === 'string' ? d.adminLockJson : '',
+          lastAdminLockUpdatedAtMs: Math.max(0, Number(d.lastAdminLockUpdatedAtMs ?? 0)),
+          adminIsClosed: Boolean(d.adminIsClosed),
+          adminClosedReason: typeof d.adminClosedReason === 'string' ? d.adminClosedReason : '',
+          lastAdminCloseUpdatedAtMs: Math.max(0, Number(d.lastAdminCloseUpdatedAtMs ?? 0)),
+          updatedAtMs,
+        });
+      });
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, WALLET_ACCOUNTS_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export function subscribeAdminCloudProfiles(
+  onData: (profiles: CloudUserProfile[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(collection(db, USER_PROFILES_COLLECTION), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: CloudUserProfile[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+        const updatedAtMs =
+          updatedAtRaw && typeof updatedAtRaw.toMillis === 'function'
+            ? updatedAtRaw.toMillis()
+            : snapshot.metadata.hasPendingWrites
+            ? Date.now()
+            : 0;
+        list.push({
+          ownerUid: String(d.ownerUid ?? docSnap.id),
+          accountUid: String(d.accountUid ?? ''),
+          email: String(d.email ?? ''),
+          nickname: String(d.nickname ?? ''),
+          country: String(d.country ?? 'Bangladesh'),
+          currency: String(d.currency ?? 'USD'),
+          updatedAtMs,
+        });
+      });
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, USER_PROFILES_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function syncMyCloudWalletAndProfile(input: {
+  accountUid: string;
+  email: string;
+  nickname: string;
+  country: string;
+  currency: string;
+  liveBalance: number;
+  demoBalance: number;
+  isOnline: boolean;
+  syncBalance?: boolean;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+
+  const cleanAccountUid = sanitizeDocId(input.accountUid, '91973015');
+  const cleanNickname = (input.nickname.trim() || `#${cleanAccountUid}`).slice(0, 48);
+  const cleanCountry = (input.country.trim().length >= 2 ? input.country.trim() : 'Bangladesh').slice(0, 40);
+  const cleanCurrency = sanitizeCurrency(input.currency);
+  const cleanEmail = (input.email.trim() || user.email || 'user@quotex.local').slice(0, 160);
+  const safeLive = Math.max(0, Math.min(100_000_000, Number(input.liveBalance.toFixed(2))));
+  const safeDemo = Math.max(0, Math.min(100_000_000, Number(input.demoBalance.toFixed(2))));
+
+  const profileRef = doc(db, USER_PROFILES_COLLECTION, user.uid);
+  const profilePath = `${USER_PROFILES_COLLECTION}/${user.uid}`;
+  try {
+    await setDoc(profileRef, {
+      ownerUid: user.uid,
+      accountUid: cleanAccountUid,
+      email: cleanEmail,
+      nickname: cleanNickname,
+      country: cleanCountry,
+      currency: cleanCurrency,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, profilePath);
+  }
+
+  const walletRef = doc(db, WALLET_ACCOUNTS_COLLECTION, cleanAccountUid);
+  const walletPath = `${WALLET_ACCOUNTS_COLLECTION}/${cleanAccountUid}`;
+  try {
+    const existingSnap = await getDoc(walletRef);
+    if (!existingSnap.exists()) {
+      await setDoc(walletRef, {
+        ownerUid: user.uid,
+        accountUid: cleanAccountUid,
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        liveBalance: isVerifiedCloudAdmin(user) ? safeLive : 0,
+        demoBalance: safeDemo,
+        isOnline: Boolean(input.isOnline),
+        lastAdminBalanceSetAtMs: 0,
+        vipIndicatorsGranted: false,
+        lastAdminVipUpdatedAtMs: 0,
+        adminReminderJson: '',
+        lastAdminMessageAtMs: 0,
+        adminLockJson: '',
+        lastAdminLockUpdatedAtMs: 0,
+        adminIsClosed: false,
+        adminClosedReason: '',
+        lastAdminCloseUpdatedAtMs: 0,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existingData = existingSnap.data();
+      if (existingData.ownerUid !== user.uid && !isVerifiedCloudAdmin(user)) {
+        return;
+      }
+      const existingLive = Math.max(0, Number(existingData.liveBalance ?? 0));
+      const allowOwnerIncrease =
+        existingLive > 0 && safeLive <= existingLive * 2;
+      const clampedLive = isVerifiedCloudAdmin(user)
+        ? safeLive
+        : safeLive <= existingLive || allowOwnerIncrease
+        ? safeLive
+        : existingLive;
+
+      await updateDoc(walletRef, {
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        demoBalance: safeDemo,
+        isOnline: Boolean(input.isOnline),
+        ...(input.syncBalance ? { liveBalance: clampedLive } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, walletPath);
+  }
+}
+
+export async function adminSetCloudUserLiveBalance(input: {
+  accountUid: string;
+  ownerUid?: string;
+  nickname: string;
+  country: string;
+  currency: string;
+  newLiveBalance: number;
+  demoBalance: number;
+  isOnline: boolean;
+  setAtMs: number;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('AUTH_REQUIRED');
+  if (!user.emailVerified) throw new Error('EMAIL_UNVERIFIED');
+
+  const cleanAccountUid = sanitizeDocId(input.accountUid, '91973015');
+  const cleanNickname = (input.nickname.trim() || `#${cleanAccountUid}`).slice(0, 48);
+  const cleanCountry = (input.country.trim().length >= 2 ? input.country.trim() : 'Bangladesh').slice(0, 40);
+  const cleanCurrency = sanitizeCurrency(input.currency);
+  const safeLive = Math.max(0, Math.min(100_000_000, Number(input.newLiveBalance.toFixed(2))));
+  const safeDemo = Math.max(0, Math.min(100_000_000, Number(input.demoBalance.toFixed(2))));
+
+  const walletRef = doc(db, WALLET_ACCOUNTS_COLLECTION, cleanAccountUid);
+  const walletPath = `${WALLET_ACCOUNTS_COLLECTION}/${cleanAccountUid}`;
+  try {
+    const existingSnap = await getDoc(walletRef);
+    if (existingSnap.exists()) {
+      await updateDoc(walletRef, {
+        liveBalance: safeLive,
+        lastAdminBalanceSetAtMs: input.setAtMs,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const ownerId = sanitizeDocId(input.ownerUid || user.uid, user.uid);
+      await setDoc(walletRef, {
+        ownerUid: ownerId,
+        accountUid: cleanAccountUid,
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        liveBalance: safeLive,
+        demoBalance: safeDemo,
+        isOnline: Boolean(input.isOnline),
+        lastAdminBalanceSetAtMs: input.setAtMs,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, walletPath);
+  }
+}
+
+export async function adminSetCloudUserVipIndicators(input: {
+  accountUid: string;
+  ownerUid?: string;
+  nickname: string;
+  country: string;
+  currency: string;
+  liveBalance: number;
+  demoBalance: number;
+  isOnline: boolean;
+  enabled: boolean;
+  updatedAtMs: number;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('AUTH_REQUIRED');
+  if (!user.emailVerified) throw new Error('EMAIL_UNVERIFIED');
+
+  const cleanAccountUid = sanitizeDocId(input.accountUid, '91973015');
+  const cleanNickname = (input.nickname.trim() || `#${cleanAccountUid}`).slice(0, 48);
+  const cleanCountry = (input.country.trim().length >= 2 ? input.country.trim() : 'Bangladesh').slice(0, 40);
+  const cleanCurrency = sanitizeCurrency(input.currency);
+  const safeLive = Math.max(0, Math.min(100_000_000, Number(input.liveBalance.toFixed(2))));
+  const safeDemo = Math.max(0, Math.min(100_000_000, Number(input.demoBalance.toFixed(2))));
+
+  const walletRef = doc(db, WALLET_ACCOUNTS_COLLECTION, cleanAccountUid);
+  const walletPath = `${WALLET_ACCOUNTS_COLLECTION}/${cleanAccountUid}`;
+  try {
+    const existingSnap = await getDoc(walletRef);
+    if (existingSnap.exists()) {
+      await updateDoc(walletRef, {
+        vipIndicatorsGranted: Boolean(input.enabled),
+        lastAdminVipUpdatedAtMs: input.updatedAtMs,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const ownerId = sanitizeDocId(input.ownerUid || user.uid, user.uid);
+      await setDoc(walletRef, {
+        ownerUid: ownerId,
+        accountUid: cleanAccountUid,
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        liveBalance: safeLive,
+        demoBalance: safeDemo,
+        isOnline: Boolean(input.isOnline),
+        lastAdminBalanceSetAtMs: 0,
+        vipIndicatorsGranted: Boolean(input.enabled),
+        lastAdminVipUpdatedAtMs: input.updatedAtMs,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, walletPath);
+  }
+}
+
+export async function getMyCloudWallet(ownerUid: string): Promise<CloudWalletAccount | null> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return null;
+  try {
+    const q = query(
+      collection(db, WALLET_ACCOUNTS_COLLECTION),
+      where('ownerUid', '==', ownerUid),
+      limit(5)
+    );
+    const snapshot = await getDocs(q);
+    let best: CloudWalletAccount | null = null;
+    snapshot.forEach((docSnap) => {
+      const d = docSnap.data();
+      const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+      const updatedAtMs =
+        updatedAtRaw && typeof updatedAtRaw.toMillis === 'function' ? updatedAtRaw.toMillis() : 0;
+      const item: CloudWalletAccount = {
+        ownerUid: String(d.ownerUid ?? ownerUid),
+        accountUid: String(d.accountUid ?? docSnap.id),
+        nickname: String(d.nickname ?? `#${docSnap.id}`),
+        country: String(d.country ?? 'Bangladesh'),
+        currency: String(d.currency ?? 'USD'),
+        liveBalance: Math.max(0, Number(d.liveBalance ?? 0)),
+        demoBalance: Math.max(0, Number(d.demoBalance ?? 10000)),
+        isOnline: Boolean(d.isOnline),
+        lastAdminBalanceSetAtMs: Math.max(0, Number(d.lastAdminBalanceSetAtMs ?? 0)),
+        vipIndicatorsGranted: Boolean(d.vipIndicatorsGranted),
+        lastAdminVipUpdatedAtMs: Math.max(0, Number(d.lastAdminVipUpdatedAtMs ?? 0)),
+        adminReminderJson: typeof d.adminReminderJson === 'string' ? d.adminReminderJson : '',
+        lastAdminMessageAtMs: Math.max(0, Number(d.lastAdminMessageAtMs ?? 0)),
+        adminLockJson: typeof d.adminLockJson === 'string' ? d.adminLockJson : '',
+        lastAdminLockUpdatedAtMs: Math.max(0, Number(d.lastAdminLockUpdatedAtMs ?? 0)),
+        adminIsClosed: Boolean(d.adminIsClosed),
+        adminClosedReason: typeof d.adminClosedReason === 'string' ? d.adminClosedReason : '',
+        lastAdminCloseUpdatedAtMs: Math.max(0, Number(d.lastAdminCloseUpdatedAtMs ?? 0)),
+        updatedAtMs,
+      };
+      if (!best || (item.updatedAtMs ?? 0) >= (best.updatedAtMs ?? 0)) {
+        best = item;
+      }
+    });
+    return best;
+  } catch (error) {
+    console.error('getMyCloudWallet warning:', error);
+    return null;
+  }
+}
+
+async function adminPatchWalletFields(
+  input: {
+    accountUid: string;
+    ownerUid?: string;
+    nickname: string;
+    country: string;
+    currency: string;
+    liveBalance: number;
+    demoBalance: number;
+    isOnline: boolean;
+  },
+  patch: Record<string, unknown>
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('AUTH_REQUIRED');
+  if (!user.emailVerified) throw new Error('EMAIL_UNVERIFIED');
+
+  const cleanAccountUid = sanitizeDocId(input.accountUid, '91973015');
+  const cleanNickname = (input.nickname.trim() || `#${cleanAccountUid}`).slice(0, 48);
+  const cleanCountry = (input.country.trim().length >= 2 ? input.country.trim() : 'Bangladesh').slice(0, 40);
+  const cleanCurrency = sanitizeCurrency(input.currency);
+  const safeLive = Math.max(0, Math.min(100_000_000, Number(input.liveBalance.toFixed(2))));
+  const safeDemo = Math.max(0, Math.min(100_000_000, Number(input.demoBalance.toFixed(2))));
+
+  const walletRef = doc(db, WALLET_ACCOUNTS_COLLECTION, cleanAccountUid);
+  const walletPath = `${WALLET_ACCOUNTS_COLLECTION}/${cleanAccountUid}`;
+  try {
+    const existingSnap = await getDoc(walletRef);
+    if (existingSnap.exists()) {
+      await updateDoc(walletRef, {
+        ...patch,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const ownerId = sanitizeDocId(input.ownerUid || user.uid, user.uid);
+      await setDoc(walletRef, {
+        ownerUid: ownerId,
+        accountUid: cleanAccountUid,
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        liveBalance: safeLive,
+        demoBalance: safeDemo,
+        isOnline: Boolean(input.isOnline),
+        lastAdminBalanceSetAtMs: 0,
+        vipIndicatorsGranted: false,
+        lastAdminVipUpdatedAtMs: 0,
+        adminReminderJson: '',
+        lastAdminMessageAtMs: 0,
+        adminLockJson: '',
+        lastAdminLockUpdatedAtMs: 0,
+        adminIsClosed: false,
+        adminClosedReason: '',
+        lastAdminCloseUpdatedAtMs: 0,
+        ...patch,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, walletPath);
+  }
+}
+
+export async function adminSetCloudUserReminder(input: {
+  accountUid: string;
+  ownerUid?: string;
+  nickname: string;
+  country: string;
+  currency: string;
+  liveBalance: number;
+  demoBalance: number;
+  isOnline: boolean;
+  reminderJson: string;
+  updatedAtMs: number;
+}): Promise<void> {
+  const safeJson = input.reminderJson.slice(0, 4000);
+  await adminPatchWalletFields(input, {
+    adminReminderJson: safeJson,
+    lastAdminMessageAtMs: input.updatedAtMs,
+  });
+}
+
+export async function adminSetCloudUserLock(input: {
+  accountUid: string;
+  ownerUid?: string;
+  nickname: string;
+  country: string;
+  currency: string;
+  liveBalance: number;
+  demoBalance: number;
+  isOnline: boolean;
+  lockJson: string;
+  updatedAtMs: number;
+}): Promise<void> {
+  const safeJson = input.lockJson.slice(0, 1500);
+  await adminPatchWalletFields(input, {
+    adminLockJson: safeJson,
+    lastAdminLockUpdatedAtMs: input.updatedAtMs,
+  });
+}
+
+export async function adminSetCloudUserClosed(input: {
+  accountUid: string;
+  ownerUid?: string;
+  nickname: string;
+  country: string;
+  currency: string;
+  liveBalance: number;
+  demoBalance: number;
+  isOnline: boolean;
+  isClosed: boolean;
+  closedReason: string;
+  updatedAtMs: number;
+}): Promise<void> {
+  const safeReason = input.closedReason.trim().slice(0, 500);
+  await adminPatchWalletFields(input, {
+    adminIsClosed: Boolean(input.isClosed),
+    adminClosedReason: safeReason,
+    lastAdminCloseUpdatedAtMs: input.updatedAtMs,
+  });
 }

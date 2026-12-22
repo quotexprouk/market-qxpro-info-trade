@@ -17,7 +17,12 @@ import {
   X,
 } from 'lucide-react';
 import { CURRENCIES, CurrencyCode } from '../data/currencies';
-import { ManagedUserRecord } from '../types/trading';
+import {
+  getMyCloudWallet,
+  signInWithGooglePopup,
+  syncMyCloudWalletAndProfile,
+} from '../firebase';
+import { ManagedUserRecord, UserLockState } from '../types/trading';
 
 export const DEMO_AUTH_USERS_KEY = 'qx_demo_auth_users_v1';
 export const DEMO_AUTH_SESSION_KEY = 'qx_demo_auth_session_v1';
@@ -608,6 +613,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginSuccessMsg, setLoginSuccessMsg] = useState<string | null>(null);
   const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
 
   // Login 2FA OTP step (returning user login only)
   const [otpStep, setOtpStep] = useState(false);
@@ -759,8 +765,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       isOnline: true,
       lastSeenLabel: 'Active session',
       licenseKey: null,
-      vipIndicatorsEnabled: true,
-      vipMembersEnabled: true,
+      vipIndicatorsEnabled: false,
+      vipMembersEnabled: false,
       reminderMessage: null,
       lockState: null,
       isClosed: false,
@@ -855,8 +861,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         isOnline: true,
         lastSeenLabel: 'Active session',
         licenseKey: null,
-        vipIndicatorsEnabled: true,
-        vipMembersEnabled: true,
+        vipIndicatorsEnabled: false,
+        vipMembersEnabled: false,
         reminderMessage: null,
         lockState: null,
         isClosed: false,
@@ -879,6 +885,160 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       setRegError('Could not complete registration. Please try again.');
     } finally {
       setRegSubmitting(false);
+    }
+  };
+
+  /* GOOGLE SIGN-IN (FIREBASE AUTH): Real verified cross-device account + instant Firestore sync */
+  const handleGoogleAuthClick = async (origin: 'login' | 'register') => {
+    if (googleSubmitting) return;
+    setLoginError(null);
+    setRegError(null);
+    setGoogleSubmitting(true);
+    try {
+      const fbUser = await signInWithGooglePopup();
+      const emailClean = (fbUser.email || '').trim().toLowerCase();
+      if (!emailClean) {
+        const msg = 'Could not read Gmail address from Google Sign-In.';
+        if (origin === 'register') setRegError(msg);
+        else setLoginError(msg);
+        return;
+      }
+
+      const existingWallet = await getMyCloudWallet(fbUser.uid);
+      const localMatch = managedUsers.find(
+        (u) => u.email.toLowerCase() === emailClean || (existingWallet && u.uid === existingWallet.accountUid)
+      );
+
+      const now = Date.now();
+      const uid = existingWallet?.accountUid || localMatch?.uid || generateUid();
+      const id = localMatch?.id || `google-user-${uid}`;
+      const displayParts = (fbUser.displayName || '').trim().split(/\s+/);
+      const firstName = localMatch?.firstName || displayParts[0] || '';
+      const lastName = localMatch?.lastName || displayParts.slice(1).join(' ') || '';
+      const nickname =
+        existingWallet?.nickname ||
+        localMatch?.nickname ||
+        (fbUser.displayName?.trim() || `#${uid}`);
+      const chosenCountry =
+        existingWallet?.country || localMatch?.country || regCountry.trim() || 'Bangladesh';
+      const chosenCurrency = (existingWallet?.currency ||
+        localMatch?.currency ||
+        regCurrency ||
+        'USD') as CurrencyCode;
+
+      let parsedLock: UserLockState | null = localMatch?.lockState ?? null;
+      if (existingWallet && (existingWallet.lastAdminLockUpdatedAtMs ?? 0) > 0) {
+        if (existingWallet.adminLockJson) {
+          try {
+            const raw = JSON.parse(existingWallet.adminLockJson) as UserLockState;
+            parsedLock = raw && typeof raw.locked === 'boolean' ? raw : null;
+          } catch {
+            parsedLock = null;
+          }
+        } else {
+          parsedLock = null;
+        }
+      }
+
+      const resolvedLiveBalance = existingWallet
+        ? existingWallet.liveBalance
+        : localMatch?.liveBalance ?? 0;
+      const resolvedDemoBalance = existingWallet
+        ? existingWallet.demoBalance
+        : localMatch?.demoBalance ?? 10000;
+      const resolvedVipIndicators = existingWallet
+        ? Boolean(existingWallet.vipIndicatorsGranted)
+        : Boolean(localMatch?.vipIndicatorsEnabled);
+      const resolvedClosed = existingWallet
+        ? Boolean(existingWallet.adminIsClosed)
+        : Boolean(localMatch?.isClosed);
+      const resolvedClosedReason = existingWallet
+        ? existingWallet.adminClosedReason || ''
+        : localMatch?.closedReason || '';
+
+      const userRecord: ManagedUserRecord = {
+        id,
+        uid,
+        nickname,
+        email: emailClean,
+        firstName,
+        lastName,
+        dob: localMatch?.dob || '',
+        country: chosenCountry,
+        address: localMatch?.address || '',
+        avatarUrl: localMatch?.avatarUrl ?? fbUser.photoURL ?? null,
+        liveBalance: resolvedLiveBalance,
+        demoBalance: resolvedDemoBalance,
+        currency: chosenCurrency,
+        isOnline: !resolvedClosed,
+        lastSeenLabel: resolvedClosed ? 'Closed' : 'Cloud active',
+        licenseKey: localMatch?.licenseKey ?? null,
+        vipIndicatorsEnabled: resolvedVipIndicators,
+        vipMembersEnabled: localMatch?.vipMembersEnabled ?? false,
+        reminderMessage: null,
+        lockState: parsedLock,
+        isClosed: resolvedClosed,
+        closedReason: resolvedClosedReason,
+        closedAtMs: resolvedClosed ? now : null,
+        isCurrentSession: true,
+        cloudOwnerUid: fbUser.uid,
+        isCloudSynced: true,
+        lastAdminBalanceSetAtMs: existingWallet?.lastAdminBalanceSetAtMs ?? 0,
+        lastAdminVipUpdatedAtMs: existingWallet?.lastAdminVipUpdatedAtMs ?? 0,
+        lastAdminMessageAtMs: existingWallet?.lastAdminMessageAtMs ?? 0,
+        lastAdminLockUpdatedAtMs: existingWallet?.lastAdminLockUpdatedAtMs ?? 0,
+        lastAdminCloseUpdatedAtMs: existingWallet?.lastAdminCloseUpdatedAtMs ?? 0,
+      };
+
+      try {
+        await syncMyCloudWalletAndProfile({
+          accountUid: uid,
+          email: emailClean,
+          nickname,
+          country: chosenCountry,
+          currency: chosenCurrency,
+          liveBalance: resolvedLiveBalance,
+          demoBalance: resolvedDemoBalance,
+          isOnline: true,
+          syncBalance: false,
+        });
+      } catch (syncErr) {
+        console.error('Google Sign-In cloud profile sync warning:', syncErr);
+      }
+
+      const session: DemoAuthSession = {
+        userId: id,
+        email: emailClean,
+        loggedInAtMs: now,
+        lastActiveAtMs: now,
+        rememberMe: true,
+      };
+
+      onRegisterUser(userRecord);
+      onLoginComplete(userRecord, session, existingWallet ? 'login' : 'register');
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const rawMsg = err instanceof Error ? err.message : '';
+      let msg = 'Google Sign-In failed. Please try again.';
+      if (code === 'auth/popup-closed-by-user' || rawMsg.includes('popup-closed-by-user')) {
+        msg = 'Google Sign-In cancelled.';
+      } else if (code === 'auth/popup-blocked' || rawMsg.includes('popup-blocked')) {
+        msg =
+          'Popup was blocked by your browser. Please allow popups in Chrome or open the Shared App URL in a new tab.';
+      } else if (code === 'auth/unauthorized-domain' || rawMsg.includes('unauthorized-domain')) {
+        msg = `This domain (${window.location.hostname}) is not authorized in Firebase Authentication → Authorized domains.`;
+      } else if (code === 'auth/operation-not-allowed') {
+        msg = 'Google Sign-In is disabled in Firebase Console → Authentication → Sign-in method.';
+      } else if (code) {
+        msg = `Google Sign-In failed (${code}). Please try again.`;
+      }
+      if (origin === 'register') setRegError(msg);
+      else setLoginError(msg);
+    } finally {
+      setGoogleSubmitting(false);
     }
   };
 
@@ -1456,15 +1616,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   <div className="h-[1px] flex-1 bg-[#3A4056]" />
                 </div>
 
-                <div className="flex justify-center">
+                <div className="flex flex-col items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setInfoModal('google')}
+                    disabled={googleSubmitting}
+                    onClick={() => void handleGoogleAuthClick('login')}
                     aria-label="Sign in via Google"
-                    className="w-[64px] h-[44px] rounded-[6px] border border-[#4D546B] hover:border-[#6E7796] hover:bg-white/[0.04] transition-all flex items-center justify-center cursor-pointer"
+                    className="w-full max-w-[260px] h-[44px] px-4 rounded-[6px] border border-[#4D546B] hover:border-[#6E7796] hover:bg-white/[0.06] disabled:opacity-60 transition-all flex items-center justify-center gap-2.5 cursor-pointer text-[13px] font-bold text-white"
                   >
-                    <GoogleLogoMark className="w-5 h-5" />
+                    <GoogleLogoMark className="w-5 h-5 shrink-0" />
+                    <span>{googleSubmitting ? 'Connecting Google...' : 'Continue with Google'}</span>
                   </button>
+                  <span className="text-[11px] text-[#7B839C]">
+                    Instant cross-device sync • Free & verified
+                  </span>
                 </div>
               </form>
             )}
@@ -1856,15 +2021,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   <div className="h-[1px] flex-1 bg-[#3A4056]" />
                 </div>
 
-                <div className="flex justify-center">
+                <div className="flex flex-col items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setInfoModal('google')}
+                    disabled={googleSubmitting}
+                    onClick={() => void handleGoogleAuthClick('register')}
                     aria-label="Sign in via Google"
-                    className="w-[64px] h-[44px] rounded-[6px] border border-[#4D546B] hover:border-[#6E7796] hover:bg-white/[0.04] transition-all flex items-center justify-center cursor-pointer"
+                    className="w-full max-w-[260px] h-[44px] px-4 rounded-[6px] border border-[#4D546B] hover:border-[#6E7796] hover:bg-white/[0.06] disabled:opacity-60 transition-all flex items-center justify-center gap-2.5 cursor-pointer text-[13px] font-bold text-white"
                   >
-                    <GoogleLogoMark className="w-5 h-5" />
+                    <GoogleLogoMark className="w-5 h-5 shrink-0" />
+                    <span>{googleSubmitting ? 'Connecting Google...' : 'Continue with Google'}</span>
                   </button>
+                  <span className="text-[11px] text-[#7B839C]">
+                    Starts with $0.00 Live & $10,000 Demo • Cloud synced
+                  </span>
                 </div>
               </form>
             )}

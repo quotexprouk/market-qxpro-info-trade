@@ -16,6 +16,8 @@ import {
   ManagedUserRecord,
   TimeframeKey,
   TradeOrder,
+  UserLockState,
+  UserReminderMessage,
   VipIndicatorConfig,
 } from './types/trading';
 import { TopHeader } from './components/TopHeader';
@@ -87,15 +89,35 @@ import {
 } from './data/signalsAndLeaderboard';
 import { TIMEFRAME_MOTION_PROFILE, TIMEFRAME_MS, createIndicatorInstance } from './data/chartTools';
 import {
+  addVipAdminEmail,
+  adminSetCloudUserClosed,
+  adminSetCloudUserLiveBalance,
+  adminSetCloudUserLock,
+  adminSetCloudUserReminder,
+  adminSetCloudUserVipIndicators,
   auth,
+  checkIsCloudAdmin,
+  CLOUD_ADMIN_EMAIL,
+  CloudUserProfile,
+  CloudWalletAccount,
   deletePublicLeaderboardOverride,
   GLOBAL_REFRESH_ACCOUNT_MARKER,
+  isVerifiedSuperAdmin,
   PublicLeaderboardOverride,
   publishGlobalLeaderboardRefreshSignal,
+  removeVipAdminEmail,
   savePublicLeaderboardOverride,
   signInWithGooglePopup,
+  signOutFirebaseAuth,
+  subscribeAdminCloudProfiles,
+  subscribeAdminCloudWallets,
   subscribeAuthUser,
+  subscribeMyCloudWallet,
+  subscribeMyVipAdminStatus,
   subscribePublicLeaderboardOverrides,
+  subscribeVipAdminsList,
+  syncMyCloudWalletAndProfile,
+  VipAdminRecord,
 } from './firebase';
 
 // Real official UTC clock anchored directly to Date.now()
@@ -710,7 +732,7 @@ function AppWorkspace() {
     } catch {
       // Ignore storage error
     }
-    return 2838.86;
+    return 0;
   });
   const [demoBalance, setDemoBalance] = useState<number>(() => {
     try {
@@ -722,7 +744,7 @@ function AppWorkspace() {
     } catch {
       // Ignore storage error
     }
-    return 4913.75;
+    return 10000;
   });
   const [demoAuthSession, setDemoAuthSession] = useState<DemoAuthSession | null>(() =>
     loadDemoAuthSession()
@@ -744,7 +766,7 @@ function AppWorkspace() {
     } catch {
       // Ignore storage error
     }
-    return { amount: 2838.86, dateMs: Date.now() };
+    return { amount: 0, dateMs: Date.now() };
   });
   const [balanceHidden, setBalanceHidden] = useState<boolean>(false);
   const [dailyLossLimit, setDailyLossLimit] = useState<number | null>(null);
@@ -1027,14 +1049,14 @@ function AppWorkspace() {
       country: 'Bangladesh',
       address: '',
       avatarUrl: null,
-      liveBalance: 2838.86,
-      demoBalance: 4913.75,
+      liveBalance: 0,
+      demoBalance: 10000,
       currency: 'USD',
       isOnline: true,
       lastSeenLabel: 'Active session',
       licenseKey: null,
-      vipIndicatorsEnabled: true,
-      vipMembersEnabled: true,
+      vipIndicatorsEnabled: false,
+      vipMembersEnabled: false,
       reminderMessage: null,
       lockState: null,
       isClosed: false,
@@ -1118,9 +1140,26 @@ function AppWorkspace() {
     }
   }, [vipIndicatorsSession, utcNowMs, disableVipIndicatorCompletely, showAdminVipNotice]);
 
+  const [isCloudAdmin, setIsCloudAdmin] = useState<boolean>(false);
+  const [isSuperAdmin, setIsSuperAdmin] = useState<boolean>(false);
+  const [vipAdminsList, setVipAdminsList] = useState<VipAdminRecord[]>([]);
+  const [cloudWallets, setCloudWallets] = useState<CloudWalletAccount[]>([]);
+  const [cloudProfiles, setCloudProfiles] = useState<CloudUserProfile[]>([]);
+  const lastAppliedAdminBalanceSetAtMsRef = useRef<number>(0);
+  const lastAppliedAdminVipUpdatedAtMsRef = useRef<number>(0);
+  const lastAppliedAdminMessageAtMsRef = useRef<number>(0);
+  const lastAppliedAdminLockUpdatedAtMsRef = useRef<number>(0);
+  const lastAppliedAdminCloseUpdatedAtMsRef = useRef<number>(0);
+  const syncedManagedUsersRef = useRef<ManagedUserRecord[]>([]);
+  const lastSyncedWalletKeyRef = useRef<string>('');
+  const didInitialWalletSyncUidRef = useRef<string | null>(null);
+  const accountCurrencyRef = useRef<CurrencyCode>(accountCurrency);
+  accountCurrencyRef.current = accountCurrency;
+  const settledTradeIdsRef = useRef<Set<string>>(new Set());
+
   const syncedManagedUsers = useMemo(() => {
     const activeLicense = vipIndicatorsLicenseKey ?? vipLicenseKey ?? null;
-    return managedUsers.map((user) => {
+    const baseList = managedUsers.map((user) => {
       if (user.id !== activeManagedUserId) return user;
       return {
         ...user,
@@ -1140,6 +1179,149 @@ function AppWorkspace() {
         isCurrentSession: true,
       };
     });
+
+    if (!isCloudAdmin || cloudWallets.length === 0) return baseList;
+
+    const profileByOwner = new Map<string, CloudUserProfile>();
+    for (const p of cloudProfiles) {
+      profileByOwner.set(p.ownerUid, p);
+    }
+
+    const walletByUid = new Map<string, CloudWalletAccount>();
+    for (const w of cloudWallets) {
+      walletByUid.set(w.accountUid, w);
+    }
+
+    const matchedUids = new Set<string>();
+    const enriched = baseList.map((u) => {
+      const cw = walletByUid.get(u.uid);
+      if (!cw) return u;
+      matchedUids.add(u.uid);
+      const cp = profileByOwner.get(cw.ownerUid);
+      const cloudVipTs = cw.lastAdminVipUpdatedAtMs ?? 0;
+      const localVipTs = u.lastAdminVipUpdatedAtMs ?? 0;
+      const resolvedVipIndicators =
+        cloudVipTs > 0 && cloudVipTs >= localVipTs
+          ? Boolean(cw.vipIndicatorsGranted)
+          : u.vipIndicatorsEnabled;
+
+      const cloudMsgTs = cw.lastAdminMessageAtMs ?? 0;
+      const localMsgTs = u.lastAdminMessageAtMs ?? 0;
+      let resolvedReminder: UserReminderMessage | null = u.reminderMessage;
+      if (cloudMsgTs > 0 && cloudMsgTs >= localMsgTs) {
+        if (cw.adminReminderJson) {
+          try {
+            const parsed = JSON.parse(cw.adminReminderJson) as UserReminderMessage;
+            resolvedReminder = parsed && typeof parsed.id === 'string' ? parsed : null;
+          } catch {
+            resolvedReminder = null;
+          }
+        } else {
+          resolvedReminder = null;
+        }
+      }
+
+      const cloudLockTs = cw.lastAdminLockUpdatedAtMs ?? 0;
+      const localLockTs = u.lastAdminLockUpdatedAtMs ?? 0;
+      let resolvedLock: UserLockState | null = u.lockState;
+      if (cloudLockTs > 0 && cloudLockTs >= localLockTs) {
+        if (cw.adminLockJson) {
+          try {
+            const parsed = JSON.parse(cw.adminLockJson) as UserLockState;
+            resolvedLock = parsed && typeof parsed.locked === 'boolean' ? parsed : null;
+          } catch {
+            resolvedLock = null;
+          }
+        } else {
+          resolvedLock = null;
+        }
+      }
+
+      const cloudCloseTs = cw.lastAdminCloseUpdatedAtMs ?? 0;
+      const localCloseTs = u.lastAdminCloseUpdatedAtMs ?? 0;
+      const useCloudClose = cloudCloseTs > 0 && cloudCloseTs >= localCloseTs;
+
+      return {
+        ...u,
+        email: cp?.email || u.email,
+        nickname: cw.nickname || u.nickname,
+        country: cw.country || u.country,
+        liveBalance: u.id === activeManagedUserId ? u.liveBalance : cw.liveBalance,
+        demoBalance: u.id === activeManagedUserId ? u.demoBalance : cw.demoBalance,
+        isOnline: u.id === activeManagedUserId ? u.isOnline : cw.isOnline,
+        vipIndicatorsEnabled: resolvedVipIndicators,
+        reminderMessage: resolvedReminder,
+        lockState: resolvedLock,
+        isClosed: useCloudClose ? Boolean(cw.adminIsClosed) : u.isClosed,
+        closedReason: useCloudClose ? cw.adminClosedReason || '' : u.closedReason,
+        cloudOwnerUid: cw.ownerUid,
+        isCloudSynced: true,
+        lastAdminBalanceSetAtMs: cw.lastAdminBalanceSetAtMs,
+        lastAdminVipUpdatedAtMs: Math.max(cloudVipTs, localVipTs),
+        lastAdminMessageAtMs: Math.max(cloudMsgTs, localMsgTs),
+        lastAdminLockUpdatedAtMs: Math.max(cloudLockTs, localLockTs),
+        lastAdminCloseUpdatedAtMs: Math.max(cloudCloseTs, localCloseTs),
+      };
+    });
+
+    const extras: ManagedUserRecord[] = [];
+    for (const cw of cloudWallets) {
+      if (matchedUids.has(cw.accountUid)) continue;
+      const cp = profileByOwner.get(cw.ownerUid);
+      const currencyCode = (cp?.currency || cw.currency || 'USD') as CurrencyCode;
+      let parsedMsg: UserReminderMessage | null = null;
+      if (cw.adminReminderJson) {
+        try {
+          const p = JSON.parse(cw.adminReminderJson) as UserReminderMessage;
+          parsedMsg = p && typeof p.id === 'string' ? p : null;
+        } catch {
+          parsedMsg = null;
+        }
+      }
+      let parsedLock: UserLockState | null = null;
+      if (cw.adminLockJson) {
+        try {
+          const p = JSON.parse(cw.adminLockJson) as UserLockState;
+          parsedLock = p && typeof p.locked === 'boolean' ? p : null;
+        } catch {
+          parsedLock = null;
+        }
+      }
+      extras.push({
+        id: `cloud-${cw.accountUid}`,
+        uid: cw.accountUid,
+        nickname: cw.nickname || cp?.nickname || `#${cw.accountUid}`,
+        email: cp?.email || `uid-${cw.accountUid}@cloud.user`,
+        firstName: '',
+        lastName: '',
+        dob: '',
+        country: cw.country || cp?.country || 'Bangladesh',
+        address: '',
+        avatarUrl: null,
+        liveBalance: cw.liveBalance,
+        demoBalance: cw.demoBalance,
+        currency: currencyCode,
+        isOnline: cw.isOnline,
+        lastSeenLabel: cw.adminIsClosed ? 'Closed' : cw.isOnline ? 'Cloud active' : 'Cloud synced',
+        licenseKey: null,
+        vipIndicatorsEnabled: Boolean(cw.vipIndicatorsGranted),
+        vipMembersEnabled: false,
+        reminderMessage: parsedMsg,
+        lockState: parsedLock,
+        isClosed: Boolean(cw.adminIsClosed),
+        closedReason: cw.adminClosedReason || '',
+        closedAtMs: cw.adminIsClosed ? cw.lastAdminCloseUpdatedAtMs ?? null : null,
+        cloudOwnerUid: cw.ownerUid,
+        isCloudSynced: true,
+        lastAdminBalanceSetAtMs: cw.lastAdminBalanceSetAtMs,
+        lastAdminVipUpdatedAtMs: cw.lastAdminVipUpdatedAtMs ?? 0,
+        lastAdminMessageAtMs: cw.lastAdminMessageAtMs ?? 0,
+        lastAdminLockUpdatedAtMs: cw.lastAdminLockUpdatedAtMs ?? 0,
+        lastAdminCloseUpdatedAtMs: cw.lastAdminCloseUpdatedAtMs ?? 0,
+      });
+    }
+
+    return [...enriched, ...extras];
   }, [
     managedUsers,
     activeManagedUserId,
@@ -1149,7 +1331,12 @@ function AppWorkspace() {
     accountCurrency,
     vipIndicatorsLicenseKey,
     vipLicenseKey,
+    isCloudAdmin,
+    cloudWallets,
+    cloudProfiles,
   ]);
+
+  syncedManagedUsersRef.current = syncedManagedUsers;
 
   const currentActiveUser = useMemo(
     () =>
@@ -1161,19 +1348,65 @@ function AppWorkspace() {
 
   const activeAccountEmail = currentActiveUser?.email ?? 'quotexpro@support.mail';
   const activeAccountId = currentActiveUser?.uid ?? '91973015';
-  const effectiveVipIndicatorsAllowed = currentActiveUser?.vipIndicatorsEnabled ?? true;
-  const effectiveVipMembersAllowed = currentActiveUser?.vipMembersEnabled ?? true;
+  const hasActiveManualVipLicense = Boolean(
+    vipIndicatorsSession &&
+      (vipIndicatorsSession.mode === 'permanent' ||
+        (vipIndicatorsSession.mode === 'demo' &&
+          typeof vipIndicatorsSession.expiresAtMs === 'number' &&
+          utcNowMs < vipIndicatorsSession.expiresAtMs))
+  );
+  const adminGrantedVipIndicators = Boolean(currentActiveUser?.vipIndicatorsEnabled);
+  const effectiveVipIndicatorsAllowed = adminGrantedVipIndicators || hasActiveManualVipLicense;
+  const effectiveVipMembersAllowed = currentActiveUser?.vipMembersEnabled ?? false;
 
   const handleUpdateManagedUser = useCallback(
     (userId: string, updater: (prev: ManagedUserRecord) => ManagedUserRecord) => {
-      let updatedTarget: ManagedUserRecord | null = null;
+      const prevCandidate =
+        syncedManagedUsersRef.current.find((u) => u.id === userId) ?? null;
+      const updatedCandidate = prevCandidate ? updater(prevCandidate) : null;
+      const nowMs = Date.now();
+
+      const msgChanged = Boolean(
+        prevCandidate &&
+          updatedCandidate &&
+          (prevCandidate.reminderMessage?.id ?? null) !==
+            (updatedCandidate.reminderMessage?.id ?? null)
+      );
+      const lockChanged = Boolean(
+        prevCandidate &&
+          updatedCandidate &&
+          JSON.stringify(prevCandidate.lockState ?? null) !==
+            JSON.stringify(updatedCandidate.lockState ?? null)
+      );
+      const closeChanged = Boolean(
+        prevCandidate &&
+          updatedCandidate &&
+          (prevCandidate.isClosed !== updatedCandidate.isClosed ||
+            prevCandidate.closedReason !== updatedCandidate.closedReason)
+      );
+
+      const finalUpdated = updatedCandidate
+        ? {
+            ...updatedCandidate,
+            ...(msgChanged ? { lastAdminMessageAtMs: nowMs } : {}),
+            ...(lockChanged ? { lastAdminLockUpdatedAtMs: nowMs } : {}),
+            ...(closeChanged ? { lastAdminCloseUpdatedAtMs: nowMs } : {}),
+          }
+        : null;
+
       setManagedUsers((prev) => {
-        const nextList = prev.map((u) => {
-          if (u.id !== userId) return u;
-          const next = updater(u);
-          updatedTarget = next;
-          return next;
-        });
+        const exists = prev.some((u) => u.id === userId);
+        let nextList: ManagedUserRecord[];
+        if (exists) {
+          nextList = prev.map((u) => {
+            if (u.id !== userId) return u;
+            return finalUpdated ?? updater(u);
+          });
+        } else if (finalUpdated) {
+          nextList = [...prev, finalUpdated];
+        } else {
+          return prev;
+        }
         try {
           localStorage.setItem('qx_vip_managed_users_v1', JSON.stringify(nextList));
         } catch {
@@ -1182,14 +1415,13 @@ function AppWorkspace() {
         return nextList;
       });
 
-      if (userId === activeManagedUserId && updatedTarget) {
-        const nextUser = updatedTarget as ManagedUserRecord;
-        if (nextUser.reminderMessage?.id) {
+      if (userId === activeManagedUserId && finalUpdated) {
+        if (finalUpdated.reminderMessage?.id) {
           setDismissedReminderId((cur) =>
-            cur === nextUser.reminderMessage?.id ? cur : null
+            cur === finalUpdated.reminderMessage?.id ? cur : null
           );
         }
-        if (!nextUser.vipIndicatorsEnabled) {
+        if (!finalUpdated.vipIndicatorsEnabled && (finalUpdated.lastAdminVipUpdatedAtMs ?? 0) > 0) {
           setVipIndicatorConfig((prevCfg) => {
             if (!prevCfg.enabled) return prevCfg;
             const disabledCfg = { ...prevCfg, enabled: false };
@@ -1202,12 +1434,83 @@ function AppWorkspace() {
           });
           setActiveSidebarSection((cur) => (cur === 'vipIndicators' ? 'trade' : cur));
         }
-        if (!nextUser.vipMembersEnabled) {
+        if (!finalUpdated.vipMembersEnabled) {
           setActiveSidebarSection((cur) => (cur === 'vipMembers' ? 'trade' : cur));
         }
       }
+
+      if (finalUpdated && isCloudAdmin && auth.currentUser?.emailVerified) {
+        const basePayload = {
+          accountUid: finalUpdated.uid,
+          ownerUid: finalUpdated.cloudOwnerUid,
+          nickname: finalUpdated.nickname,
+          country: finalUpdated.country,
+          currency: finalUpdated.currency,
+          liveBalance: finalUpdated.liveBalance,
+          demoBalance: finalUpdated.demoBalance,
+          isOnline: finalUpdated.isOnline,
+          updatedAtMs: nowMs,
+        };
+        if (msgChanged) {
+          let reminderJson = '';
+          if (finalUpdated.reminderMessage) {
+            const safeIcon =
+              finalUpdated.reminderMessage.iconSrc.length <= 1000
+                ? finalUpdated.reminderMessage.iconSrc
+                : '/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png';
+            reminderJson = JSON.stringify({
+              ...finalUpdated.reminderMessage,
+              iconSrc: safeIcon,
+            }).slice(0, 4000);
+          }
+          void adminSetCloudUserReminder({
+            ...basePayload,
+            reminderJson,
+          })
+            .then(() => {
+              showAdminVipNotice(
+                reminderJson
+                  ? `Reminder message sent to ${finalUpdated.nickname} (cloud synced).`
+                  : `Reminder message cleared for ${finalUpdated.nickname}.`
+              );
+            })
+            .catch((err) => console.error('Cloud reminder sync failed:', err));
+        }
+        if (lockChanged) {
+          const lockJson = finalUpdated.lockState
+            ? JSON.stringify(finalUpdated.lockState).slice(0, 1500)
+            : '';
+          void adminSetCloudUserLock({
+            ...basePayload,
+            lockJson,
+          })
+            .then(() => {
+              showAdminVipNotice(
+                lockJson
+                  ? `Account locked for ${finalUpdated.nickname} (cloud synced).`
+                  : `Account unlocked for ${finalUpdated.nickname} (cloud synced).`
+              );
+            })
+            .catch((err) => console.error('Cloud lock sync failed:', err));
+        }
+        if (closeChanged) {
+          void adminSetCloudUserClosed({
+            ...basePayload,
+            isClosed: Boolean(finalUpdated.isClosed),
+            closedReason: finalUpdated.closedReason || '',
+          })
+            .then(() => {
+              showAdminVipNotice(
+                finalUpdated.isClosed
+                  ? `Account closed for ${finalUpdated.nickname} (cloud synced).`
+                  : `Account reactivated for ${finalUpdated.nickname} (cloud synced).`
+              );
+            })
+            .catch((err) => console.error('Cloud close sync failed:', err));
+        }
+      }
     },
-    [activeManagedUserId]
+    [activeManagedUserId, isCloudAdmin, showAdminVipNotice]
   );
 
   const handleSwitchManagedLogin = useCallback(
@@ -1295,6 +1598,19 @@ function AppWorkspace() {
         setDemoBalance(userRecord.demoBalance);
         setAccountCurrency(userRecord.currency);
         setAccountMode(userRecord.liveBalance > 0 ? 'live' : 'demo');
+        if (mode === 'register') {
+          clearVipIndicatorsSession();
+          setVipIndicatorsSession(null);
+          disableVipIndicatorCompletely();
+        } else if (!userRecord.vipIndicatorsEnabled) {
+          setVipIndicatorsSession((cur) => {
+            if (cur?.mode === 'admin') {
+              clearVipIndicatorsSession();
+              return null;
+            }
+            return cur;
+          });
+        }
         setManagedUsers((prev) => {
           const exists = prev.some((u) => u.id === userRecord.id);
           const base = exists
@@ -1332,7 +1648,7 @@ function AppWorkspace() {
         triggerLoading(220);
       }, delayMs);
     },
-    [triggerLoading]
+    [triggerLoading, disableVipIndicatorCompletely]
   );
 
   // Stay logged in while active; auto-logout after 3 days (72h) of inactivity
@@ -1476,11 +1792,416 @@ function AppWorkspace() {
     const unsubAuth = subscribeAuthUser((u) => {
       setAuthUid(u ? u.uid : null);
       setAuthEmail(u ? u.email ?? null : null);
+      if (!u) {
+        setIsCloudAdmin(false);
+        setIsSuperAdmin(false);
+        setVipAdminsList([]);
+        setCloudWallets([]);
+        setCloudProfiles([]);
+        didInitialWalletSyncUidRef.current = null;
+        return;
+      }
+      const superFlag = isVerifiedSuperAdmin(u);
+      setIsSuperAdmin(superFlag);
+      void checkIsCloudAdmin(u).then((ok) => {
+        setIsCloudAdmin(ok);
+        if (!ok) {
+          setVipAccessSession(null);
+          setActiveSidebarSection((cur) => (cur === 'vipAccess' ? 'trade' : cur));
+        }
+      });
     });
     return () => {
       unsubAuth();
     };
   }, []);
+
+  // Real-time Sub-Admin permission check for non-super-admins (instant grant & revocation)
+  useEffect(() => {
+    if (!authUid || !authEmail || isSuperAdmin) return;
+    const unsub = subscribeMyVipAdminStatus(authEmail, (approved) => {
+      setIsCloudAdmin((prev) => {
+        if (prev && !approved) {
+          setVipAccessSession(null);
+          setActiveSidebarSection((cur) => (cur === 'vipAccess' ? 'trade' : cur));
+          showAdminVipNotice('Your Admin access was revoked by the Main Owner.');
+        } else if (!prev && approved) {
+          showAdminVipNotice('Admin access granted! You can now open VIP ACCESS.');
+        }
+        return approved;
+      });
+    });
+    return () => {
+      unsub();
+    };
+  }, [authUid, authEmail, isSuperAdmin, showAdminVipNotice]);
+
+  // Real-time list of approved Sub-Admins (Super Admin only)
+  useEffect(() => {
+    if (!isSuperAdmin || !authUid) {
+      setVipAdminsList([]);
+      return;
+    }
+    const unsub = subscribeVipAdminsList(
+      (list) => setVipAdminsList(list),
+      (err) => console.error('VIP admins list warning:', err)
+    );
+    return () => {
+      unsub();
+    };
+  }, [isSuperAdmin, authUid]);
+
+  // Keep latest values in a ref so one-shot wallet initialization doesn't re-run on balance ticks
+  const initialWalletSyncPayloadRef = useRef({
+    accountUid: activeAccountId,
+    email: activeAccountEmail,
+    nickname: accountProfile.nickname,
+    country: accountProfile.country,
+    currency: accountCurrency,
+    liveBalance,
+    demoBalance,
+  });
+  initialWalletSyncPayloadRef.current = {
+    accountUid: activeAccountId,
+    email: activeAccountEmail,
+    nickname: accountProfile.nickname,
+    country: accountProfile.country,
+    currency: accountCurrency,
+    liveBalance,
+    demoBalance,
+  };
+
+  // Real-time cloud wallet listener for the currently signed-in Google user (cross-device / cross-IP)
+  useEffect(() => {
+    if (!authUid || !auth.currentUser?.emailVerified) return;
+    try {
+      const savedTs = Number(localStorage.getItem(`qx_last_admin_bal_set_at_${authUid}`) || '0');
+      if (Number.isFinite(savedTs) && savedTs > 0) {
+        lastAppliedAdminBalanceSetAtMsRef.current = savedTs;
+      }
+      const savedVipTs = Number(localStorage.getItem(`qx_last_admin_vip_set_at_${authUid}`) || '0');
+      if (Number.isFinite(savedVipTs) && savedVipTs > 0) {
+        lastAppliedAdminVipUpdatedAtMsRef.current = savedVipTs;
+      }
+      const savedMsgTs = Number(localStorage.getItem(`qx_last_admin_msg_set_at_${authUid}`) || '0');
+      if (Number.isFinite(savedMsgTs) && savedMsgTs > 0) {
+        lastAppliedAdminMessageAtMsRef.current = savedMsgTs;
+      }
+      const savedLockTs = Number(localStorage.getItem(`qx_last_admin_lock_set_at_${authUid}`) || '0');
+      if (Number.isFinite(savedLockTs) && savedLockTs > 0) {
+        lastAppliedAdminLockUpdatedAtMsRef.current = savedLockTs;
+      }
+      const savedCloseTs = Number(localStorage.getItem(`qx_last_admin_close_set_at_${authUid}`) || '0');
+      if (Number.isFinite(savedCloseTs) && savedCloseTs > 0) {
+        lastAppliedAdminCloseUpdatedAtMsRef.current = savedCloseTs;
+      }
+    } catch {
+      // Ignore storage error
+    }
+
+    const unsubWallet = subscribeMyCloudWallet(
+      authUid,
+      (wallet) => {
+        if (!wallet) return;
+        const setAt = wallet.lastAdminBalanceSetAtMs || 0;
+        if (setAt > 0 && setAt > lastAppliedAdminBalanceSetAtMsRef.current) {
+          lastAppliedAdminBalanceSetAtMsRef.current = setAt;
+          const curCode = accountCurrencyRef.current;
+          try {
+            localStorage.setItem(`qx_last_admin_bal_set_at_${authUid}`, String(setAt));
+          } catch {
+            // Ignore storage error
+          }
+          setLiveBalance((prev) =>
+            prev === wallet.liveBalance ? prev : wallet.liveBalance
+          );
+          lastSyncedWalletKeyRef.current = `${wallet.accountUid}|${wallet.liveBalance.toFixed(2)}|${curCode}`;
+          try {
+            localStorage.setItem('qx_live_balance_v1', String(wallet.liveBalance));
+          } catch {
+            // Ignore storage error
+          }
+          if (wallet.liveBalance > 0) {
+            setAccountMode((cur) => (cur === 'live' ? cur : 'live'));
+          }
+          showAdminVipNotice(
+            `Live balance updated by Admin: ${getCurrencyConfig(curCode).symbol}${wallet.liveBalance.toLocaleString(
+              'en-US',
+              { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+            )}`
+          );
+        }
+
+        const vipSetAt = wallet.lastAdminVipUpdatedAtMs || 0;
+        if (vipSetAt > 0 && vipSetAt > lastAppliedAdminVipUpdatedAtMsRef.current) {
+          lastAppliedAdminVipUpdatedAtMsRef.current = vipSetAt;
+          const granted = Boolean(wallet.vipIndicatorsGranted);
+          try {
+            localStorage.setItem(`qx_last_admin_vip_set_at_${authUid}`, String(vipSetAt));
+          } catch {
+            // Ignore storage error
+          }
+          setManagedUsers((prev) => {
+            const next = prev.map((u) =>
+              u.uid === wallet.accountUid || u.id === activeManagedUserId
+                ? {
+                    ...u,
+                    vipIndicatorsEnabled: granted,
+                    lastAdminVipUpdatedAtMs: vipSetAt,
+                  }
+                : u
+            );
+            try {
+              localStorage.setItem('qx_vip_managed_users_v1', JSON.stringify(next));
+            } catch {
+              // Ignore storage error
+            }
+            return next;
+          });
+          if (granted) {
+            setVipIndicatorsSession((cur) => {
+              if (
+                cur &&
+                (cur.mode === 'permanent' ||
+                  (cur.mode === 'demo' &&
+                    typeof cur.expiresAtMs === 'number' &&
+                    Date.now() < cur.expiresAtMs))
+              ) {
+                return cur;
+              }
+              const adminSession: VipIndicatorsSession = {
+                verified: true,
+                mode: 'admin',
+                licenseKey: 'ADMIN-GRANTED',
+                verifiedAt: vipSetAt,
+              };
+              saveVipIndicatorsSession(adminSession);
+              return adminSession;
+            });
+            showAdminVipNotice('VIP Indicators access granted by Admin!');
+          } else {
+            clearVipIndicatorsSession();
+            setVipIndicatorsSession(null);
+            disableVipIndicatorCompletely();
+            setActiveSidebarSection((cur) => (cur === 'vipIndicators' ? 'trade' : cur));
+            showAdminVipNotice('VIP Indicators access turned off by Admin.');
+          }
+        }
+
+        const msgTs = wallet.lastAdminMessageAtMs || 0;
+        if (msgTs > 0 && msgTs > lastAppliedAdminMessageAtMsRef.current) {
+          lastAppliedAdminMessageAtMsRef.current = msgTs;
+          try {
+            localStorage.setItem(`qx_last_admin_msg_set_at_${authUid}`, String(msgTs));
+          } catch {
+            // Ignore storage error
+          }
+          let nextReminder: UserReminderMessage | null = null;
+          if (wallet.adminReminderJson) {
+            try {
+              const p = JSON.parse(wallet.adminReminderJson) as UserReminderMessage;
+              if (p && typeof p.id === 'string' && p.expiresAtMs > Date.now()) {
+                nextReminder = p;
+              }
+            } catch {
+              nextReminder = null;
+            }
+          }
+          setManagedUsers((prev) => {
+            const next = prev.map((u) =>
+              u.uid === wallet.accountUid || u.id === activeManagedUserId
+                ? {
+                    ...u,
+                    reminderMessage: nextReminder,
+                    lastAdminMessageAtMs: msgTs,
+                  }
+                : u
+            );
+            try {
+              localStorage.setItem('qx_vip_managed_users_v1', JSON.stringify(next));
+            } catch {
+              // Ignore storage error
+            }
+            return next;
+          });
+          if (nextReminder?.id) {
+            setDismissedReminderId((cur) => (cur === nextReminder?.id ? cur : null));
+          }
+        }
+
+        const lockTs = wallet.lastAdminLockUpdatedAtMs || 0;
+        if (lockTs > 0 && lockTs > lastAppliedAdminLockUpdatedAtMsRef.current) {
+          lastAppliedAdminLockUpdatedAtMsRef.current = lockTs;
+          try {
+            localStorage.setItem(`qx_last_admin_lock_set_at_${authUid}`, String(lockTs));
+          } catch {
+            // Ignore storage error
+          }
+          let nextLock: UserLockState | null = null;
+          if (wallet.adminLockJson) {
+            try {
+              const p = JSON.parse(wallet.adminLockJson) as UserLockState;
+              nextLock = p && typeof p.locked === 'boolean' ? p : null;
+            } catch {
+              nextLock = null;
+            }
+          }
+          setManagedUsers((prev) => {
+            const next = prev.map((u) =>
+              u.uid === wallet.accountUid || u.id === activeManagedUserId
+                ? {
+                    ...u,
+                    lockState: nextLock,
+                    lastAdminLockUpdatedAtMs: lockTs,
+                  }
+                : u
+            );
+            try {
+              localStorage.setItem('qx_vip_managed_users_v1', JSON.stringify(next));
+            } catch {
+              // Ignore storage error
+            }
+            return next;
+          });
+          showAdminVipNotice(
+            nextLock?.locked
+              ? 'Your account has been locked by Admin.'
+              : 'Your account has been unlocked by Admin.'
+          );
+        }
+
+        const closeTs = wallet.lastAdminCloseUpdatedAtMs || 0;
+        if (closeTs > 0 && closeTs > lastAppliedAdminCloseUpdatedAtMsRef.current) {
+          lastAppliedAdminCloseUpdatedAtMsRef.current = closeTs;
+          try {
+            localStorage.setItem(`qx_last_admin_close_set_at_${authUid}`, String(closeTs));
+          } catch {
+            // Ignore storage error
+          }
+          const closedFlag = Boolean(wallet.adminIsClosed);
+          const closedReasonText = wallet.adminClosedReason || '';
+          setManagedUsers((prev) => {
+            const next = prev.map((u) =>
+              u.uid === wallet.accountUid || u.id === activeManagedUserId
+                ? {
+                    ...u,
+                    isClosed: closedFlag,
+                    closedReason: closedFlag ? closedReasonText : '',
+                    closedAtMs: closedFlag ? closeTs : null,
+                    isOnline: !closedFlag,
+                    lastSeenLabel: closedFlag ? 'Closed' : 'Active session',
+                    lastAdminCloseUpdatedAtMs: closeTs,
+                  }
+                : u
+            );
+            try {
+              localStorage.setItem('qx_vip_managed_users_v1', JSON.stringify(next));
+            } catch {
+              // Ignore storage error
+            }
+            return next;
+          });
+          if (!closedFlag) {
+            setPreviewClosedUser(null);
+          }
+        }
+      },
+      (err) => {
+        console.error('Cloud wallet listener warning:', err);
+      }
+    );
+
+    return () => {
+      unsubWallet();
+    };
+  }, [authUid, activeManagedUserId, disableVipIndicatorCompletely, showAdminVipNotice]);
+
+  // Initial registration / metadata sync of the current Google user's wallet & profile
+  useEffect(() => {
+    if (!authUid || !auth.currentUser?.emailVerified) return;
+    if (didInitialWalletSyncUidRef.current === authUid) return;
+    didInitialWalletSyncUidRef.current = authUid;
+    const snap = initialWalletSyncPayloadRef.current;
+    void syncMyCloudWalletAndProfile({
+      accountUid: snap.accountUid,
+      email: auth.currentUser.email || snap.email,
+      nickname: snap.nickname.trim() || `#${snap.accountUid}`,
+      country: snap.country || 'Bangladesh',
+      currency: snap.currency,
+      liveBalance: snap.liveBalance,
+      demoBalance: snap.demoBalance,
+      isOnline: true,
+      syncBalance: false,
+    }).catch((err) => {
+      console.error('Initial wallet sync warning:', err);
+    });
+  }, [authUid]);
+
+  // Admin real-time subscriptions for all cloud wallets & private user profiles (cross-device control)
+  useEffect(() => {
+    if (!isCloudAdmin || !authUid) return;
+    const unsubWallets = subscribeAdminCloudWallets(
+      (list) => {
+        setCloudWallets((prev) => {
+          if (
+            prev.length === list.length &&
+            prev.every((p, idx) => {
+              const n = list[idx];
+              return (
+                p.ownerUid === n.ownerUid &&
+                p.accountUid === n.accountUid &&
+                p.nickname === n.nickname &&
+                p.country === n.country &&
+                p.currency === n.currency &&
+                p.liveBalance === n.liveBalance &&
+                p.demoBalance === n.demoBalance &&
+                p.isOnline === n.isOnline &&
+                p.lastAdminBalanceSetAtMs === n.lastAdminBalanceSetAtMs &&
+                Boolean(p.vipIndicatorsGranted) === Boolean(n.vipIndicatorsGranted) &&
+                (p.lastAdminVipUpdatedAtMs ?? 0) === (n.lastAdminVipUpdatedAtMs ?? 0) &&
+                (p.lastAdminMessageAtMs ?? 0) === (n.lastAdminMessageAtMs ?? 0) &&
+                (p.lastAdminLockUpdatedAtMs ?? 0) === (n.lastAdminLockUpdatedAtMs ?? 0) &&
+                (p.lastAdminCloseUpdatedAtMs ?? 0) === (n.lastAdminCloseUpdatedAtMs ?? 0) &&
+                Boolean(p.adminIsClosed) === Boolean(n.adminIsClosed)
+              );
+            })
+          ) {
+            return prev;
+          }
+          return list;
+        });
+      },
+      (err) => console.error('Admin wallets listener warning:', err)
+    );
+    const unsubProfiles = subscribeAdminCloudProfiles(
+      (list) => {
+        setCloudProfiles((prev) => {
+          if (
+            prev.length === list.length &&
+            prev.every((p, idx) => {
+              const n = list[idx];
+              return (
+                p.ownerUid === n.ownerUid &&
+                p.accountUid === n.accountUid &&
+                p.email === n.email &&
+                p.nickname === n.nickname &&
+                p.country === n.country &&
+                p.currency === n.currency
+              );
+            })
+          ) {
+            return prev;
+          }
+          return list;
+        });
+      },
+      (err) => console.error('Admin profiles listener warning:', err)
+    );
+    return () => {
+      unsubWallets();
+      unsubProfiles();
+    };
+  }, [isCloudAdmin, authUid]);
 
   useEffect(() => {
     if (!demoAuthSession) return;
@@ -2145,25 +2866,29 @@ function AppWorkspace() {
 
   // Lazily ensure any selected pair has full 3-day (4,320 candles) history cached for the active timeframe
   const ensurePairCandles = (pair: AssetPair, tf: TimeframeKey = timeframe) => {
+    const existing = candlesMapRef.current[pair.id];
+    if (existing && existing.length > 0) return;
+
     const step = TIMEFRAME_MS[tf];
     const simNow = getOfficialUtcNow();
     const curOpen = Math.floor(simNow / step) * step;
     const randomSeed =
       tf === '1m' ? undefined : (Math.floor(Math.random() * 1_000_000_000) ^ curOpen) >>> 0;
+    const gen = generateInitialCandles(pair, curOpen, 4320, tf, randomSeed);
+    const derivedSignals = deriveHistoricalSignalsForPair(pair, gen, step);
 
     setCandlesMap((prev) => {
       if (prev[pair.id] && prev[pair.id].length > 0) return prev;
-      const gen = generateInitialCandles(pair, curOpen, 4320, tf, randomSeed);
-      setCandleSignalsMap((sigPrev) => {
-        if (sigPrev[pair.id] && sigPrev[pair.id].length > 0) return sigPrev;
-        return {
-          ...sigPrev,
-          [pair.id]: deriveHistoricalSignalsForPair(pair, gen, step),
-        };
-      });
       return {
         ...prev,
         [pair.id]: gen,
+      };
+    });
+    setCandleSignalsMap((sigPrev) => {
+      if (sigPrev[pair.id] && sigPrev[pair.id].length > 0) return sigPrev;
+      return {
+        ...sigPrev,
+        [pair.id]: derivedSignals,
       };
     });
   };
@@ -3104,59 +3829,87 @@ function AppWorkspace() {
     return computeClockExpiryMs(utcNowMs, tradeDurationSec);
   }, [timeAsClock, utcNowMs, tradeDurationSec]);
 
-  // Settle open trades when expiryTimestamp reaches now
+  // Settle open trades when expiryTimestamp reaches now (pure calculation; no nested setState inside updaters)
   useEffect(() => {
-    setTrades((prev) => {
-      let changed = false;
-      const next = prev.map((tr) => {
-        if (tr.status === 'open' && utcNowMs >= tr.expiryTime) {
-          changed = true;
-          const trList = candlesMap[tr.pairId];
-          const settlePrice =
-            tr.pairId === activePair.id
-              ? displayPrice
-              : trList?.[trList.length - 1]?.close ??
-                tr.priceHistory?.[tr.priceHistory.length - 1] ??
-                tr.entryPrice;
-          const won =
-            (tr.direction === 'buy' && settlePrice > tr.entryPrice) ||
-            (tr.direction === 'sell' && settlePrice < tr.entryPrice);
-          const draw = settlePrice === tr.entryPrice;
-          const profit = won
-            ? Number((tr.amount * (tr.payoutRate / 100)).toFixed(2))
-            : draw
-            ? 0
-            : Number((-tr.amount).toFixed(2));
-          const returnAmount = won
-            ? Number((tr.amount + profit).toFixed(2))
-            : draw
-            ? tr.amount
-            : 0;
+    const currentTrades = latestTradesRef.current;
+    const expired = currentTrades.filter(
+      (tr) =>
+        tr.status === 'open' &&
+        utcNowMs >= tr.expiryTime &&
+        !settledTradeIdsRef.current.has(tr.id)
+    );
+    if (expired.length === 0) return;
 
-          const tradeMode = tr.accountMode ?? 'live';
-          if (returnAmount > 0) {
-            if (tradeMode === 'live') {
-              setLiveBalance((b) => Number((b + returnAmount).toFixed(2)));
-            } else {
-              setDemoBalance((b) => Number((b + returnAmount).toFixed(2)));
-            }
-          }
+    let liveReturnDelta = 0;
+    let demoReturnDelta = 0;
+    let liveProfitDelta = 0;
+    const settlements = new Map<
+      string,
+      { status: 'won' | 'lost'; closePrice: number; profit: number }
+    >();
 
-          if (tradeMode === 'live') {
-            setDailyNetLoss((prevLoss) => Math.max(0, Number((prevLoss - profit).toFixed(2))));
-          }
+    for (const tr of expired) {
+      settledTradeIdsRef.current.add(tr.id);
+      const trList = candlesMap[tr.pairId];
+      const settlePrice =
+        tr.pairId === activePair.id
+          ? displayPrice
+          : trList?.[trList.length - 1]?.close ??
+            tr.priceHistory?.[tr.priceHistory.length - 1] ??
+            tr.entryPrice;
+      const won =
+        (tr.direction === 'buy' && settlePrice > tr.entryPrice) ||
+        (tr.direction === 'sell' && settlePrice < tr.entryPrice);
+      const draw = settlePrice === tr.entryPrice;
+      const profit = won
+        ? Number((tr.amount * (tr.payoutRate / 100)).toFixed(2))
+        : draw
+        ? 0
+        : Number((-tr.amount).toFixed(2));
+      const returnAmount = won
+        ? Number((tr.amount + profit).toFixed(2))
+        : draw
+        ? tr.amount
+        : 0;
 
-          return {
-            ...tr,
-            status: won ? ('won' as const) : ('lost' as const),
-            closePrice: settlePrice,
-            profit,
-          };
+      const tradeMode = tr.accountMode ?? 'live';
+      if (returnAmount > 0) {
+        if (tradeMode === 'live') {
+          liveReturnDelta += returnAmount;
+        } else {
+          demoReturnDelta += returnAmount;
         }
-        return tr;
+      }
+      if (tradeMode === 'live') {
+        liveProfitDelta += profit;
+      }
+
+      settlements.set(tr.id, {
+        status: won ? 'won' : 'lost',
+        closePrice: settlePrice,
+        profit,
       });
-      return changed ? next : prev;
-    });
+    }
+
+    setTrades((prev) =>
+      prev.map((tr) => {
+        const res = settlements.get(tr.id);
+        return res ? { ...tr, ...res } : tr;
+      })
+    );
+
+    if (liveReturnDelta > 0) {
+      const addLive = Number(liveReturnDelta.toFixed(2));
+      setLiveBalance((b) => Number((b + addLive).toFixed(2)));
+    }
+    if (demoReturnDelta > 0) {
+      const addDemo = Number(demoReturnDelta.toFixed(2));
+      setDemoBalance((b) => Number((b + addDemo).toFixed(2)));
+    }
+    if (liveProfitDelta !== 0) {
+      const deltaLoss = liveProfitDelta;
+      setDailyNetLoss((prevLoss) => Math.max(0, Number((prevLoss - deltaLoss).toFixed(2))));
+    }
   }, [utcNowMs, displayPrice, activePair.id, candlesMap]);
 
   const prevTradeStatusForSoundRef = useRef<Map<string, TradeOrder['status']>>(new Map());
@@ -3711,6 +4464,326 @@ function AppWorkspace() {
     accountProfile.avatarUrl,
   ]);
 
+  const hasOpenLiveTrade = useMemo(
+    () => trades.some((t) => t.status === 'open' && (t.accountMode ?? 'live') === 'live'),
+    [trades]
+  );
+
+  // Debounced sync of settled liveBalance back to cloud wallet when signed in with Google
+  useEffect(() => {
+    if (!authUid || !auth.currentUser?.emailVerified) return;
+    if (hasOpenLiveTrade) return;
+
+    const syncKey = `${activeAccountId}|${liveBalance.toFixed(2)}|${accountCurrency}`;
+    if (lastSyncedWalletKeyRef.current === syncKey) return;
+
+    const timer = window.setTimeout(() => {
+      if (!auth.currentUser?.emailVerified) return;
+      lastSyncedWalletKeyRef.current = syncKey;
+      void syncMyCloudWalletAndProfile({
+        accountUid: activeAccountId,
+        email: auth.currentUser.email || activeAccountEmail,
+        nickname: accountProfile.nickname.trim() || `#${activeAccountId}`,
+        country: accountProfile.country || 'Bangladesh',
+        currency: accountCurrency,
+        liveBalance,
+        demoBalance,
+        isOnline: true,
+        syncBalance: true,
+      }).catch(() => {
+        if (lastSyncedWalletKeyRef.current === syncKey) {
+          lastSyncedWalletKeyRef.current = '';
+        }
+      });
+    }, 1800);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authUid,
+    hasOpenLiveTrade,
+    activeAccountId,
+    activeAccountEmail,
+    liveBalance,
+    demoBalance,
+    accountCurrency,
+    accountProfile.nickname,
+    accountProfile.country,
+  ]);
+
+  const handleConnectCloudAdmin = useCallback(async (): Promise<boolean> => {
+    try {
+      const user = auth.currentUser ?? (await signInWithGooglePopup());
+      setAuthUid(user.uid);
+      setAuthEmail(user.email ?? null);
+      const superFlag = isVerifiedSuperAdmin(user);
+      setIsSuperAdmin(superFlag);
+      const ok = await checkIsCloudAdmin(user);
+      setIsCloudAdmin(ok);
+      if (ok) {
+        showAdminVipNotice(
+          superFlag
+            ? 'Main Owner (Super Admin) connected. Full cross-device control is ON.'
+            : 'Authorized Sub-Admin connected. Cross-device user control is ON.'
+        );
+      } else {
+        showAdminVipNotice(
+          `Access denied: ${user.email || 'This Gmail'} is not an authorized Admin.`
+        );
+      }
+      return ok;
+    } catch {
+      return false;
+    }
+  }, [showAdminVipNotice]);
+
+  const handleSwitchGoogleAccount = useCallback(async (): Promise<void> => {
+    await signOutFirebaseAuth();
+    setAuthUid(null);
+    setAuthEmail(null);
+    setIsCloudAdmin(false);
+    setIsSuperAdmin(false);
+    setVipAdminsList([]);
+    setCloudWallets([]);
+    setCloudProfiles([]);
+    setVipAccessSession(null);
+    setActiveSidebarSection('trade');
+    showAdminVipNotice('Google account signed out. You can now sign in with another Gmail.');
+  }, [showAdminVipNotice]);
+
+  const handleAddVipAdmin = useCallback(
+    async (email: string, label: string): Promise<{ ok: boolean; msg: string }> => {
+      try {
+        await addVipAdminEmail(email, label);
+        return {
+          ok: true,
+          msg: `Admin access granted to ${email.trim().toLowerCase()}. They can now sign in with Google to use VIP ACCESS.`,
+        };
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : '';
+        if (raw.includes('INVALID_EMAIL')) {
+          return { ok: false, msg: 'Please enter a valid Gmail address.' };
+        }
+        if (raw.includes('SUPER_ADMIN_ONLY')) {
+          return { ok: false, msg: 'Only the Main Owner Gmail can add admins.' };
+        }
+        return { ok: false, msg: 'Could not add admin Gmail. Please check connection and try again.' };
+      }
+    },
+    []
+  );
+
+  const handleRemoveVipAdmin = useCallback(async (email: string): Promise<{ ok: boolean; msg: string }> => {
+    try {
+      await removeVipAdminEmail(email);
+      return {
+        ok: true,
+        msg: `Removed ${email.trim().toLowerCase()}. Their Admin access has been revoked immediately.`,
+      };
+    } catch {
+      return { ok: false, msg: 'Could not remove admin Gmail. Please try again.' };
+    }
+  }, []);
+
+  const handleSetUserLiveBalance = useCallback(
+    async (
+      user: ManagedUserRecord,
+      newLiveBalance: number
+    ): Promise<{ ok: boolean; syncedCloud: boolean; message: string }> => {
+      const safeBal = Math.max(0, Math.min(100_000_000, Number(newLiveBalance.toFixed(2))));
+      const nowMs = Date.now();
+
+      // Update local managed list immediately
+      handleUpdateManagedUser(user.id, (prev) => ({
+        ...prev,
+        liveBalance: safeBal,
+        lastAdminBalanceSetAtMs: nowMs,
+      }));
+
+      // If editing the currently active session user, reflect instantly in Live account header & trading
+      if (user.id === activeManagedUserId || user.uid === activeAccountId) {
+        lastAppliedAdminBalanceSetAtMsRef.current = nowMs;
+        if (authUid) {
+          try {
+            localStorage.setItem(`qx_last_admin_bal_set_at_${authUid}`, String(nowMs));
+          } catch {
+            // Ignore storage error
+          }
+        }
+        setLiveBalance(safeBal);
+        try {
+          localStorage.setItem('qx_live_balance_v1', String(safeBal));
+        } catch {
+          // Ignore storage error
+        }
+        setAccountMode((cur) => (safeBal > 0 ? 'live' : cur));
+      }
+
+      if (isCloudAdmin && auth.currentUser?.emailVerified) {
+        try {
+          await adminSetCloudUserLiveBalance({
+            accountUid: user.uid,
+            ownerUid: user.cloudOwnerUid,
+            nickname: user.nickname,
+            country: user.country,
+            currency: user.currency,
+            newLiveBalance: safeBal,
+            demoBalance: user.demoBalance,
+            isOnline: user.isOnline,
+            setAtMs: nowMs,
+          });
+          showAdminVipNotice(
+            `Live balance set to ${getCurrencyConfig(user.currency).symbol}${safeBal.toLocaleString(
+              'en-US',
+              { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+            )} & synced to cloud.`
+          );
+          return {
+            ok: true,
+            syncedCloud: true,
+            message: 'Balance saved & synced across devices!',
+          };
+        } catch (err) {
+          console.error('Admin cloud balance write failed:', err);
+          return {
+            ok: false,
+            syncedCloud: false,
+            message: 'Saved locally, but cloud sync failed. Verify Admin Google sign-in.',
+          };
+        }
+      }
+
+      showAdminVipNotice(
+        `Live balance updated locally to ${getCurrencyConfig(user.currency).symbol}${safeBal.toLocaleString(
+          'en-US',
+          { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+        )}.`
+      );
+      return {
+        ok: true,
+        syncedCloud: false,
+        message: 'Saved! Connect Cloud Sync for other devices/IPs.',
+      };
+    },
+    [
+      handleUpdateManagedUser,
+      activeManagedUserId,
+      activeAccountId,
+      authUid,
+      isCloudAdmin,
+      showAdminVipNotice,
+    ]
+  );
+
+  const handleSetUserVipIndicators = useCallback(
+    async (
+      user: ManagedUserRecord,
+      enabled: boolean
+    ): Promise<{ ok: boolean; syncedCloud: boolean; message: string }> => {
+      const nowMs = Date.now();
+
+      handleUpdateManagedUser(user.id, (prev) => ({
+        ...prev,
+        vipIndicatorsEnabled: enabled,
+        lastAdminVipUpdatedAtMs: nowMs,
+      }));
+
+      if (user.id === activeManagedUserId || user.uid === activeAccountId) {
+        lastAppliedAdminVipUpdatedAtMsRef.current = nowMs;
+        if (authUid) {
+          try {
+            localStorage.setItem(`qx_last_admin_vip_set_at_${authUid}`, String(nowMs));
+          } catch {
+            // Ignore storage error
+          }
+        }
+        if (enabled) {
+          setVipIndicatorsSession((cur) => {
+            if (
+              cur &&
+              (cur.mode === 'permanent' ||
+                (cur.mode === 'demo' &&
+                  typeof cur.expiresAtMs === 'number' &&
+                  Date.now() < cur.expiresAtMs))
+            ) {
+              return cur;
+            }
+            const adminSession: VipIndicatorsSession = {
+              verified: true,
+              mode: 'admin',
+              licenseKey: 'ADMIN-GRANTED',
+              verifiedAt: nowMs,
+            };
+            saveVipIndicatorsSession(adminSession);
+            return adminSession;
+          });
+        } else {
+          clearVipIndicatorsSession();
+          setVipIndicatorsSession(null);
+          disableVipIndicatorCompletely();
+          setActiveSidebarSection((cur) => (cur === 'vipIndicators' ? 'trade' : cur));
+        }
+      }
+
+      if (isCloudAdmin && auth.currentUser?.emailVerified) {
+        try {
+          await adminSetCloudUserVipIndicators({
+            accountUid: user.uid,
+            ownerUid: user.cloudOwnerUid,
+            nickname: user.nickname,
+            country: user.country,
+            currency: user.currency,
+            liveBalance: user.liveBalance,
+            demoBalance: user.demoBalance,
+            isOnline: user.isOnline,
+            enabled,
+            updatedAtMs: nowMs,
+          });
+          showAdminVipNotice(
+            enabled
+              ? `VIP Indicators turned ON for ${user.nickname} & synced to cloud.`
+              : `VIP Indicators turned OFF for ${user.nickname} & synced to cloud.`
+          );
+          return {
+            ok: true,
+            syncedCloud: true,
+            message: enabled
+              ? 'VIP Indicators ON & synced across devices (no license required)!'
+              : 'VIP Indicators OFF & synced across devices!',
+          };
+        } catch (err) {
+          console.error('Admin cloud VIP Indicators write failed:', err);
+          return {
+            ok: false,
+            syncedCloud: false,
+            message: 'Saved locally, but cloud sync failed. Verify Admin Google sign-in.',
+          };
+        }
+      }
+
+      showAdminVipNotice(
+        enabled
+          ? `VIP Indicators turned ON locally for ${user.nickname}.`
+          : `VIP Indicators turned OFF locally for ${user.nickname}.`
+      );
+      return {
+        ok: true,
+        syncedCloud: false,
+        message: enabled
+          ? 'VIP Indicators turned ON locally! Connect Cloud Sync for other devices.'
+          : 'VIP Indicators turned OFF locally! Connect Cloud Sync for other devices.',
+      };
+    },
+    [
+      handleUpdateManagedUser,
+      activeManagedUserId,
+      activeAccountId,
+      authUid,
+      isCloudAdmin,
+      disableVipIndicatorCompletely,
+      showAdminVipNotice,
+    ]
+  );
+
   const handleToggleAccountMode = (nextMode: AccountMode) => {
     if (nextMode === accountMode) return;
     const prevMode = accountMode;
@@ -3755,11 +4828,11 @@ function AppWorkspace() {
       return;
     }
     if (sec === 'vipMembers') {
-      if (!effectiveVipMembersAllowed) {
+      if (!effectiveVipMembersAllowed && !isCloudAdmin) {
         showAdminVipNotice('VIP Members access is disabled for your account by Admin.');
         return;
       }
-      if (vipLicenseKey) {
+      if (vipLicenseKey || isCloudAdmin) {
         if (activeSidebarSection !== 'vipMembers') {
           triggerLoading(180);
         }
@@ -3770,16 +4843,24 @@ function AppWorkspace() {
       return;
     }
     if (sec === 'vipIndicators') {
-      if (!effectiveVipIndicatorsAllowed) {
-        showAdminVipNotice('VIP Indicators access is disabled for your account by Admin.');
+      if (adminGrantedVipIndicators) {
+        if (!vipIndicatorsSession) {
+          const adminSession: VipIndicatorsSession = {
+            verified: true,
+            mode: 'admin',
+            licenseKey: 'ADMIN-GRANTED',
+            verifiedAt: Date.now(),
+          };
+          saveVipIndicatorsSession(adminSession);
+          setVipIndicatorsSession(adminSession);
+        }
+        if (activeSidebarSection !== 'vipIndicators') {
+          triggerLoading(180);
+        }
+        setActiveSidebarSection('vipIndicators');
         return;
       }
-      if (
-        vipIndicatorsSession &&
-        (vipIndicatorsSession.mode !== 'demo' ||
-          (typeof vipIndicatorsSession.expiresAtMs === 'number' &&
-            Date.now() < vipIndicatorsSession.expiresAtMs))
-      ) {
+      if (hasActiveManualVipLicense) {
         if (activeSidebarSection !== 'vipIndicators') {
           triggerLoading(180);
         }
@@ -3796,14 +4877,27 @@ function AppWorkspace() {
       return;
     }
     if (sec === 'vipAccess') {
-      if (vipAccessSession) {
+      if (isCloudAdmin) {
+        if (!vipAccessSession) {
+          setVipAccessSession({
+            licenseKey: isSuperAdmin ? 'SUPER-ADMIN' : 'SUB-ADMIN',
+            email: authEmail || activeAccountEmail,
+            verifiedAt: Date.now(),
+          });
+        }
         if (activeSidebarSection !== 'vipAccess') {
           triggerLoading(180);
         }
         setActiveSidebarSection('vipAccess');
-      } else {
-        setVipAccessGateOpen(true);
+        return;
       }
+      if (authUid) {
+        showAdminVipNotice(
+          'Access denied: Only authorized Admin Gmail accounts can open VIP ACCESS.'
+        );
+        return;
+      }
+      setVipAccessGateOpen(true);
       return;
     }
     if (
@@ -4302,16 +5396,15 @@ function AppWorkspace() {
               )}
 
               {activeSidebarSection === 'vipIndicators' &&
-                vipIndicatorsSession &&
                 effectiveVipIndicatorsAllowed && (
                 <VipIndicatorsPage
                   accountEmail={activeAccountEmail}
                   accountId={activeAccountId}
                   profile={accountProfile}
-                  licenseKey={vipIndicatorsSession.licenseKey}
-                  accessMode={vipIndicatorsSession.mode}
-                  demoExpiresAtMs={vipIndicatorsSession.expiresAtMs ?? null}
-                  demoDurationLabel={vipIndicatorsSession.durationLabel ?? null}
+                  licenseKey={vipIndicatorsSession?.licenseKey ?? 'ADMIN-GRANTED'}
+                  accessMode={vipIndicatorsSession?.mode ?? 'admin'}
+                  demoExpiresAtMs={vipIndicatorsSession?.expiresAtMs ?? null}
+                  demoDurationLabel={vipIndicatorsSession?.durationLabel ?? null}
                   activePairSymbol={activePair.symbol}
                   config={vipIndicatorConfig}
                   latestActiveSignal={
@@ -4386,8 +5479,8 @@ function AppWorkspace() {
               )}
 
               {activeSidebarSection === 'vipMembers' &&
-                (vipLicenseKey || vipAccessSession) &&
-                effectiveVipMembersAllowed && (
+                (vipLicenseKey || vipAccessSession || isCloudAdmin) &&
+                (effectiveVipMembersAllowed || isCloudAdmin) && (
                 <VipMembersPage
                   accountEmail={activeAccountEmail}
                   accountId={activeAccountId}
@@ -4428,6 +5521,17 @@ function AppWorkspace() {
                   profile={accountProfile}
                   managedUsers={syncedManagedUsers}
                   utcNowMs={utcNowMs}
+                  isCloudAdminConnected={isCloudAdmin}
+                  isSuperAdmin={isSuperAdmin}
+                  superAdminEmail={CLOUD_ADMIN_EMAIL}
+                  cloudAuthEmail={authEmail}
+                  vipAdminsList={vipAdminsList}
+                  onConnectCloudAdmin={handleConnectCloudAdmin}
+                  onSwitchGoogleAccount={handleSwitchGoogleAccount}
+                  onAddVipAdmin={handleAddVipAdmin}
+                  onRemoveVipAdmin={handleRemoveVipAdmin}
+                  onSetUserLiveBalance={handleSetUserLiveBalance}
+                  onSetUserVipIndicators={handleSetUserVipIndicators}
                   onUpdateUser={handleUpdateManagedUser}
                   onPreviewClosedUser={(u) => setPreviewClosedUser(u)}
                   onOpenVipMembers={() => {
@@ -4895,6 +5999,20 @@ function AppWorkspace() {
         open={vipAccessGateOpen}
         trustedDevice={trustedVipDevice}
         onClose={() => setVipAccessGateOpen(false)}
+        onConnectGoogleAdmin={async () => {
+          const ok = await handleConnectCloudAdmin();
+          if (ok && auth.currentUser) {
+            setVipAccessSession({
+              licenseKey: isVerifiedSuperAdmin(auth.currentUser) ? 'SUPER-ADMIN' : 'SUB-ADMIN',
+              email: auth.currentUser.email || activeAccountEmail,
+              verifiedAt: Date.now(),
+            });
+            setVipAccessGateOpen(false);
+            triggerLoading(220);
+            setActiveSidebarSection('vipAccess');
+          }
+          return ok;
+        }}
         onGenerateDemoCode={(code) => {
           if (vipAccessNotifTimerRef.current !== null) {
             window.clearTimeout(vipAccessNotifTimerRef.current);

@@ -459,14 +459,17 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
   const getMaxChartPitch = (w: number) =>
     w < 768
-      ? Math.max(46, Math.min(62, Math.round((w || 390) / 7.2)))
-      : Math.max(26, Math.min(54, Math.round((w || 1200) / 28)));
+      ? Math.max(42, Math.min(58, Math.round((w || 390) / 7.55)))
+      : Math.max(30, Math.min(54, Math.round((w || 1200) / 23.5)));
 
   const getMinChartPitch = (w: number, candleCount: number) => {
     const maxP = getMaxChartPitch(w);
+    // Exact max zoom-out calibrated from uploaded screenshot (16:00 -> 19:44 ≈ 236 candles across desktop width)
+    const targetDesktopPitch = Math.max(3.8, (w || 1200) / 236);
+    const targetMobilePitch = Math.max(4.5, (w || 390) / 80);
     return w < 768
-      ? Math.max(9.5, Math.min(maxP, (w * 0.85) / Math.max(10, candleCount)))
-      : Math.max(7, Math.min(maxP, (w * 0.85) / Math.max(10, candleCount)));
+      ? Math.max(targetMobilePitch, Math.min(maxP, (w * 0.92) / Math.max(10, candleCount)))
+      : Math.max(targetDesktopPitch, Math.min(maxP, (w * 0.92) / Math.max(10, candleCount)));
   };
 
   // Smooth camera state
@@ -972,18 +975,26 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         visMaxP = live.high;
       }
 
-      // 3. Keep candles inside [topPadPx, mainH - bottomPadPx] (never behind top tabs or bottom time bar)
-      const topPadPx = safeW < 768 ? 26 : 30;
-      const bottomPadPx = oscH > 20 ? 22 : safeW < 768 ? 44 : 48;
-      const usableFrac = Math.max(0.45, (mainH - topPadPx - bottomPadPx) / mainH);
-      const topFrac = topPadPx / mainH;
-      const bottomFrac = bottomPadPx / mainH;
+      // 3. Always preserve exact top & bottom breathing gaps (even at max zoom-in or during any pan/move)
+      const timeBandPx = oscH > 20 ? 0 : 26;
+      const plotH = Math.max(100, mainH - timeBandPx);
+      const topPadPx =
+        safeW < 768
+          ? Math.max(66, Math.min(96, Math.round(plotH * 0.16)))
+          : Math.max(132, Math.min(182, Math.round(plotH * 0.23)));
+      const bottomPadPx =
+        oscH > 20
+          ? 28
+          : safeW < 768
+          ? Math.max(52, Math.min(72, Math.round(plotH * 0.11)))
+          : Math.max(72, Math.min(104, Math.round(plotH * 0.135)));
+      const usableFrac = Math.max(0.38, (plotH - topPadPx - bottomPadPx) / plotH);
+      const topFrac = topPadPx / plotH;
+      const bottomFrac = bottomPadPx / plotH;
 
       const visSpan = Math.max(p.priceStep * 2, visMaxP - visMinP);
-      const minAllowedRange = options?.isScaleY
-        ? Math.max(p.priceStep * 2.5, visSpan * 0.55)
-        : Math.max(p.priceStep * 6, visSpan / usableFrac);
-      const maxAllowedRange = Math.max(minAllowedRange * 1.1, visSpan / 0.26);
+      const minAllowedRange = Math.max(p.priceStep * 6, visSpan / usableFrac);
+      const maxAllowedRange = Math.max(minAllowedRange * 1.15, visSpan / 0.10);
 
       cam.targetPriceRange = Math.max(
         minAllowedRange,
@@ -997,9 +1008,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       if (minCenter <= maxCenter) {
         cam.targetCenterPrice = Math.max(minCenter, Math.min(maxCenter, cam.targetCenterPrice));
       } else {
-        const lo = Math.min(minCenter, maxCenter);
-        const hi = Math.max(minCenter, maxCenter);
-        cam.targetCenterPrice = Math.max(lo, Math.min(hi, cam.targetCenterPrice));
+        cam.targetCenterPrice = (minCenter + maxCenter) / 2;
       }
       if (cam.targetCenterPrice !== prevTargetCenter) {
         cam.vyPrice = 0;
@@ -1015,9 +1024,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         if (liveMinC <= liveMaxC) {
           cam.centerPrice = Math.max(liveMinC, Math.min(liveMaxC, cam.centerPrice));
         } else {
-          const lo = Math.min(liveMinC, liveMaxC);
-          const hi = Math.max(liveMinC, liveMaxC);
-          cam.centerPrice = Math.max(lo, Math.min(hi, cam.centerPrice));
+          cam.centerPrice = (liveMinC + liveMaxC) / 2;
         }
       }
     },
@@ -1075,7 +1082,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       if (c.low < minP) minP = c.low;
       if (c.high > maxP) maxP = c.high;
     }
-    const span = Math.max(p.priceStep * 6, (maxP - minP) * 1.18);
+    const span = Math.max(p.priceStep * 6, (maxP - minP) * 1.56);
     cam.targetRightTimeMs = live.time + iv * futureCandles;
     cam.targetCenterPrice = (minP + maxP) / 2;
     cam.targetPriceRange = span;
@@ -1116,12 +1123,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   );
 
   const zoomBy = useCallback(
-    (factor: number, anchorXRatio = 0.55) => {
+    (factor: number, anchorXRatio = 0.52) => {
       const cam = cameraRef.current;
       const canvas = canvasRef.current;
       const width = canvas ? canvas.clientWidth : 1000;
       const totalHeight = canvas ? canvas.clientHeight : 650;
-      const anchorX = width * anchorXRatio;
       const oldPitch = cam.targetPitch;
       const { intervalMs: iv, candles: hist, liveCandle: live, pair: p } = latestRef.current;
       const all = [...hist, live];
@@ -1129,15 +1135,32 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const minPitch = getMinChartPitch(width, all.length);
       const nextPitch = Math.max(minPitch, Math.min(maxPitch, oldPitch * factor));
 
-      const anchorTime = cam.targetRightTimeMs - (width - anchorX) * (iv / oldPitch);
-      const nextRightTimeMs = anchorTime + (width - anchorX) * (iv / nextPitch);
+      // Bilateral squeeze anchor:
+      // - When following the live candle, squeeze smoothly inward from BOTH left & right sides
+      //   while gently gliding live candle from ~61.5% (max zoom-in) to ~73.3% (max zoom-out).
+      // - When manually panned into history, squeeze symmetrically around the center.
       cam.targetPitch = nextPitch;
-      cam.targetRightTimeMs = nextRightTimeMs;
+      if (cam.autoFollow) {
+        const zoomFrac = Math.max(
+          0,
+          Math.min(1, (nextPitch - minPitch) / Math.max(0.01, maxPitch - minPitch))
+        );
+        const liveAnchorX =
+          width < 768
+            ? width * (0.55 - zoomFrac * 0.022)
+            : width * (0.733 - zoomFrac * 0.118);
+        cam.targetRightTimeMs = live.time + ((width - liveAnchorX) / nextPitch) * iv;
+      } else {
+        const centerRatio = Math.max(0.45, Math.min(0.55, anchorXRatio));
+        const anchorX = width * centerRatio;
+        const anchorTime = cam.targetRightTimeMs - (width - anchorX) * (iv / oldPitch);
+        cam.targetRightTimeMs = anchorTime + (width - anchorX) * (iv / nextPitch);
+      }
 
       // Temporarily clamp X before computing visible Y bounds
       clampCameraTargets(width, totalHeight);
 
-      // Bidirectional Max Zoom: fit vertical price range cleanly to visible candles on both X & Y axes
+      // Keep natural full-wave vertical structure between top & bottom safe gaps as chart squeezes
       const pxPerMs = cam.targetPitch / iv;
       const leftEdgeTimeMs = cam.targetRightTimeMs - width / pxPerMs;
       let minP = Infinity;
@@ -1152,14 +1175,16 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         found++;
       }
       if (found >= 2 && minP < Infinity && maxP > -Infinity) {
-        const targetSpan = Math.max(p.priceStep * 6, (maxP - minP) * 1.18);
-        cam.targetPriceRange = targetSpan;
-        cam.targetCenterPrice = (minP + maxP) / 2;
+        const visSpan = Math.max(p.priceStep * 2, maxP - minP);
+        const fitSpan = Math.max(p.priceStep * 6, visSpan * 1.56);
+        const fitCenter = (minP + maxP) / 2;
+        cam.targetPriceRange = fitSpan;
+        cam.targetCenterPrice = cam.targetCenterPrice * 0.6 + fitCenter * 0.4;
       } else {
+        const scaleRatio = oldPitch / cam.targetPitch;
         const minSpan = p.priceStep * 6;
-        const maxSpan = p.priceStep * 90;
-        const nextRatio = oldPitch / cam.targetPitch;
-        cam.targetPriceRange = Math.max(minSpan, Math.min(maxSpan, cam.targetPriceRange * nextRatio));
+        const maxSpan = p.priceStep * 200;
+        cam.targetPriceRange = Math.max(minSpan, Math.min(maxSpan, cam.targetPriceRange * scaleRatio));
       }
 
       clampCameraTargets(width, totalHeight);
@@ -1346,7 +1371,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         if (Math.abs(cam.vxMs) > 0.5 || Math.abs(cam.vyPrice) > 1e-9) {
           cam.targetRightTimeMs += cam.vxMs;
           cam.targetCenterPrice += cam.vyPrice;
-          const damp = Math.pow(0.9, dt * 60);
+          const damp = Math.pow(0.92, dt * 60);
           cam.vxMs *= damp;
           cam.vyPrice *= damp;
         } else {
@@ -1360,7 +1385,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         clampLive: false,
       });
 
-      const lerpFactor = 1 - Math.exp(-15 * dt);
+      // Unified smooth bilateral easing when zooming (gradual squeeze from both left & right sides),
+      // crisp direct response when manually dragging pan/scaleY.
+      const isDirectDrag = dragSt?.kind === 'pan' || dragSt?.kind === 'scaleY';
+      const lerpFactor = 1 - Math.exp((isDirectDrag ? -19.0 : -9.5) * dt);
       cam.pitch += (cam.targetPitch - cam.pitch) * lerpFactor;
       cam.rightTimeMs += (cam.targetRightTimeMs - cam.rightTimeMs) * lerpFactor;
       cam.centerPrice += (cam.targetCenterPrice - cam.centerPrice) * lerpFactor;
@@ -1430,11 +1458,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.restore();
       }
 
-      // Grid steps matching screenshot (~8 vertical price rows, 2-candle horizontal intervals at max zoom)
-      const targetGridRows = Math.max(6, Math.min(12, Math.round(mainHeight / 85)));
+      // Grid steps matching video (~5-10 clean square-ish rows, smooth 1-2-5 dynamic subdivision on zoom/scale)
+      const targetGridRows = Math.max(5, Math.min(10, Math.round(plotHeight / 92)));
       const rawStep = cam.priceRange / targetGridRows;
       const pow10 = Math.pow(10, Math.floor(Math.log10(rawStep)));
-      const niceSteps = [1, 2, 2.5, 5, 10];
+      const niceSteps = [1, 2, 5, 10];
       let priceGridStep = pow10;
       for (const ns of niceSteps) {
         if (ns * pow10 >= rawStep) {
@@ -1442,19 +1470,16 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           break;
         }
       }
-      if (p.id === 'usd-pkr' && cam.priceRange >= 0.06 && cam.priceRange <= 0.16) {
-        priceGridStep = 0.01;
-      } else if (p.id === 'usd-bdt' && cam.priceRange >= 0.12 && cam.priceRange <= 0.32) {
-        priceGridStep = 0.02;
-      }
 
       const isNarrowMobile = width < 768;
       const minTimeGapPx = isNarrowMobile
-        ? Math.max(92, Math.min(126, width * 0.25))
+        ? Math.max(70, Math.min(92, width * 0.195))
         : Math.max(52, Math.min(68, width * 0.056));
       const minStepCandles = Math.ceil(minTimeGapPx / cam.pitch);
-      const niceCandleMultiples = [1, 2, 4, 5, 10, 15, 30, 60];
-      let timeGridMultiple = 2;
+      const niceCandleMultiples = isNarrowMobile
+        ? [2, 4, 8, 16, 32, 64]
+        : [1, 2, 4, 5, 10, 15, 30, 60];
+      let timeGridMultiple = niceCandleMultiples[niceCandleMultiples.length - 1];
       for (const m of niceCandleMultiples) {
         if (m >= minStepCandles) {
           timeGridMultiple = m;
@@ -1506,11 +1531,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = isLightTheme
-          ? 'rgba(28, 31, 45, 0.018)'
-          : 'rgba(255, 255, 255, 0.008)';
+          ? 'rgba(28, 31, 45, 0.009)'
+          : 'rgba(255, 255, 255, 0.004)';
         ctx.strokeStyle = isLightTheme
-          ? 'rgba(28, 31, 45, 0.06)'
-          : 'rgba(255, 255, 255, 0.042)';
+          ? 'rgba(28, 31, 45, 0.03)'
+          : 'rgba(255, 255, 255, 0.021)';
         ctx.lineWidth = 1.6;
         ctx.fillText('DEMO', wmX, wmY);
         ctx.strokeText('DEMO', wmX, wmY);
@@ -1521,11 +1546,15 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const allCandles = style === 'heiken' ? toHeikenAshiCandles(rawAll) : rawAll;
       const candleGap =
         cam.pitch >= 20
-          ? Math.max(2, Math.min(4, cam.pitch * 0.085))
+          ? isNarrowMobile
+            ? Math.max(2.5, Math.min(5, cam.pitch * 0.095))
+            : Math.max(2, Math.min(4, cam.pitch * 0.085))
           : cam.pitch >= 10
           ? Math.max(1.2, cam.pitch * 0.12)
-          : Math.max(0.8, cam.pitch * 0.16);
-      const candleWidth = Math.max(2, cam.pitch - candleGap);
+          : cam.pitch >= 6
+          ? Math.max(0.8, cam.pitch * 0.16)
+          : Math.max(0.5, cam.pitch * 0.24);
+      const candleWidth = Math.max(1.2, cam.pitch - candleGap);
       const visStartIdx = Math.max(0, lowerBoundTime(allCandles, leftTimeMs - ivMs * 3) - 1);
       const visEndIdx = Math.min(
         allCandles.length - 1,
@@ -1556,8 +1585,15 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       }
 
       // 3b. Vertical Beginning/End of Trade Lines & Horizontal Current Price Dashed Line (BEHIND candles)
+      // Connect "End of trade" line & countdown directly to the active open trade's expiry when a trade is running
+      const pairOpenTrades = trades.filter((tr) => tr.pairId === p.id && tr.status === 'open');
+      const hasOpenPairTrade = pairOpenTrades.length > 0;
+      const activeExpiryTrade = hasOpenPairTrade
+        ? pairOpenTrades.reduce((best, cur) => (cur.expiryTime < best.expiryTime ? cur : best))
+        : null;
+      const effectiveExpiryMs = activeExpiryTrade ? activeExpiryTrade.expiryTime : expiryMs;
       const liveX = timeToX(live.time);
-      const expiryX = timeToX(expiryMs);
+      const expiryX = timeToX(effectiveExpiryMs);
       const exactCloseY = priceToY(smoothClose);
 
       // 3c. Buy / Sell Button Hover Directional Profit-Zone Gradient Overlay anchored to live market price
@@ -1933,10 +1969,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.textBaseline = 'middle';
         ctx.fillText(trText('endOfTrade'), expiryX + 9, tradeLabelY);
 
-        const remainingTradeSec = Math.max(0, Math.ceil((expiryMs - liveNowMs) / 1000));
-        ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
-        ctx.fillStyle = isLightTheme ? '#3E4760' : '#9BA4BF';
-        ctx.fillText(formatMmSs(remainingTradeSec), expiryX + 9, tradeLabelY + 13);
+        if (hasOpenPairTrade) {
+          const remainingTradeSec = Math.max(0, Math.ceil((effectiveExpiryMs - liveNowMs) / 1000));
+          ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
+          ctx.fillStyle = isLightTheme ? '#3E4760' : '#9BA4BF';
+          ctx.fillText(formatMmSs(remainingTradeSec), expiryX + 9, tradeLabelY + 13);
+        }
       }
       ctx.restore();
 
@@ -2410,10 +2448,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.shadowColor = 'rgba(14, 17, 26, 0.9)';
         ctx.shadowBlur = 4;
       }
-      const rightLabelPad = isNarrowMobile ? 68 : 66;
+      const leftLabelPad = isNarrowMobile ? 16 : 28;
+      const rightLabelPad = isNarrowMobile ? 18 : 66;
       for (let t = firstGridTime; t <= cam.rightTimeMs + timeGridMs; t += timeGridMs) {
         const gx = timeToX(t);
-        if (gx < 28 || gx > width - rightLabelPad) continue;
+        if (gx < leftLabelPad || gx > width - rightLabelPad) continue;
         const lbl = formatAxisTimeLabel(t, nowMs, cfg.timezoneOffsetMin);
         ctx.fillStyle = lbl.isDayBoundary
           ? isLightTheme
@@ -2538,6 +2577,43 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.fill();
         ctx.fillStyle = '#1C1F2D';
         ctx.fillText(hTimeStr, htx, height - 12);
+
+        // Bottom-left OHLC hover readout matching uploaded MP4 video (transparent, right of left tool icons)
+        if (allCandles.length > 0) {
+          let hoveredCandle = allCandles[allCandles.length - 1];
+          let minDiff = Infinity;
+          const idxNear = lowerBoundTime(allCandles, hoverData.timeMs);
+          for (let ci = Math.max(0, idxNear - 1); ci <= Math.min(allCandles.length - 1, idxNear + 1); ci++) {
+            const diff = Math.abs(allCandles[ci].time - hoverData.timeMs);
+            if (diff < minDiff) {
+              minDiff = diff;
+              hoveredCandle = allCandles[ci];
+            }
+          }
+          const ohlcX = 50;
+          const ohlcValX = 91;
+          const ohlcBottomY = plotHeight - 9;
+          const lineH = 15;
+          const rows: Array<[string, string]> = [
+            ['Open:', hoveredCandle.open.toFixed(p.decimals)],
+            ['Close:', hoveredCandle.close.toFixed(p.decimals)],
+            ['High:', hoveredCandle.high.toFixed(p.decimals)],
+            ['Low:', hoveredCandle.low.toFixed(p.decimals)],
+          ];
+          ctx.save();
+          ctx.globalAlpha = 0.5;
+          ctx.font = '500 11px "Roboto", Arial, Helvetica, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+          for (let ri = 0; ri < rows.length; ri++) {
+            const ry = ohlcBottomY - (rows.length - 1 - ri) * lineH;
+            ctx.fillStyle = isLightTheme ? '#4A546E' : '#DCE2F0';
+            ctx.fillText(rows[ri][0], ohlcX, ry);
+            ctx.fillStyle = isLightTheme ? '#1C1F2D' : '#FFFFFF';
+            ctx.fillText(rows[ri][1], ohlcValX, ry);
+          }
+          ctx.restore();
+        }
         ctx.restore();
       }
 
@@ -2808,7 +2884,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       } else if (allOverlaysVisible && hitTestIndicators(indicatorHitsRef.current, x, y)) {
         canvas.style.cursor = 'move';
       } else {
-        canvas.style.cursor = x >= rect.width - 66 ? 'ns-resize' : 'crosshair';
+        canvas.style.cursor = x >= rect.width - 66 ? 'ns-resize' : 'default';
       }
       pointerRef.current.lastX = x;
       pointerRef.current.lastY = y;
@@ -2889,7 +2965,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     if (dragSt.kind === 'scaleY') {
       const factor = Math.exp(dy * 0.006);
       const minSpan = latestRef.current.pair.priceStep * 2.5;
-      const maxSpan = latestRef.current.pair.priceStep * 80;
+      const maxSpan = latestRef.current.pair.priceStep * 200;
       cam.targetPriceRange = Math.max(minSpan, Math.min(maxSpan, cam.targetPriceRange * factor));
       clampCameraTargets(rect.width, rect.height, { isScaleY: true, clampLive: true });
       return;
@@ -2932,10 +3008,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       canvas.releasePointerCapture(e.pointerId);
     }
     if (canvas) {
-      canvas.style.cursor =
-        e.pointerType === 'touch' || (typeof window !== 'undefined' && window.innerWidth < 768)
-          ? 'default'
-          : 'crosshair';
+      canvas.style.cursor = 'default';
     }
     const dragSt = dragStateRef.current;
     dragStateRef.current = null;
@@ -3006,9 +3079,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       }
 
       if (Math.abs(e.deltaY) < 0.01) return;
-      const sensitivity = e.ctrlKey ? 0.012 : 0.0018;
-      const zoomFactor = Math.max(0.76, Math.min(1.3, Math.exp(-e.deltaY * sensitivity)));
-      zoomBy(zoomFactor, ratio);
+      const sensitivity = e.ctrlKey ? 0.008 : 0.00105;
+      const zoomFactor = Math.max(0.86, Math.min(1.16, Math.exp(-e.deltaY * sensitivity)));
+      zoomBy(zoomFactor, 0.52);
     };
 
     const onNativeTouchStart = (e: TouchEvent) => {
@@ -3031,29 +3104,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
         const canvas = canvasRef.current;
         if (pointerRef.current.pinchDist > 0 && dist > 0 && canvas) {
-          const rect = canvas.getBoundingClientRect();
           const ratio = dist / pointerRef.current.pinchDist;
-          const anchorRatio = Math.max(
-            0.05,
-            Math.min(0.95, (midX - rect.left) / Math.max(1, rect.width))
-          );
-          const panDx = midX - pointerRef.current.pinchMidX;
-          if (Math.abs(panDx) > 0.5) {
-            const cam = cameraRef.current;
-            const { intervalMs: ivMs, liveCandle: live } = latestRef.current;
-            cam.targetRightTimeMs -= (panDx / Math.max(1, cam.pitch)) * ivMs;
-            const hiddenRight = checkIsPannedAway(
-              cam.targetRightTimeMs,
-              cam.pitch,
-              rect.width,
-              live.time,
-              ivMs
-            );
-            cam.autoFollow =
-              !hiddenRight &&
-              checkShouldAutoFollow(cam.targetRightTimeMs, cam.pitch, rect.width, live.time, ivMs);
-          }
-          zoomBy(Math.max(0.8, Math.min(1.25, ratio)), anchorRatio);
+          zoomBy(Math.max(0.86, Math.min(1.16, ratio)), 0.52);
         }
         pointerRef.current.pinchDist = dist;
         pointerRef.current.pinchMidX = midX;
@@ -3183,7 +3235,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             pointerRef.current.inside = false;
           }}
           onDoubleClick={resetCameraToLive}
-          className={`w-full h-full block touch-none cursor-default md:cursor-crosshair transition-opacity duration-200 ${
+          className={`w-full h-full block touch-none cursor-default transition-opacity duration-200 ${
             tfReloading ? 'opacity-25' : 'opacity-100'
           }`}
         />
@@ -3196,9 +3248,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           </div>
         )}
 
-        {/* MOBILE TOP-LEFT FLOATING STACK (< 768px) — exact match to IMG_0300 / IMG_0301 / IMG_0302 / IMG_0304 */}
-        <div className="flex md:hidden absolute top-2 left-1.5 min-[340px]:left-2.5 right-1.5 min-[340px]:right-2.5 items-start gap-1.5 min-[340px]:gap-2.5 z-30 pointer-events-none">
-          <div className="relative flex flex-col items-center gap-2 pointer-events-auto shrink-0">
+        {/* MOBILE TOP-LEFT FLOATING STACK (< 768px) — exact match to IMG_0324 & IMG_0325 */}
+        <div className="flex md:hidden absolute top-[10px] left-[10px] right-[10px] items-start gap-[10px] z-30 pointer-events-none">
+          <div className="relative flex flex-col items-center gap-[10px] pointer-events-auto shrink-0">
             {/* 3-Dot Menu Toggle Button */}
             <button
               type="button"
@@ -3210,10 +3262,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 });
               }}
               aria-label={openMenu === 'mobile' ? 'Close chart tools' : 'Chart tools'}
-              className={`relative w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+              className={`relative w-[42px] h-[38px] rounded-[9px] flex items-center justify-center cursor-pointer shadow transition-colors ${
                 openMenu === 'mobile'
-                  ? 'bg-[#0095FF] hover:bg-[#19A0FF]'
-                  : 'bg-[#2D3346]/95 hover:bg-[#383F56]'
+                  ? 'bg-[#0277E8] hover:bg-[#1990FF]'
+                  : 'bg-[#363C50]/95 hover:bg-[#414961]'
               }`}
             >
               {openMenu === 'mobile' && (
@@ -3221,19 +3273,21 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                   <X className="w-[10px] h-[10px] stroke-[2.8]" />
                 </span>
               )}
-              <img
-                src="/assets/icons/icon_more.png"
-                alt="Tools"
-                className={`w-[15px] min-[340px]:w-[17px] h-[6px] object-contain ${
-                  openMenu === 'mobile' ? 'brightness-200' : 'theme-invert-icon'
-                }`}
-              />
+              <svg
+                viewBox="0 0 24 8"
+                className="w-[18px] h-[6px] fill-white"
+                aria-hidden="true"
+              >
+                <circle cx="4" cy="4" r="2.2" />
+                <circle cx="12" cy="4" r="2.2" />
+                <circle cx="20" cy="4" r="2.2" />
+              </svg>
             </button>
 
             {/* Expanded 3-Dot Vertical Tools Column + Floating Timeframe / Chart Type Menu (IMG_0302 & IMG_0304) */}
             {openMenu === 'mobile' && (
               <>
-                <div className="flex flex-col items-center gap-2">
+                <div className="flex flex-col items-center gap-[10px]">
                   {/* 1. Drawings (Pencil) */}
                   <button
                     type="button"
@@ -3242,16 +3296,16 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                       onToggleDrawingsPanel();
                     }}
                     aria-label="Drawings"
-                    className={`w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                    className={`w-[42px] h-[38px] rounded-[9px] flex items-center justify-center cursor-pointer shadow transition-colors ${
                       drawingsPanelOpen
                         ? 'bg-white text-[#1C1F2D]'
-                        : 'bg-[#2D3346]/95 hover:bg-[#383F56] text-white'
+                        : 'bg-[#363C50]/95 hover:bg-[#414961] text-white'
                     }`}
                   >
                     <img
                       src="/assets/icons/icon_tool_draw.png"
                       alt="Drawings"
-                      className={`w-[14px] h-[14px] object-contain ${
+                      className={`w-[15px] h-[15px] object-contain ${
                         drawingsPanelOpen ? 'brightness-[0.18]' : 'theme-invert-icon'
                       }`}
                     />
@@ -3262,10 +3316,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                     type="button"
                     onClick={() => setMobileSubMenu('tf')}
                     aria-label="Timeframe"
-                    className={`w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center text-[12px] min-[340px]:text-[13px] font-bold leading-none cursor-pointer shadow transition-colors ${
+                    className={`w-[42px] h-[38px] rounded-[9px] flex items-center justify-center text-[13px] font-bold leading-none cursor-pointer shadow transition-colors ${
                       mobileSubMenu === 'tf'
                         ? 'bg-white text-[#1C1F2D]'
-                        : 'bg-[#2D3346]/95 hover:bg-[#383F56] text-white'
+                        : 'bg-[#363C50]/95 hover:bg-[#414961] text-white'
                     }`}
                   >
                     {timeframe}
@@ -3276,16 +3330,16 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                     type="button"
                     onClick={() => setMobileSubMenu('style')}
                     aria-label="Chart type"
-                    className={`w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                    className={`w-[42px] h-[38px] rounded-[9px] flex items-center justify-center cursor-pointer shadow transition-colors ${
                       mobileSubMenu === 'style'
                         ? 'bg-white text-[#1C1F2D]'
-                        : 'bg-[#2D3346]/95 hover:bg-[#383F56] text-white'
+                        : 'bg-[#363C50]/95 hover:bg-[#414961] text-white'
                     }`}
                   >
                     <img
                       src="/assets/icons/icon_tool_candle.png"
                       alt="Chart type"
-                      className={`w-[14px] h-[15px] object-contain ${
+                      className={`w-[15px] h-[16px] object-contain ${
                         mobileSubMenu === 'style' ? 'brightness-[0.18]' : 'theme-invert-icon'
                       }`}
                     />
@@ -3299,16 +3353,16 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                       onToggleIndicatorsPanel();
                     }}
                     aria-label="Indicators"
-                    className={`w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                    className={`w-[42px] h-[38px] rounded-[9px] flex items-center justify-center cursor-pointer shadow transition-colors ${
                       indicatorsPanelOpen
                         ? 'bg-white text-[#1C1F2D]'
-                        : 'bg-[#2D3346]/95 hover:bg-[#383F56] text-white'
+                        : 'bg-[#363C50]/95 hover:bg-[#414961] text-white'
                     }`}
                   >
                     <img
                       src="/assets/icons/icon_tool_indicators.png"
                       alt="Indicators"
-                      className={`w-[15px] h-[14px] object-contain ${
+                      className={`w-[16px] h-[15px] object-contain ${
                         indicatorsPanelOpen ? 'brightness-[0.18]' : 'theme-invert-icon'
                       }`}
                     />
@@ -3316,7 +3370,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 </div>
 
                 {/* Floating Right Submenu Card (3-col Timeframe grid OR 4-item Chart Type list) */}
-                <div className="modal-pop-120fps absolute left-[44px] min-[340px]:left-[50px] top-0 w-[212px] min-[340px]:w-[234px] max-w-[calc(100vw-70px)] bg-[#2B3040]/95 backdrop-blur-sm border border-[#383F54] rounded-[8px] shadow-[0_18px_44px_rgba(0,0,0,0.6)] p-2 z-40">
+                <div className="modal-pop-120fps absolute left-[52px] top-0 w-[212px] min-[340px]:w-[234px] max-w-[calc(100vw-72px)] bg-[#2B3040]/95 backdrop-blur-sm border border-[#383F54] rounded-[8px] shadow-[0_18px_44px_rgba(0,0,0,0.6)] p-2 z-40">
                   {mobileSubMenu === 'tf' ? (
                     <div className="grid grid-cols-3 gap-1.5">
                       {ALL_TIMEFRAMES.map((tf) => {
@@ -3402,82 +3456,86 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               </>
             )}
 
-            {/* Default Briefcase + Trader of the Year stack (hidden while 3-dot tools menu is open) */}
-            {openMenu !== 'mobile' && !mobileStackCollapsed && (
+            {/* Default Briefcase (always visible when tools menu is closed) + collapsible Trader of the Year card */}
+            {openMenu !== 'mobile' && (
               <>
                 <button
                   type="button"
                   onClick={onOpenMobileOrders}
                   aria-label={mobileOrdersOpen ? 'Close trades and orders' : 'Trades and orders'}
-                  className={`relative w-[34px] h-[34px] min-[340px]:w-[38px] min-[340px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                  className={`relative w-[42px] h-[38px] rounded-[9px] flex items-center justify-center cursor-pointer shadow transition-colors ${
                     mobileOrdersOpen
-                      ? 'bg-[#0095FF] hover:bg-[#19A0FF]'
-                      : 'bg-[#2D3346]/95 hover:bg-[#383F56]'
+                      ? 'bg-[#0277E8] hover:bg-[#1990FF]'
+                      : 'bg-[#363C50]/95 hover:bg-[#414961]'
                   }`}
                 >
                   {mobileOrdersOpen ? (
-                    <span className="absolute -top-1.5 -right-1.5 w-[18px] h-[18px] rounded-full bg-[#3A4154] border-[1.5px] border-[#1C1F2D] text-white flex items-center justify-center shadow">
+                    <span className="absolute -top-[6px] -right-[6px] w-[19px] h-[19px] rounded-full bg-[#3A4154] border-[1.5px] border-[#1C1F2D] text-white flex items-center justify-center shadow">
                       <X className="w-[10px] h-[10px] stroke-[2.8]" />
                     </span>
-                  ) : mobileTradesCount > 0 ? (
-                    <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] min-[340px]:min-w-[16px] min-[340px]:h-[16px] px-0.5 rounded-full bg-[#0095FF] text-white text-[8.5px] min-[340px]:text-[9.5px] font-bold flex items-center justify-center leading-none">
+                  ) : (
+                    <span className="absolute -top-[6px] -right-[6px] min-w-[19px] h-[19px] px-1 rounded-full bg-[#0277E8] text-white text-[11px] font-bold flex items-center justify-center leading-none tabular-nums shadow-[0_2px_6px_rgba(0,0,0,0.4)]">
                       {mobileTradesCount}
                     </span>
-                  ) : null}
-                  <img
-                    src="/assets/icons/icon_briefcase.png"
-                    alt="Orders"
-                    className={`w-[14px] h-[13px] min-[340px]:w-[16px] min-[340px]:h-[15px] object-contain ${
-                      mobileOrdersOpen ? 'brightness-200' : 'theme-invert-icon'
-                    }`}
-                  />
+                  )}
+                  <svg
+                    viewBox="0 0 24 22"
+                    className="w-[19px] h-[17px] fill-white"
+                    aria-hidden="true"
+                  >
+                    <path d="M8.5 1.5C7.67 1.5 7 2.17 7 3v2H3.5C2.12 5 1 6.12 1 7.5v3.1h8.8v-.85c0-.41.34-.75.75-.75h2.9c.41 0 .75.34.75.75v.85H23V7.5C23 6.12 21.88 5 20.5 5H17V3c0-.83-.67-1.5-1.5-1.5h-7ZM9 3.5h6V5H9V3.5Z" />
+                    <path d="M1 12.2v6.3C1 19.88 2.12 21 3.5 21h17c1.38 0 2.5-1.12 2.5-2.5v-6.3h-8.8v.85c0 .41-.34.75-.75.75h-2.9a.75.75 0 0 1-.75-.75v-.85H1Z" />
+                  </svg>
                 </button>
 
-                <div className="flex flex-col items-center">
+                {!mobileStackCollapsed ? (
+                  <div className="w-[42px] p-[3px] rounded-[9px] bg-[#363C50]/95 flex flex-col items-center shadow">
+                    <button
+                      type="button"
+                      onClick={onOpenTrader2026}
+                      className="w-[36px] h-[50px] rounded-[6px] overflow-hidden cursor-pointer block"
+                    >
+                      <img
+                        src="/assets/icons/trader_2026.png"
+                        alt="Trader of the Year 2026"
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMobileStackCollapsed(true)}
+                      aria-label="Hide Trader of the Year banner"
+                      className="w-full h-[18px] flex items-center justify-center text-white cursor-pointer"
+                    >
+                      <ChevronUp className="w-[15px] h-[15px] stroke-[2.8]" />
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    onClick={onOpenTrader2026}
-                    className="w-[34px] h-[40px] min-[340px]:w-[38px] min-[340px]:h-[44px] rounded-t-[7px] overflow-hidden border border-[#3B4258] cursor-pointer block"
+                    onClick={() => setMobileStackCollapsed(false)}
+                    aria-label="Show Trader of the Year banner"
+                    className="w-[42px] h-[22px] rounded-[8px] bg-[#363C50]/95 flex items-center justify-center text-white cursor-pointer shadow"
                   >
-                    <img
-                      src="/assets/icons/trader_2026.png"
-                      alt="Trader of the Year 2026"
-                      className="w-full h-full object-cover"
-                    />
+                    <ChevronUp className="w-[14px] h-[14px] stroke-[2.6] rotate-180" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobileStackCollapsed(true)}
-                    aria-label="Collapse quick tools"
-                    className="w-[34px] min-[340px]:w-[38px] h-[15px] min-[340px]:h-[16px] rounded-b-[6px] bg-[#282E40]/95 flex items-center justify-center text-[#9EA6BE] cursor-pointer"
-                  >
-                    <ChevronUp className="w-3 h-3" />
-                  </button>
-                </div>
+                )}
               </>
-            )}
-
-            {openMenu !== 'mobile' && mobileStackCollapsed && (
-              <button
-                type="button"
-                onClick={() => setMobileStackCollapsed(false)}
-                aria-label="Expand quick tools"
-                className="w-[30px] min-[340px]:w-[36px] h-[18px] rounded-[6px] bg-[#282E40]/95 flex items-center justify-center text-[#9EA6BE] cursor-pointer"
-              >
-                <ChevronUp className="w-3 h-3 rotate-180" />
-              </button>
             )}
           </div>
 
-          <div className="flex flex-col items-start gap-1.5 pt-0.5 min-w-0 flex-1">
-            <div className="flex items-start gap-1.5 min-[340px]:gap-2 max-w-full">
-              <div className="flex items-center gap-1 min-[340px]:gap-1.5 text-[10px] min-[340px]:text-[11px] font-medium text-[#AEB6CC] tabular-nums min-w-0">
-                <span className="w-[5px] h-[5px] min-[340px]:w-[6px] min-[340px]:h-[6px] rounded-full bg-[#0FAF59] inline-block shrink-0" />
-                <div className="flex flex-col leading-[1.2] min-w-0">
-                  <span className="font-mono-num truncate">
+          <div className="flex flex-col items-start gap-1.5 min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-h-[38px] max-w-full">
+              <div className="flex items-start gap-[5px] min-w-0">
+                <span
+                  aria-hidden="true"
+                  className="w-[5px] h-[5px] mt-[3.5px] rounded-full bg-[#0FAF59] shadow-[0_0_4px_rgba(15,175,89,0.55)] shrink-0"
+                />
+                <div className="flex flex-col leading-[1.2] min-w-0 tabular-nums whitespace-nowrap">
+                  <span className="text-[9.6px] font-light text-white tracking-[0.01em] leading-[12px]">
                     {formatTzHms(utcNowMs, settings.timezoneOffsetMin)}
                   </span>
-                  <span className="text-[#7D859E] text-[9px] min-[340px]:text-[10px] font-semibold truncate">
+                  <span className="text-[8.4px] font-normal text-[#8E96B0] opacity-70 leading-[10.5px] mt-[1px]">
                     {getTzLabel(settings.timezoneOffsetMin)}
                   </span>
                 </div>
@@ -3487,77 +3545,84 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 type="button"
                 onClick={onOpenPairInfo}
                 aria-label="Pair information"
-                className="pointer-events-auto w-[22px] h-[22px] min-[340px]:w-[24px] min-[340px]:h-[24px] rounded-full bg-[#15243C]/90 flex items-center justify-center cursor-pointer shrink-0 opacity-50 hover:opacity-80 transition-opacity"
+                className="pointer-events-auto w-[17px] h-[17px] rounded-full bg-[#0277E8]/15 hover:bg-[#0277E8]/28 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
               >
-                <span className="w-[14px] h-[14px] min-[340px]:w-[15px] min-[340px]:h-[15px] rounded-full bg-[#026FD3] flex items-center justify-center">
-                  <svg viewBox="0 0 12 12" className="w-[9px] h-[9px] fill-white" aria-hidden="true">
-                    <circle cx="6" cy="3" r="1.15" />
-                    <rect x="5.1" y="5" width="1.8" height="4.8" rx="0.8" />
+                <span className="w-[11px] h-[11px] rounded-full bg-[#0277E8] flex items-center justify-center shadow-[0_1px_4px_rgba(2,119,232,0.45)]">
+                  <svg viewBox="0 0 12 12" className="w-[6.5px] h-[6.5px] fill-white" aria-hidden="true">
+                    <circle cx="6" cy="2.9" r="1.15" />
+                    <rect x="5.05" y="4.9" width="1.9" height="4.9" rx="0.85" />
                   </svg>
                 </span>
               </button>
             </div>
 
-            {openedToasts.length > 0 && (
-              <div className="flex flex-col items-start gap-1">
-                {openedToasts.slice(-4).map((toast) => (
-                  <div
-                    key={`mob-${toast.id}`}
-                    className={`pointer-events-auto inline-flex items-center gap-1.5 pl-2 pr-1.5 py-[4.5px] rounded-[4px] bg-[#0FAF59] shadow-[0_4px_14px_rgba(15,175,89,0.38)] max-w-[calc(100vw-80px)] ${
-                      toast.phase === 'exiting'
-                        ? 'trade-opened-toast-exit'
-                        : 'trade-opened-toast-enter'
-                    }`}
-                  >
-                    <span className="text-[8.5px] font-medium text-white leading-none truncate tabular-nums">
-                      Trade opened with price: {toast.priceText} {toast.symbol}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => dismissOpenedToast(toast.id)}
-                      aria-label="Dismiss notification"
-                      className="w-[12px] h-[12px] rounded-full bg-[#1C2331]/85 hover:bg-[#1C2331] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                    >
-                      <X className="w-[7px] h-[7px] text-white stroke-[2.5]" />
-                    </button>
-                  </div>
-                ))}
+          </div>
+        </div>
+
+        {/* MOBILE TOP-RIGHT TOAST STACK (< 768px) — exact match to IMG_0326 (Desktop unchanged) */}
+        {(openedToasts.length > 0 || errorToast) && (
+          <div className="flex md:hidden absolute top-[10px] left-[62px] right-[6px] flex-col items-stretch gap-1.5 z-40 pointer-events-none">
+            {openedToasts.slice(-4).map((toast) => (
+              <div
+                key={`mob-${toast.id}`}
+                className={`pointer-events-auto flex items-start justify-between gap-2.5 w-full pl-3.5 pr-3 py-3 rounded-[6px] bg-[#0FAF59] shadow-[0_6px_18px_rgba(15,175,89,0.42)] ${
+                  toast.phase === 'exiting'
+                    ? 'trade-opened-toast-exit'
+                    : 'trade-opened-toast-enter'
+                }`}
+              >
+                <span className="text-[13.5px] font-medium text-white leading-[1.32] tabular-nums flex-1 break-words">
+                  Trade opened with price: {toast.priceText} {toast.symbol}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => dismissOpenedToast(toast.id)}
+                  aria-label="Dismiss notification"
+                  className="w-[20px] h-[20px] mt-[1px] rounded-full bg-[#242B3D]/90 hover:bg-[#1C2331] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                >
+                  <X className="w-[11px] h-[11px] text-white stroke-[2.8]" />
+                </button>
               </div>
-            )}
+            ))}
 
             {errorToast && (
               <div
                 key={`mob-${errorToast.id}`}
-                className={`pointer-events-auto inline-flex items-center gap-2 pl-2.5 pr-2 h-[28px] rounded-[4px] bg-[#DB4635] shadow-[0_4px_14px_rgba(219,70,53,0.4)] max-w-[calc(100vw-80px)] ${
+                className={`pointer-events-auto flex items-center justify-between gap-2.5 w-full pl-3.5 pr-3 py-3 rounded-[6px] bg-[#DB4635] shadow-[0_6px_18px_rgba(219,70,53,0.42)] ${
                   errorToast.phase === 'exiting'
                     ? 'trade-opened-toast-exit'
                     : 'trade-opened-toast-enter'
                 }`}
               >
-                <span className="text-[10.5px] font-medium text-white leading-none truncate tabular-nums">
+                <span className="text-[13.5px] font-medium text-white leading-[1.32] tabular-nums flex-1 break-words">
                   {errorToast.message}
                 </span>
                 <button
                   type="button"
                   onClick={dismissErrorToast}
                   aria-label="Dismiss notification"
-                  className="w-[13px] h-[13px] rounded-full bg-[#353A4D] hover:bg-[#41475E] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  className="w-[20px] h-[20px] rounded-full bg-[#242B3D]/90 hover:bg-[#1C2331] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >
-                  <X className="w-[7.5px] h-[7.5px] text-white stroke-[2.5]" />
+                  <X className="w-[11px] h-[11px] text-white stroke-[2.8]" />
                 </button>
               </div>
             )}
           </div>
-        </div>
+        )}
 
-        {/* DESKTOP TOP-LEFT Live Clock, PAIR INFORMATION & Active Drawing/Indicator Chips */}
-        <div className="hidden md:flex absolute top-[62px] left-3 flex-col items-start gap-2 pointer-events-none z-20 max-w-[calc(100%-100px)] font-['Roboto',Arial,Helvetica,sans-serif]">
-          <div className="flex items-center gap-1.5 text-[10px] leading-[12px] tabular-nums">
-            <div className="relative pl-[16px] text-white font-normal leading-[12px] h-[12px] flex items-center">
-              <span className="w-[6px] h-[6px] rounded-full bg-[#0FAF59] absolute left-[3px] top-1/2 -translate-y-1/2" />
+        {/* DESKTOP TOP-LEFT Live Clock, Timezone, PAIR INFORMATION & Active Drawing/Indicator Chips (exact match to DevTools screenshots) */}
+        <div className="hidden md:flex absolute top-[62px] left-[9px] flex-col items-start pointer-events-none z-20 max-w-[calc(100%-100px)] font-['Roboto',Arial,Helvetica,sans-serif]">
+          <div className="flex items-center gap-[5px] text-[10px] leading-[12px] tabular-nums">
+            <div className="relative pl-[16px] h-[12px] flex items-center text-white font-normal leading-[12px]">
+              <span
+                aria-hidden="true"
+                className="w-[12px] h-[12px] rounded-full bg-[#0FAF59]/25 flex items-center justify-center absolute left-0 top-1/2 -translate-y-1/2"
+              >
+                <span className="w-[4.5px] h-[4.5px] rounded-full bg-[#0FAF59]" />
+              </span>
               <span>{formatTzHms(utcNowMs, settings.timezoneOffsetMin)}</span>
             </div>
-            <span className="text-[#7D859E] text-[10px] font-medium leading-[12px]">
+            <span className="text-[#7D859E] text-[10px] font-normal leading-[12px]">
               {getTzLabel(settings.timezoneOffsetMin)}
             </span>
           </div>
@@ -3565,7 +3630,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           <button
             type="button"
             onClick={onOpenPairInfo}
-            className="pointer-events-auto h-[30px] pl-[7px] pr-[13px] rounded-full bg-[#123F6F]/55 hover:bg-[#123F6F]/80 flex items-center gap-[7px] transition-colors cursor-pointer"
+            aria-label={t('pairInformation')}
+            className="pointer-events-auto mt-[8px] mb-[10px] h-[32px] px-[10px] py-[8px] rounded-full bg-[#026FD31A] hover:bg-[#026FD330] flex items-center gap-[6px] transition-colors cursor-pointer shrink-0"
           >
             <span className="w-[16px] h-[16px] rounded-full bg-[#026FD3] flex items-center justify-center shrink-0">
               <svg viewBox="0 0 12 12" className="w-[9.5px] h-[9.5px] fill-white" aria-hidden="true">
@@ -3573,7 +3639,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 <rect x="5.1" y="5" width="1.8" height="4.8" rx="0.8" />
               </svg>
             </span>
-            <span className="font-['Roboto',Arial,Helvetica,sans-serif] text-[10.5px] leading-[12px] font-medium tracking-[0.02em] text-[#2B95FF] uppercase whitespace-nowrap">
+            <span className="font-['Roboto',Arial,Helvetica,sans-serif] text-[10px] leading-[12px] font-medium tracking-[0.02em] text-[#2B95FF] uppercase whitespace-nowrap">
               {t('pairInformation')}
             </span>
           </button>
@@ -4246,7 +4312,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         <div className="hidden md:flex absolute bottom-[32px] left-1/2 -translate-x-1/2 items-center gap-1 z-20">
           <button
             type="button"
-            onClick={() => zoomBy(0.84)}
+            onClick={() => zoomBy(0.86, 0.52)}
             title="Zoom out"
             className="w-[22px] h-[22px] rounded-[3px] bg-[#262B3D]/95 hover:bg-[#353C54] border border-[#363D54] text-[#9EA6BE] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
           >
@@ -4254,7 +4320,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => zoomBy(1.18)}
+            onClick={() => zoomBy(1.16, 0.52)}
             title="Zoom in"
             className="w-[22px] h-[22px] rounded-[3px] bg-[#262B3D]/95 hover:bg-[#353C54] border border-[#363D54] text-[#9EA6BE] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
           >

@@ -43,12 +43,20 @@ interface RightTradePanelProps {
   onHoverTradeDirection?: (direction: 'buy' | 'sell' | null) => void;
 }
 
-// Exact 13 presets from screenshot: 1m, 2m, 3m, 4m | 5m, 10m, 15m, 30m | 45m, 1h, 2h, 3h | 4h
+// Exact 13 clock-time presets from screenshot: 1m, 2m, 3m, 4m | 5m, 10m, 15m, 30m | 45m, 1h, 2h, 3h | 4h
 const TIME_PRESET_SECONDS = [
   60, 120, 180, 240,
   300, 600, 900, 1800,
   2700, 3600, 7200, 10800,
   14400,
+];
+
+// Exact 13 timer presets from screenshot: 4 | 4 | 3 (wider 01:00:00) | 2
+const TIMER_PRESET_ROWS: number[][] = [
+  [5, 10, 15, 30],
+  [60, 120, 300, 600],
+  [900, 1800, 3600],
+  [7200, 14400],
 ];
 
 const MONTH_NAMES = [
@@ -261,7 +269,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   // Editable drafts for smooth keyboard typing in Time & Investment boxes
   const displayTime = timeAsClock
     ? formatTzHm(expiryTimestampMs, tzOffsetMin)
-    : formatTimerLabel(tradeDurationSec);
+    : formatHmsDuration(tradeDurationSec);
 
   const [timeEditing, setTimeEditing] = useState(false);
   const [timeDraft, setTimeDraft] = useState(displayTime);
@@ -312,7 +320,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   const commitTimeDraft = () => {
     setTimeEditing(false);
     const raw = timeDraft.trim().toLowerCase();
-    if (!raw) {
+    if (!raw || raw === displayTime.toLowerCase()) {
       setTimeDraft(displayTime);
       return;
     }
@@ -349,34 +357,36 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
     }
 
     // Parse duration (HH:MM:SS, MM:SS, Xh, Xm, Xs, or plain number = minutes)
+    const minSec = timeAsClock ? 60 : 5;
+    const clampDur = (s: number) => Math.max(minSec, Math.min(14400, Math.round(s)));
     const hms = raw.match(/^(\d+):(\d{1,2}):(\d{1,2})$/);
     if (hms) {
       const total =
         parseInt(hms[1], 10) * 3600 +
         parseInt(hms[2], 10) * 60 +
         parseInt(hms[3], 10);
-      if (total >= 5) onSetDurationSec(total);
+      if (total > 0) onSetDurationSec(clampDur(total));
       return;
     }
     const msMatch = raw.match(/^(\d+):(\d{1,2})$/);
     if (msMatch) {
       const total = parseInt(msMatch[1], 10) * 60 + parseInt(msMatch[2], 10);
-      if (total >= 5) onSetDurationSec(total);
+      if (total > 0) onSetDurationSec(clampDur(total));
       return;
     }
     if (raw.endsWith('s')) {
       const v = parseInt(raw, 10);
-      if (!Number.isNaN(v) && v >= 5) onSetDurationSec(v);
+      if (!Number.isNaN(v) && v > 0) onSetDurationSec(clampDur(v));
       return;
     }
     if (raw.endsWith('h')) {
       const v = parseFloat(raw);
-      if (!Number.isNaN(v) && v > 0) onSetDurationSec(Math.round(v * 3600));
+      if (!Number.isNaN(v) && v > 0) onSetDurationSec(clampDur(v * 3600));
       return;
     }
     const num = parseFloat(raw.replace('m', ''));
     if (!Number.isNaN(num) && num > 0) {
-      onSetDurationSec(Math.round(num * 60));
+      onSetDurationSec(clampDur(num * 60));
     } else {
       setTimeDraft(displayTime);
     }
@@ -458,7 +468,8 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
   const displayedList = activeBottomTab === 'orders' ? orders : activeTrades;
   const curMinOpen = Math.floor(utcNowMs / 60_000) * 60_000;
   const rolloverSlot = utcNowMs - curMinOpen >= 30_000 ? 1 : 0;
-  const selectedPresetSec = TIME_PRESET_SECONDS.reduce((best, s) =>
+  const activePresetList = timeAsClock ? TIME_PRESET_SECONDS : TIMER_PRESET_ROWS.flat();
+  const selectedPresetSec = activePresetList.reduce((best, s) =>
     Math.abs(s - tradeDurationSec) < Math.abs(best - tradeDurationSec) ? s : best
   );
 
@@ -542,14 +553,22 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
           <div
             onClick={() => setTimePickerOpen(true)}
             className={`border rounded-[6px] h-[46px] px-[10px] flex items-center justify-between transition-colors cursor-pointer ${
-              timePickerOpen ? 'border-[#8D95AE]' : 'border-[#424961] hover:border-[#555F7E]'
+              timePickerOpen ? 'border-[#E4E7F0]' : 'border-[#424961] hover:border-[#555F7E]'
             }`}
           >
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onChangeDuration(timeAsClock ? -60 : tradeDurationSec > 60 ? -60 : -15);
+                onChangeDuration(
+                  timeAsClock
+                    ? -60
+                    : tradeDurationSec > 60
+                    ? -60
+                    : tradeDurationSec > 15
+                    ? -15
+                    : -5
+                );
               }}
               aria-label="Decrease time"
               className="w-[22px] h-[22px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
@@ -588,7 +607,15 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onChangeDuration(timeAsClock ? 60 : tradeDurationSec >= 60 ? 60 : 15);
+                onChangeDuration(
+                  timeAsClock
+                    ? 60
+                    : tradeDurationSec < 15
+                    ? 5
+                    : tradeDurationSec < 60
+                    ? 15
+                    : 60
+                );
               }}
               aria-label="Increase time"
               className="w-[22px] h-[22px] rounded-full bg-[#3C4359] hover:bg-[#4B536E] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
@@ -610,39 +637,77 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
             </button>
           </div>
 
-          {/* Time Presets Grid Popup */}
+          {/* Time & Timer Presets Grid Popup matching uploaded desktop screenshots */}
           {timePickerOpen && (
-            <div className="absolute left-0 right-0 top-[52px] bg-[#282D41] border border-[#3C435B] rounded-[6px] shadow-[0_14px_34px_rgba(0,0,0,0.65)] p-2 z-40">
-              <div className="grid grid-cols-4 gap-1.5">
-                {TIME_PRESET_SECONDS.map((sec, idx) => {
-                  const isLast = idx === TIME_PRESET_SECONDS.length - 1;
-                  const targetMs = curMinOpen + (Math.round(sec / 60) + rolloverSlot) * 60_000;
-                  const label = timeAsClock
-                    ? formatTzHm(targetMs, tzOffsetMin)
-                    : formatTimerLabel(sec);
-                  const isActive = Math.abs(selectedPresetSec - sec) < 15 && tradeDurationSec === sec;
-                  return (
-                    <button
-                      key={sec}
-                      type="button"
-                      onClick={() => {
-                        onSetDurationSec(sec);
-                        setTimeEditing(false);
-                        setTimePickerOpen(false);
-                      }}
-                      className={`${
-                        isLast ? 'col-span-4' : ''
-                      } h-[28px] rounded-[4px] border text-[11px] font-semibold tabular-nums flex items-center justify-center transition-colors cursor-pointer ${
-                        isActive
-                          ? 'bg-[#38405A] border-[#0095FF] text-white'
-                          : 'bg-[#2C3246] border-[#424963] text-[#D8DFEE] hover:bg-[#373E56] hover:border-[#5D6687]'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="absolute left-0 right-0 top-[53px] bg-[#2B3040] rounded-b-[4px] pt-[7px] pb-[6px] z-40">
+              {timeAsClock ? (
+                <div className="grid grid-cols-4 gap-[6px]">
+                  {TIME_PRESET_SECONDS.map((sec, idx) => {
+                    const isLast = idx === TIME_PRESET_SECONDS.length - 1;
+                    const targetMs = curMinOpen + (Math.round(sec / 60) + rolloverSlot) * 60_000;
+                    const label = formatTzHm(targetMs, tzOffsetMin);
+                    const isActive =
+                      selectedPresetSec === sec &&
+                      Math.max(60, Math.round(tradeDurationSec / 60) * 60) === sec;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          onSetDurationSec(sec);
+                          setTimeEditing(false);
+                          setTimePickerOpen(false);
+                        }}
+                        className={`${
+                          isLast ? 'col-span-4' : ''
+                        } h-[38px] rounded-[4px] border text-[11.5px] font-medium tabular-nums flex items-center justify-center transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[#434959] border-white text-white font-semibold'
+                            : 'bg-[#434959] border-transparent text-[#F0F3FA] hover:bg-[#4F5669] hover:border-[#6A728A]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-[6px]">
+                  {TIMER_PRESET_ROWS.map((row, rowIdx) => (
+                    <div key={rowIdx} className="flex gap-[6px]">
+                      {row.map((sec) => {
+                        const isActive = selectedPresetSec === sec && tradeDurationSec === sec;
+                        const weightClass =
+                          rowIdx === 2
+                            ? sec >= 3600
+                              ? 'flex-[1.24]'
+                              : 'flex-[0.94]'
+                            : 'flex-1';
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              onSetDurationSec(sec);
+                              setTimeEditing(false);
+                              setTimePickerOpen(false);
+                            }}
+                            className={`${weightClass} h-[38px] min-w-0 rounded-[4px] border text-[11.5px] font-medium tabular-nums flex items-center justify-center whitespace-nowrap transition-colors cursor-pointer ${
+                              isActive
+                                ? 'bg-[#434959] border-white text-white font-semibold'
+                                : 'bg-[#434959] border-transparent text-[#F0F3FA] hover:bg-[#4F5669] hover:border-[#6A728A]'
+                            }`}
+                          >
+                            {formatTimerLabel(sec)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
