@@ -3,6 +3,7 @@ import { ASSET_PAIRS, INITIAL_OPEN_TAB_IDS } from './data/pairs';
 import {
   getDeterministicCandlesAtTime,
   getDeterministicLiveSnapshot,
+  getDeterministicVipSignals,
 } from './utils/deterministicMarket';
 import { getCurrencyConfig, getExchangeRate } from './data/currencies';
 import {
@@ -3178,23 +3179,47 @@ function AppWorkspace() {
 
   const [candleSignalsMap, setCandleSignalsMap] = useState<Record<string, CandleSignal[]>>(() => {
     const initialPair = ASSET_PAIRS.find((p) => p.id === 'usd-pkr') ?? ASSET_PAIRS[18];
-    const seedCandles = getDeterministicCandlesAtTime(initialPair, '1m', INITIAL_BOOT_UTC_MS, 4320);
     return {
-      [initialPair.id]: deriveHistoricalSignalsForPair(initialPair, seedCandles, 60_000),
+      [initialPair.id]: getDeterministicVipSignals(
+        initialPair,
+        '1m',
+        INITIAL_BOOT_UTC_MS,
+        vipIndicatorConfig
+      ),
     };
   });
   const candleSignalsMapRef = useRef(candleSignalsMap);
   candleSignalsMapRef.current = candleSignalsMap;
+  const lastVipSoundIdRef = useRef<string | null>(null);
+  const lastSignalSlotRef = useRef<string>('');
 
   // Lazily ensure any selected pair has full 3-day (4,320 candles) globally-synced history cached
   const ensurePairCandles = (pair: AssetPair, tf: TimeframeKey = timeframe) => {
     const existing = candlesMapRef.current[pair.id];
-    if (existing && existing.length > 0) return;
+    if (existing && existing.length > 0) {
+      if (!candleSignalsMapRef.current[pair.id] || candleSignalsMapRef.current[pair.id].length === 0) {
+        const sigs = getDeterministicVipSignals(
+          pair,
+          tf,
+          getOfficialUtcNow(),
+          vipIndicatorConfigRef.current
+        );
+        setCandleSignalsMap((sigPrev) => ({
+          ...sigPrev,
+          [pair.id]: sigs,
+        }));
+      }
+      return;
+    }
 
-    const step = TIMEFRAME_MS[tf];
     const simNow = getOfficialUtcNow();
     const gen = getDeterministicCandlesAtTime(pair, tf, simNow, 4320);
-    const derivedSignals = deriveHistoricalSignalsForPair(pair, gen, step);
+    const derivedSignals = getDeterministicVipSignals(
+      pair,
+      tf,
+      simNow,
+      vipIndicatorConfigRef.current
+    );
 
     setCandlesMap((prev) => {
       if (prev[pair.id] && prev[pair.id].length > 0) return prev;
@@ -3451,7 +3476,12 @@ function AppWorkspace() {
       [activePair.id]: gen,
     });
     setCandleSignalsMap({
-      [activePair.id]: deriveHistoricalSignalsForPair(activePair, gen, step),
+      [activePair.id]: getDeterministicVipSignals(
+        activePair,
+        tf,
+        simNow,
+        vipIndicatorConfigRef.current
+      ),
     });
   };
 
@@ -4006,7 +4036,35 @@ function AppWorkspace() {
       activeSim.prevClosedTargetPrice = snap.prevClosedCandle.close;
       activeSim.lastCandleOpenMs = expectedOpen;
       liveTargetPriceRef.current = snap.livePrice;
-      setDisplayPrice(snap.displayPrice);
+      setDisplayPrice((prev) => (prev === snap.displayPrice ? prev : snap.displayPrice));
+
+      // Keep VIP Indicator signals synced live on every candle rollover & trigger sound chime once
+      const vipCfgLive = vipIndicatorConfigRef.current;
+      const slotKey = `${curPair.id}|${timeframe}|${expectedOpen}|${vipCfgLive.spacingMode}|${vipCfgLive.strengthMode}|${vipCfgLive.timingMode}`;
+      if (lastSignalSlotRef.current !== slotKey) {
+        lastSignalSlotRef.current = slotKey;
+        const freshSigs = getDeterministicVipSignals(curPair, timeframe, now, vipCfgLive);
+        candleSignalsMapRef.current = {
+          ...candleSignalsMapRef.current,
+          [curPair.id]: freshSigs,
+        };
+        setCandleSignalsMap((prev) => ({
+          ...prev,
+          [curPair.id]: freshSigs,
+        }));
+      }
+      if (vipCfgLive.enabled && vipCfgLive.soundAlert && !soundMutedRef.current) {
+        const curList = candleSignalsMapRef.current[curPair.id] ?? [];
+        const liveSig = curList.find((s) => !s.isHistorical && s.signalCandleTime === expectedOpen);
+        if (
+          liveSig &&
+          now >= liveSig.triggerAtMs &&
+          lastVipSoundIdRef.current !== liveSig.id
+        ) {
+          lastVipSoundIdRef.current = liveSig.id;
+          playVipSignalChime(liveSig.direction);
+        }
+      }
 
       const perfNow = performance.now();
       if (perfNow - lastHistorySample >= 500) {
@@ -4030,7 +4088,7 @@ function AppWorkspace() {
         });
       }
 
-      if (perfNow - lastStateSync >= 60) {
+      if (perfNow - lastStateSync >= 45) {
         lastStateSync = perfNow;
         setCandlesMap((prev) => {
           const pairList = prev[curPair.id];
@@ -4071,7 +4129,7 @@ function AppWorkspace() {
           };
         });
       }
-    }, 50);
+    }, 32);
 
     return () => clearInterval(syncInterval);
   }, [activePair.id, timeframe]);
@@ -5998,20 +6056,16 @@ function AppWorkspace() {
                       }
                     }
 
-                    setCandleSignalsMap((prev) => {
-                      const nextMap = { ...prev };
-                      let changed = false;
-                      for (const pid of Object.keys(nextMap)) {
-                        const s = pairSimRef.current[pid];
-                        if (!s?.scheduledSignal) continue;
-                        const list = nextMap[pid];
-                        if (!list) continue;
-                        nextMap[pid] = list.map((item) =>
-                          item.id === s.scheduledSignal?.id ? s.scheduledSignal : item
-                        );
-                        changed = true;
-                      }
-                      return changed ? nextMap : prev;
+                    const nowSigMs = getOfficialUtcNow();
+                    const freshActiveSigs = getDeterministicVipSignals(
+                      activePair,
+                      timeframe,
+                      nowSigMs,
+                      nextCfg
+                    );
+                    lastSignalSlotRef.current = `${activePair.id}|${timeframe}|${Math.floor(nowSigMs / stepMs) * stepMs}|${nextCfg.spacingMode}|${nextCfg.strengthMode}|${nextCfg.timingMode}`;
+                    setCandleSignalsMap({
+                      [activePair.id]: freshActiveSigs,
                     });
 
                     try {

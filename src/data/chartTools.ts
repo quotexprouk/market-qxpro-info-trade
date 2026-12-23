@@ -50,20 +50,20 @@ export interface TimeframeMotionProfile {
 }
 
 export const TIMEFRAME_MOTION_PROFILE: Record<TimeframeKey, TimeframeMotionProfile> = {
-  '5s':  { loopIntervalMs: 50,  openTickDelayMs: 50,   tickMinMs: 55,   tickJitterMs: 70,   reactionAmp: 1.55, fastFlipChance: 0.52, followLerpRate: 26.0 },
-  '10s': { loopIntervalMs: 70,  openTickDelayMs: 85,   tickMinMs: 90,   tickJitterMs: 105,  reactionAmp: 1.32, fastFlipChance: 0.38, followLerpRate: 20.5 },
-  '15s': { loopIntervalMs: 85,  openTickDelayMs: 115,  tickMinMs: 125,  tickJitterMs: 140,  reactionAmp: 1.18, fastFlipChance: 0.26, followLerpRate: 17.0 },
-  '30s': { loopIntervalMs: 100, openTickDelayMs: 145,  tickMinMs: 165,  tickJitterMs: 195,  reactionAmp: 1.06, fastFlipChance: 0.15, followLerpRate: 13.8 },
-  '1m':  { loopIntervalMs: 120, openTickDelayMs: 180,  tickMinMs: 220,  tickJitterMs: 280,  reactionAmp: 1.00, fastFlipChance: 0,    followLerpRate: 11.5 },
-  '2m':  { loopIntervalMs: 120, openTickDelayMs: 240,  tickMinMs: 290,  tickJitterMs: 350,  reactionAmp: 0.88, fastFlipChance: 0,    followLerpRate: 9.2 },
-  '3m':  { loopIntervalMs: 120, openTickDelayMs: 290,  tickMinMs: 360,  tickJitterMs: 420,  reactionAmp: 0.78, fastFlipChance: 0,    followLerpRate: 7.8 },
-  '5m':  { loopIntervalMs: 120, openTickDelayMs: 360,  tickMinMs: 460,  tickJitterMs: 540,  reactionAmp: 0.68, fastFlipChance: 0,    followLerpRate: 6.4 },
-  '10m': { loopIntervalMs: 120, openTickDelayMs: 450,  tickMinMs: 620,  tickJitterMs: 700,  reactionAmp: 0.58, fastFlipChance: 0,    followLerpRate: 5.0 },
-  '15m': { loopIntervalMs: 120, openTickDelayMs: 540,  tickMinMs: 780,  tickJitterMs: 840,  reactionAmp: 0.50, fastFlipChance: 0,    followLerpRate: 4.2 },
-  '30m': { loopIntervalMs: 120, openTickDelayMs: 660,  tickMinMs: 980,  tickJitterMs: 1040, reactionAmp: 0.43, fastFlipChance: 0,    followLerpRate: 3.4 },
-  '1h':  { loopIntervalMs: 120, openTickDelayMs: 800,  tickMinMs: 1250, tickJitterMs: 1250, reactionAmp: 0.36, fastFlipChance: 0,    followLerpRate: 2.8 },
-  '4h':  { loopIntervalMs: 120, openTickDelayMs: 1050, tickMinMs: 1650, tickJitterMs: 1600, reactionAmp: 0.29, fastFlipChance: 0,    followLerpRate: 2.2 },
-  '1d':  { loopIntervalMs: 120, openTickDelayMs: 1300, tickMinMs: 2200, tickJitterMs: 2000, reactionAmp: 0.23, fastFlipChance: 0,    followLerpRate: 1.7 },
+  '5s':  { loopIntervalMs: 35,  openTickDelayMs: 40,   tickMinMs: 40,   tickJitterMs: 55,   reactionAmp: 1.60, fastFlipChance: 0.52, followLerpRate: 28.0 },
+  '10s': { loopIntervalMs: 45,  openTickDelayMs: 60,   tickMinMs: 65,   tickJitterMs: 80,   reactionAmp: 1.38, fastFlipChance: 0.38, followLerpRate: 25.0 },
+  '15s': { loopIntervalMs: 55,  openTickDelayMs: 80,   tickMinMs: 90,   tickJitterMs: 110,  reactionAmp: 1.24, fastFlipChance: 0.26, followLerpRate: 22.0 },
+  '30s': { loopIntervalMs: 65,  openTickDelayMs: 100,  tickMinMs: 120,  tickJitterMs: 145,  reactionAmp: 1.12, fastFlipChance: 0.15, followLerpRate: 20.0 },
+  '1m':  { loopIntervalMs: 60,  openTickDelayMs: 120,  tickMinMs: 140,  tickJitterMs: 180,  reactionAmp: 1.08, fastFlipChance: 0.08, followLerpRate: 18.5 },
+  '2m':  { loopIntervalMs: 70,  openTickDelayMs: 160,  tickMinMs: 190,  tickJitterMs: 240,  reactionAmp: 0.96, fastFlipChance: 0.04, followLerpRate: 16.5 },
+  '3m':  { loopIntervalMs: 75,  openTickDelayMs: 200,  tickMinMs: 240,  tickJitterMs: 290,  reactionAmp: 0.86, fastFlipChance: 0,    followLerpRate: 15.0 },
+  '5m':  { loopIntervalMs: 80,  openTickDelayMs: 240,  tickMinMs: 310,  tickJitterMs: 360,  reactionAmp: 0.78, fastFlipChance: 0,    followLerpRate: 13.5 },
+  '10m': { loopIntervalMs: 90,  openTickDelayMs: 300,  tickMinMs: 420,  tickJitterMs: 480,  reactionAmp: 0.68, fastFlipChance: 0,    followLerpRate: 12.0 },
+  '15m': { loopIntervalMs: 100, openTickDelayMs: 360,  tickMinMs: 520,  tickJitterMs: 580,  reactionAmp: 0.60, fastFlipChance: 0,    followLerpRate: 11.0 },
+  '30m': { loopIntervalMs: 100, openTickDelayMs: 440,  tickMinMs: 660,  tickJitterMs: 720,  reactionAmp: 0.52, fastFlipChance: 0,    followLerpRate: 9.5 },
+  '1h':  { loopIntervalMs: 100, openTickDelayMs: 540,  tickMinMs: 850,  tickJitterMs: 880,  reactionAmp: 0.46, fastFlipChance: 0,    followLerpRate: 8.5 },
+  '4h':  { loopIntervalMs: 100, openTickDelayMs: 700,  tickMinMs: 1150, tickJitterMs: 1100, reactionAmp: 0.38, fastFlipChance: 0,    followLerpRate: 7.0 },
+  '1d':  { loopIntervalMs: 100, openTickDelayMs: 880,  tickMinMs: 1500, tickJitterMs: 1400, reactionAmp: 0.32, fastFlipChance: 0,    followLerpRate: 6.0 },
 };
 
 // Exact 10 color swatches from Screenshot_2026-12-15_092940_b981bf1a.png
