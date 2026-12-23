@@ -104,60 +104,81 @@ function pickArchetype(rng: () => number, sizeFactor: number): CandleArchetype {
   return 'balanced';
 }
 
+function isOneWayCandleSlot(pairHash: number, tfHash: number, slotIndex: number): boolean {
+  const h = mixSeed(pairHash, tfHash, slotIndex ^ 0x41c64e6d);
+  // Roughly 1–2 out of every 10–12 candles (~13%) may travel cleanly in one direction
+  if ((h % 100) >= 15) return false;
+  const prevH = mixSeed(pairHash, tfHash, (slotIndex - 1) ^ 0x41c64e6d);
+  if ((prevH % 100) < 15) return false;
+  return true;
+}
+
 function pickArchetypeWicks(
   rng: () => number,
   baseUnit: number,
   archetype: CandleArchetype,
-  isBullish: boolean
+  isBullish: boolean,
+  twoWayFloorSeed?: number
 ): { wickUp: number; wickDown: number } {
+  let wickUp: number;
+  let wickDown: number;
   switch (archetype) {
     case 'doji':
-      return {
-        wickUp: baseUnit * (0.45 + rng() * 0.95),
-        wickDown: baseUnit * (0.45 + rng() * 0.95),
-      };
+      wickUp = baseUnit * (0.45 + rng() * 0.95);
+      wickDown = baseUnit * (0.45 + rng() * 0.95);
+      break;
     case 'dragonfly':
-      return {
-        wickUp: baseUnit * (0.0 + rng() * 0.10),
-        wickDown: baseUnit * (1.15 + rng() * 1.15),
-      };
+      wickUp = baseUnit * (0.0 + rng() * 0.10);
+      wickDown = baseUnit * (1.15 + rng() * 1.15);
+      break;
     case 'gravestone':
-      return {
-        wickUp: baseUnit * (1.15 + rng() * 1.15),
-        wickDown: baseUnit * (0.0 + rng() * 0.10),
-      };
+      wickUp = baseUnit * (1.15 + rng() * 1.15);
+      wickDown = baseUnit * (0.0 + rng() * 0.10);
+      break;
     case 'pin_bull':
-      return {
-        wickUp: baseUnit * (0.04 + rng() * 0.22),
-        wickDown: baseUnit * (1.20 + rng() * 1.25),
-      };
+      wickUp = baseUnit * (0.04 + rng() * 0.22);
+      wickDown = baseUnit * (1.20 + rng() * 1.25);
+      break;
     case 'pin_bear':
-      return {
-        wickUp: baseUnit * (1.20 + rng() * 1.25),
-        wickDown: baseUnit * (0.04 + rng() * 0.22),
-      };
+      wickUp = baseUnit * (1.20 + rng() * 1.25);
+      wickDown = baseUnit * (0.04 + rng() * 0.22);
+      break;
     case 'spinning':
-      return {
-        wickUp: baseUnit * (0.45 + rng() * 0.65),
-        wickDown: baseUnit * (0.45 + rng() * 0.65),
-      };
+      wickUp = baseUnit * (0.45 + rng() * 0.65);
+      wickDown = baseUnit * (0.45 + rng() * 0.65);
+      break;
     case 'marubozu':
-      return {
-        wickUp: rng() < 0.55 ? 0 : baseUnit * (0.02 + rng() * 0.08),
-        wickDown: rng() < 0.55 ? 0 : baseUnit * (0.02 + rng() * 0.08),
-      };
+      wickUp = rng() < 0.55 ? 0 : baseUnit * (0.02 + rng() * 0.08);
+      wickDown = rng() < 0.55 ? 0 : baseUnit * (0.02 + rng() * 0.08);
+      break;
     case 'momentum':
-      return {
-        wickUp: baseUnit * (isBullish ? 0.06 + rng() * 0.26 : 0.12 + rng() * 0.42),
-        wickDown: baseUnit * (isBullish ? 0.12 + rng() * 0.42 : 0.06 + rng() * 0.26),
-      };
+      wickUp = baseUnit * (isBullish ? 0.06 + rng() * 0.26 : 0.12 + rng() * 0.42);
+      wickDown = baseUnit * (isBullish ? 0.12 + rng() * 0.42 : 0.06 + rng() * 0.26);
+      break;
     case 'balanced':
     default:
-      return {
-        wickUp: baseUnit * (0.14 + rng() * 0.56),
-        wickDown: baseUnit * (0.14 + rng() * 0.56),
-      };
+      wickUp = baseUnit * (0.14 + rng() * 0.56);
+      wickDown = baseUnit * (0.14 + rng() * 0.56);
+      break;
   }
+
+  // For two-direction candles (~87%), ensure a realistic opposite-side wick on the open
+  // side without consuming chunk RNG so open/close/VIP signals stay 100% unchanged.
+  if (twoWayFloorSeed !== undefined) {
+    const unitA = ((twoWayFloorSeed >>> 0) % 1000) / 1000;
+    const unitB = (((twoWayFloorSeed >>> 10) ^ (twoWayFloorSeed >>> 3)) % 1000) / 1000;
+    const openSideMin = baseUnit * (0.30 + unitA * 0.26);
+    const closeSideMin = baseUnit * (0.14 + unitB * 0.16);
+    if (isBullish) {
+      if (wickDown < openSideMin) wickDown = openSideMin;
+      if (wickUp < closeSideMin) wickUp = closeSideMin;
+    } else {
+      if (wickUp < openSideMin) wickUp = openSideMin;
+      if (wickDown < closeSideMin) wickDown = closeSideMin;
+    }
+  }
+
+  return { wickUp, wickDown };
 }
 
 function pickLegLength(rng: () => number): number {
@@ -280,7 +301,15 @@ function getDeterministicChunk(
     );
     const archetype = pickArchetype(rng, effectiveSize);
     const wickUnit = pair.volatility * 1.12 * tfScale;
-    const { wickUp, wickDown } = pickArchetypeWicks(rng, wickUnit, archetype, close >= open);
+    const oneWay = isOneWayCandleSlot(pairHash, tfHash, slot);
+    const twoWayFloorSeed = oneWay ? undefined : mixSeed(pairHash, tfHash, slot ^ 0x7f4a7c15);
+    const { wickUp, wickDown } = pickArchetypeWicks(
+      rng,
+      wickUnit,
+      archetype,
+      close >= open,
+      twoWayFloorSeed
+    );
 
     const high = Number((Math.max(open, close) + wickUp).toFixed(pair.decimals));
     const low = Number(Math.max(pair.priceStep * 2, Math.min(open, close) - wickDown).toFixed(pair.decimals));
@@ -328,54 +357,97 @@ function getIntraCandlePath(
   const path = new Float64Array(SUB_STEPS + 1);
   const range = Math.max(pair.priceStep * 0.5, target.high - target.low);
   const bullish = target.close >= target.open;
-  const midPrice = (target.high + target.low) * 0.5;
-
-  // Build 5–7 organic intra-candle reversal waves that sweep both low & high naturally
-  // while keeping fast, lively up/down market pressure like a real chart feed.
-  const waveCount = 5 + Math.floor(rng() * 3); // 5, 6, or 7 waves
+  const oneWay = isOneWayCandleSlot(pairHash, tfHash, slotIndex);
   const anchors: { idx: number; val: number }[] = [{ idx: 0, val: target.open }];
 
-  const minSeg = Math.floor(SUB_STEPS / (waveCount * 1.45));
-  const internalIndices: number[] = [];
-  for (let w = 1; w < waveCount; w++) {
-    const ideal = (w / waveCount) * SUB_STEPS;
-    const jitter = (rng() - 0.5) * (SUB_STEPS / waveCount) * 0.48;
-    const rawIdx = Math.round(ideal + jitter);
-    const prevIdx = internalIndices.length > 0 ? internalIndices[internalIndices.length - 1] : 0;
-    const clamped = Math.max(
-      prevIdx + Math.max(6, minSeg),
-      Math.min(SUB_STEPS - (waveCount - w) * Math.max(6, minSeg), rawIdx)
-    );
-    internalIndices.push(clamped);
-  }
+  const clampTarget = (v: number) => Math.max(target.low, Math.min(target.high, v));
+  const distToLow = Math.max(0, target.open - target.low);
+  const distToHigh = Math.max(0, target.high - target.open);
+  const withExtreme = bullish ? target.high : target.low;
+  const oppExtreme = bullish ? target.low : target.high;
+  const withDist = bullish ? distToHigh : distToLow;
+  const oppDist = bullish ? distToLow : distToHigh;
+  const dirSign = bullish ? 1 : -1;
 
-  // Pick two distinct anchor slots to hit exact wick extremes (low & high)
-  const extremeSlotA = Math.floor(rng() * Math.max(1, Math.min(2, internalIndices.length - 1)));
-  const extremeSlotB = Math.min(
-    internalIndices.length - 1,
-    extremeSlotA + 1 + Math.floor(rng() * Math.max(1, internalIndices.length - extremeSlotA - 1))
-  );
-  const sweepNormalOrder = rng() < 0.70;
-  const firstIsLow = bullish ? sweepNormalOrder : !sweepNormalOrder;
-  const valA = firstIsLow ? target.low : target.high;
-  const valB = firstIsLow ? target.high : target.low;
+  if (oneWay) {
+    // Occasional clean one-direction impulse candle (~13%, never back-to-back)
+    const idx1 = Math.round(SUB_STEPS * (0.14 + rng() * 0.14));
+    const idx2 = Math.round(SUB_STEPS * (0.66 + rng() * 0.16));
+    anchors.push({ idx: Math.max(6, idx1), val: oppExtreme });
+    anchors.push({ idx: Math.min(SUB_STEPS - 10, Math.max(idx1 + 16, idx2)), val: withExtreme });
+    anchors.push({ idx: SUB_STEPS, val: target.close });
+  } else {
+    // Two-direction choreography (~87% of candles): actively swings UP & DOWN across
+    // open before resolving smoothly into the final close direction on the last leg.
+    const oppositeFirst = rng() < 0.56;
+    const hasLateRetest = rng() < 0.50;
 
-  for (let w = 0; w < internalIndices.length; w++) {
-    let val: number;
-    if (w === extremeSlotA) {
-      val = valA;
-    } else if (w === extremeSlotB) {
-      val = valB;
+    const p1 = Math.round(SUB_STEPS * (0.14 + rng() * 0.07));
+    const p2 = Math.round(SUB_STEPS * (0.34 + rng() * 0.08));
+    const p3 = Math.round(SUB_STEPS * (0.54 + rng() * 0.08));
+    const p4 = Math.round(SUB_STEPS * (0.72 + rng() * 0.07));
+    const p5 = Math.round(SUB_STEPS * (0.83 + rng() * 0.05));
+
+    const safeIdx = (prev: number, want: number, remain: number) =>
+      Math.max(prev + 10, Math.min(SUB_STEPS - remain * 10, want));
+
+    if (oppositeFirst) {
+      // Opposite wick -> strong push across open -> pullback across open -> final extreme -> [retest] -> close
+      const i1 = safeIdx(0, p1, hasLateRetest ? 5 : 4);
+      const i2 = safeIdx(i1, p2, hasLateRetest ? 4 : 3);
+      const i3 = safeIdx(i2, p3, hasLateRetest ? 3 : 2);
+      const i4 = safeIdx(i3, p4, hasLateRetest ? 2 : 1);
+
+      const pushWith1 = clampTarget(target.open + dirSign * withDist * (0.48 + rng() * 0.34));
+      const pullbackDepth = oppDist * (0.32 + rng() * 0.58);
+      const retraceOpp = clampTarget(
+        oppDist > range * 0.08
+          ? target.open - dirSign * pullbackDepth
+          : target.open - dirSign * range * (0.10 + rng() * 0.14)
+      );
+
+      anchors.push({ idx: i1, val: oppExtreme });
+      anchors.push({ idx: i2, val: pushWith1 });
+      anchors.push({ idx: i3, val: retraceOpp });
+      anchors.push({ idx: i4, val: withExtreme });
+
+      if (hasLateRetest) {
+        const i5 = safeIdx(i4, p5, 1);
+        const retestSpan = Math.abs(withExtreme - target.close);
+        const retestExtra = Math.max(retestSpan * (0.25 + rng() * 0.35), range * (0.10 + rng() * 0.14));
+        anchors.push({ idx: i5, val: clampTarget(withExtreme - dirSign * retestExtra) });
+      }
     } else {
-      // Alternate swings across the candle range with organic pullback amplitudes
-      const prevVal = anchors[anchors.length - 1].val;
-      const pushDir = prevVal >= midPrice ? -1 : 1;
-      const swingSpan = range * (0.28 + rng() * 0.58);
-      val = Math.max(target.low, Math.min(target.high, prevVal + pushDir * swingSpan));
+      // Early push with trend -> reversal all the way across open to opposite extreme ->
+      // push back across open -> pullback -> final drive into close
+      const i1 = safeIdx(0, p1, hasLateRetest ? 5 : 4);
+      const i2 = safeIdx(i1, p2, hasLateRetest ? 4 : 3);
+      const i3 = safeIdx(i2, p3, hasLateRetest ? 3 : 2);
+      const i4 = safeIdx(i3, p4, hasLateRetest ? 2 : 1);
+
+      const earlyPush = clampTarget(target.open + dirSign * withDist * (0.38 + rng() * 0.38));
+      const pullbackFromExtreme = Math.max(
+        Math.abs(withExtreme - target.open) * (0.28 + rng() * 0.35),
+        range * (0.16 + rng() * 0.16)
+      );
+      const midPullback = clampTarget(withExtreme - dirSign * pullbackFromExtreme);
+
+      anchors.push({ idx: i1, val: earlyPush });
+      anchors.push({ idx: i2, val: oppExtreme });
+      anchors.push({ idx: i3, val: withExtreme });
+      anchors.push({ idx: i4, val: midPullback });
+
+      if (hasLateRetest) {
+        const i5 = safeIdx(i4, p5, 1);
+        const bounceTarget = clampTarget(
+          midPullback + dirSign * Math.abs(target.close - midPullback) * (0.45 + rng() * 0.45)
+        );
+        anchors.push({ idx: i5, val: bounceTarget });
+      }
     }
-    anchors.push({ idx: internalIndices[w], val });
+
+    anchors.push({ idx: SUB_STEPS, val: target.close });
   }
-  anchors.push({ idx: SUB_STEPS, val: target.close });
 
   const fillBridge = (
     startIdx: number,
@@ -384,21 +456,24 @@ function getIntraCandlePath(
     endVal: number
   ) => {
     const span = Math.max(1, endIdx - startIdx);
-    const noiseScale = range * 0.28;
+    // +10% natural reaction scale (0.135 -> 0.1485) paired with +5% smoother AR(1) persistence
+    const noiseScale = range * 0.1485;
     let prevNoise = 0;
 
     path[startIdx] = startVal;
     for (let i = 1; i < span; i++) {
       const frac = i / span;
-      const base = startVal + (endVal - startVal) * frac;
-      // Snappy lively micro-oscillation that vanishes cleanly at anchor points
+      // Smooth cosine blend (+5% gentler reversal transitions)
+      const smoothFrac = frac * frac * (3 - 2 * frac);
+      const easedFrac = frac * 0.58 + smoothFrac * 0.42;
+      const base = startVal + (endVal - startVal) * easedFrac;
       const env = Math.sin(frac * Math.PI);
       const impulseRoll = rng();
-      const burst = impulseRoll < 0.14 ? 0.25 : impulseRoll < 0.72 ? 1.0 : 1.95;
+      const burst = impulseRoll < 0.18 ? 0.28 : impulseRoll < 0.80 ? 0.94 : 1.63;
       const step = (rng() - 0.5) * noiseScale * burst;
-      prevNoise = prevNoise * 0.34 + step * 0.66;
+      prevNoise = prevNoise * 0.77 + step * 0.23;
       const raw = base + prevNoise * env;
-      path[startIdx + i] = Math.max(target.low, Math.min(target.high, raw));
+      path[startIdx + i] = clampTarget(raw);
     }
     path[endIdx] = endVal;
   };
@@ -415,10 +490,23 @@ function getIntraCandlePath(
   return path;
 }
 
+// Reference video playback speed multiplier (1.32825x + 3% faster = 1.3681x of reference)
+const REFERENCE_PLAYBACK_SPEED = 1.3681;
+
 /**
- * Builds an irregular discrete quote-tick schedule from the smooth intra-candle path
- * so candles move with authentic tick-pause-snap ("bejhe bejhe") live feed rhythm
- * while keeping exact UTC sync across every device.
+ * Builds the exact discrete quote arrival schedule measured from the uploaded
+ * reference screen recording, accelerated to precisely 1.3681x (previous 1.32825x + 3%).
+ *
+ * Reference 1m cadence (100%):
+ *  - ~14% quick follow-up double-tick (130–240ms)
+ *  - ~36% active steady tick (380–580ms)
+ *  - ~26% medium breathing gap (620–1050ms)
+ *  - ~18% calm pause (1100–1650ms)
+ *  - ~6%  consolidation hold (1700–2350ms)
+ *
+ * Paired with CandlestickChart's pure exponential chase (followLerpRate = 15.29/s
+ * on 1m = 16.05 / 1.05 for +5% smoother glide), +10% natural reaction impulses,
+ * and two-direction intra-candle swings.
  */
 function getQuoteTickTimeline(
   pair: AssetPair,
@@ -436,50 +524,50 @@ function getQuoteTickTimeline(
   const stepMs = TIMEFRAME_MS[timeframe] ?? 60_000;
   const rng = mulberry32(mixSeed(pairHash, tfHash, slotIndex ^ 0x9b37f125));
 
-  // Target realistic irregular tick count (~90-145 quotes on 1m, fewer on 5s, capped on 1h+)
-  const minSubStep = stepMs <= 10_000 ? 1 : stepMs <= 30_000 ? 1 : 1;
-  const maxJump = stepMs <= 10_000 ? 3 : stepMs <= 60_000 ? 4 : 3;
+  // Scale reference 1m tick spacing proportionally for shorter/longer timeframes
+  const tfGapScale = Math.max(0.28, Math.min(2.2, Math.pow(stepMs / 60_000, 0.35)));
 
   const progList: number[] = [0];
   const valList: number[] = [path[0]];
 
-  let i = 0;
-  while (i < SUB_STEPS) {
+  let elapsedMs = 0;
+  while (elapsedMs < stepMs) {
     const roll = rng();
-    // Mix of rapid double-ticks, crisp standard snaps, and tiny hesitations/glitches
-    let step: number;
-    if (roll < 0.24) {
-      step = minSubStep; // rapid snap / double-tick
-    } else if (roll < 0.64) {
-      step = 1 + Math.floor(rng() * 2); // normal tick jump
-    } else if (roll < 0.86) {
-      step = Math.min(maxJump, 2 + Math.floor(rng() * 2)); // brief pause then bigger jump
+    let refGapMs: number;
+    if (roll < 0.14) {
+      refGapMs = 130 + rng() * 110; // crisp double-tick impulse (130–240ms)
+    } else if (roll < 0.50) {
+      refGapMs = 380 + rng() * 200; // active steady tick (380–580ms)
+    } else if (roll < 0.76) {
+      refGapMs = 620 + rng() * 430; // medium breathing gap (620–1050ms)
+    } else if (roll < 0.94) {
+      refGapMs = 1100 + rng() * 550; // calm pause (1100–1650ms)
     } else {
-      // Micro hesitation holding near same price briefly then snapping
-      step = Math.min(maxJump, 2 + Math.floor(rng() * 3));
+      refGapMs = 1700 + rng() * 650; // consolidation hold (1700–2350ms)
     }
 
-    const nextI = Math.min(SUB_STEPS, i + step);
-    // Offset progress slightly so pauses and rapid bursts feel genuinely irregular
-    const rawProg = nextI / SUB_STEPS;
-    const prevProg = progList[progList.length - 1];
-    const jittered =
-      nextI === SUB_STEPS
-        ? 1
-        : Math.max(prevProg + 0.0015, Math.min(0.996, rawProg + (rng() - 0.45) * 0.006));
+    // Apply reference playback speed multiplier to quote tick intervals
+    const gapMs = (refGapMs * tfGapScale) / REFERENCE_PLAYBACK_SPEED;
+    elapsedMs += gapMs;
 
-    // Occasionally hold exact previous quote value (authentic frozen tick / glitch pause)
-    const holdQuote = nextI < SUB_STEPS && nextI - i === 1 && rng() < 0.12;
-    const val = holdQuote ? valList[valList.length - 1] : path[nextI];
+    if (elapsedMs >= stepMs - 140) {
+      break;
+    }
 
-    progList.push(jittered);
+    const prog = Math.max(progList[progList.length - 1] + 1e-6, Math.min(0.996, elapsedMs / stepMs));
+    const exactPathPos = prog * SUB_STEPS;
+    const pLo = Math.min(SUB_STEPS, Math.floor(exactPathPos));
+    const pHi = Math.min(SUB_STEPS, pLo + 1);
+    const pFrac = exactPathPos - pLo;
+    const val = path[pLo] + (path[pHi] - path[pLo]) * pFrac;
+
+    progList.push(prog);
     valList.push(val);
-    i = nextI;
   }
 
-  // Ensure exact final endpoint precision
-  progList[progList.length - 1] = 1;
-  valList[valList.length - 1] = target.close;
+  // Exact final close endpoint
+  progList.push(1);
+  valList.push(target.close);
 
   const timeline: QuoteTickTimeline = {
     progress: Float64Array.from(progList),
@@ -515,7 +603,7 @@ export function getDeterministicLiveSnapshot(
   const timeline = getQuoteTickTimeline(pair, timeframe, slotIndex, target, path);
 
   const progress = Math.max(0, Math.min(1, (nowMs - slotOpenMs) / stepMs));
-  // Binary search latest discrete quote timestamp <= progress (stepped tick-pause-snap feel)
+  // Binary search latest discrete quote timestamp <= progress
   const ts = timeline.progress;
   const vals = timeline.values;
   let lo = 0;
@@ -529,9 +617,11 @@ export function getDeterministicLiveSnapshot(
     }
   }
 
-  const discretePrice = vals[lo];
-  const livePrice = Number(discretePrice.toFixed(pair.decimals + 1));
-  const displayPrice = Number(discretePrice.toFixed(pair.decimals));
+  // Pure discrete quote target: CandlestickChart applies the exact exponential
+  // chase curve (1 - exp(-followLerpRate * dt)) measured from the reference video.
+  const quotedPrice = vals[lo];
+  const livePrice = Number(quotedPrice.toFixed(pair.decimals + 1));
+  const displayPrice = Number(quotedPrice.toFixed(pair.decimals));
 
   let runningHigh = target.open;
   let runningLow = target.open;

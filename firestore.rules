@@ -102,7 +102,7 @@ service cloud.firestore {
         'updatedAt'
       ]) &&
       isValidId(data.ownerUid) &&
-      data.ownerUid == request.auth.uid &&
+      (data.ownerUid == request.auth.uid || isAdmin()) &&
       isValidId(data.accountUid) &&
       data.accountUid.size() <= 32 &&
       data.displayName is string &&
@@ -380,6 +380,138 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidGlobalNotification(data, notifId) {
+      return data.keys().hasAll([
+        'id',
+        'title',
+        'body',
+        'promoCode',
+        'subNote',
+        'banner',
+        'action',
+        'timestampStr',
+        'isPublic',
+        'createdByEmail',
+        'createdByUid',
+        'createdAtMs',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'title',
+        'body',
+        'promoCode',
+        'subNote',
+        'banner',
+        'action',
+        'timestampStr',
+        'isPublic',
+        'createdByEmail',
+        'createdByUid',
+        'createdAtMs',
+        'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == notifId &&
+      data.id.size() <= 64 &&
+      data.title is string &&
+      data.title.size() >= 1 &&
+      data.title.size() <= 140 &&
+      data.body is string &&
+      data.body.size() >= 1 &&
+      data.body.size() <= 1000 &&
+      data.promoCode is string &&
+      data.promoCode.size() <= 32 &&
+      data.subNote is string &&
+      data.subNote.size() <= 240 &&
+      data.banner is string &&
+      data.banner.size() <= 200 &&
+      data.banner in [
+        '',
+        '/assets/icons/notif_weekend_bonus.png',
+        '/assets/icons/notif_join_race.png'
+      ] &&
+      data.action is string &&
+      data.action in ['none', 'deposit', 'trader2026', 'tournaments'] &&
+      data.timestampStr is string &&
+      data.timestampStr.size() >= 8 &&
+      data.timestampStr.size() <= 24 &&
+      data.isPublic is bool &&
+      data.isPublic == true &&
+      isValidEmailId(data.createdByEmail) &&
+      isValidId(data.createdByUid) &&
+      (data.createdAtMs is int || data.createdAtMs is float) &&
+      data.createdAtMs >= 0 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidDepositRequest(data, orderId) {
+      return data.keys().hasAll([
+        'orderId',
+        'ownerUid',
+        'method',
+        'amount',
+        'bonusAmount',
+        'totalCredit',
+        'promoCode',
+        'currency',
+        'status',
+        'matchedTxId',
+        'createdAtMs',
+        'verifiedAtMs',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderId',
+        'ownerUid',
+        'method',
+        'amount',
+        'bonusAmount',
+        'totalCredit',
+        'promoCode',
+        'currency',
+        'status',
+        'matchedTxId',
+        'createdAtMs',
+        'verifiedAtMs',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.orderId) &&
+      data.orderId == orderId &&
+      data.orderId.size() <= 32 &&
+      isValidId(data.ownerUid) &&
+      data.method is string &&
+      data.method.size() >= 1 &&
+      data.method.size() <= 48 &&
+      (data.amount is int || data.amount is float) &&
+      data.amount >= 1 &&
+      data.amount <= 1000000 &&
+      (data.bonusAmount is int || data.bonusAmount is float) &&
+      data.bonusAmount >= 0 &&
+      data.bonusAmount <= 1000000 &&
+      (data.totalCredit is int || data.totalCredit is float) &&
+      data.totalCredit >= 1 &&
+      data.totalCredit <= 2000000 &&
+      data.promoCode is string &&
+      data.promoCode.size() <= 32 &&
+      data.currency is string &&
+      data.currency.size() >= 2 &&
+      data.currency.size() <= 8 &&
+      data.currency.matches('^[A-Z]{2,8}$') &&
+      data.status is string &&
+      data.status in ['pending', 'succeeded', 'failed'] &&
+      data.matchedTxId is string &&
+      data.matchedTxId.size() <= 128 &&
+      (data.createdAtMs is int || data.createdAtMs is float) &&
+      data.createdAtMs >= 0 &&
+      (data.verifiedAtMs is int || data.verifiedAtMs is float) &&
+      data.verifiedAtMs >= 0 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     match /admins/{adminUid} {
       allow get: if isVerifiedUser() && isValidId(adminUid) && adminUid == request.auth.uid;
       allow list, create, update, delete: if false;
@@ -413,14 +545,13 @@ service cloud.firestore {
 
       allow create: if isVerifiedUser()
         && isValidId(entryId)
-        && entryId == request.auth.uid
+        && (entryId == request.auth.uid || isAdmin())
         && isValidLeaderboardEntry(incoming())
         && incoming().updatedAt == request.time;
 
       allow update: if isVerifiedUser()
         && isValidId(entryId)
-        && entryId == request.auth.uid
-        && existing().ownerUid == request.auth.uid
+        && ((entryId == request.auth.uid && existing().ownerUid == request.auth.uid) || isAdmin())
         && isValidLeaderboardEntry(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().updatedAt == request.time
@@ -438,8 +569,7 @@ service cloud.firestore {
 
       allow delete: if isVerifiedUser()
         && isValidId(entryId)
-        && entryId == request.auth.uid
-        && existing().ownerUid == request.auth.uid;
+        && ((entryId == request.auth.uid && existing().ownerUid == request.auth.uid) || isAdmin());
     }
 
     match /walletAccounts/{accountUid} {
@@ -617,12 +747,18 @@ service cloud.firestore {
         && incoming().requestId == existing().requestId
         && incoming().ownerUid == existing().ownerUid
         && incoming().accountUid == existing().accountUid
-        && incoming().amount == existing().amount
         && incoming().currency == existing().currency
-        && incoming().createdAtMs == existing().createdAtMs
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
+          'method',
+          'methodId',
+          'receiveType',
+          'accountDetails',
+          'amount',
+          'dateStr',
+          'timeStr',
+          'createdAtMs',
           'status',
           'reviewedByEmail',
           'reviewedAtMs',
@@ -632,6 +768,88 @@ service cloud.firestore {
         ]);
 
       allow delete: if isSuperAdmin() && isValidId(requestId);
+    }
+
+    match /globalNotifications/{notifId} {
+      allow get: if isValidId(notifId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+
+      allow create: if isAdmin()
+        && isValidId(notifId)
+        && isValidGlobalNotification(incoming(), notifId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdByEmail == request.auth.token.email.lower()
+        && incoming().createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(notifId)
+        && isValidGlobalNotification(incoming(), notifId)
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdByEmail == existing().createdByEmail
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'body',
+          'promoCode',
+          'subNote',
+          'banner',
+          'action'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(notifId);
+    }
+
+    match /depositRequests/{orderId} {
+      allow get: if isVerifiedUser()
+        && isValidId(orderId)
+        && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidDepositRequest(incoming(), orderId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().matchedTxId == ''
+        && incoming().verifiedAtMs == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidDepositRequest(incoming(), orderId)
+        && incoming().orderId == existing().orderId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().method == existing().method
+        && incoming().amount == existing().amount
+        && incoming().bonusAmount == existing().bonusAmount
+        && incoming().totalCredit == existing().totalCredit
+        && incoming().promoCode == existing().promoCode
+        && incoming().currency == existing().currency
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'matchedTxId',
+          'verifiedAtMs',
+          'updatedAt'
+        ])
+        && (
+          isAdmin() || (
+            existing().ownerUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'succeeded' &&
+            incoming().matchedTxId.size() >= 6 &&
+            incoming().verifiedAtMs > 0
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(orderId);
     }
   }
 }

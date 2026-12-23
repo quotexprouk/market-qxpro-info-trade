@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { GlobalNotificationRecord } from '../firebase';
 
 export interface NotificationItem {
   id: string;
@@ -10,6 +11,7 @@ export interface NotificationItem {
   banner?: string;
   unread: boolean;
   action?: 'deposit' | 'trader2026' | 'tournaments';
+  isGlobalBroadcast?: boolean;
 }
 
 const INITIAL_NOTIFICATIONS: NotificationItem[] = [
@@ -58,6 +60,7 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
 
 interface NotificationsPopoverProps {
   alerts: Array<{ id: string; symbol: string; price: number }>;
+  globalNotifications?: GlobalNotificationRecord[];
   unreadCount: number;
   readIds: Record<string, boolean>;
   allRead: boolean;
@@ -68,6 +71,7 @@ interface NotificationsPopoverProps {
 
 export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
   alerts,
+  globalNotifications = [],
   unreadCount,
   readIds,
   allRead,
@@ -77,12 +81,29 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
 }) => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
+  const combinedNotifications: NotificationItem[] = [
+    ...globalNotifications.map((gn) => ({
+      id: gn.id,
+      title: gn.title,
+      body: gn.body,
+      promoCode: gn.promoCode || undefined,
+      subNote: gn.subNote || undefined,
+      timestamp: gn.timestampStr,
+      banner: gn.banner || undefined,
+      unread: true,
+      action: gn.action !== 'none' ? gn.action : undefined,
+      isGlobalBroadcast: true,
+    })),
+    ...INITIAL_NOTIFICATIONS,
+  ];
+
   const handleMarkAll = () => {
     onMarkAllRead();
   };
 
   const handleItemClick = (item: NotificationItem) => {
-    const isItemUnread = !allRead && item.unread && !readIds[item.id];
+    const isItemUnread =
+      (item.isGlobalBroadcast ? !readIds[item.id] : !allRead && item.unread && !readIds[item.id]);
     if (isItemUnread) {
       onMarkOneRead(item.id);
     }
@@ -139,15 +160,19 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
           </div>
         ))}
 
-        {/* Platform Notification Cards */}
-        {INITIAL_NOTIFICATIONS.map((item) => {
-          const isUnread = unreadCount > 0 && !allRead && item.unread && !readIds[item.id];
+        {/* Platform Notification Cards (Admin Broadcasts first, then defaults) */}
+        {combinedNotifications.map((item) => {
+          const isUnread = item.isGlobalBroadcast
+            ? !readIds[item.id]
+            : unreadCount > 0 && !allRead && item.unread && !readIds[item.id];
           const isExpanded = expandedId === item.id;
           return (
             <div
               key={item.id}
               onClick={() => handleItemClick(item)}
-              className="px-5 py-4 flex items-start gap-4 hover:bg-[#222637] transition-colors cursor-pointer"
+              className={`px-5 py-4 flex items-start gap-4 hover:bg-[#222637] transition-colors cursor-pointer ${
+                item.isGlobalBroadcast && isUnread ? 'bg-[#1F2538]/70' : ''
+              }`}
             >
               {/* Left 42x42 dark circle + blue icon matching screenshot */}
               <img
@@ -158,6 +183,12 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
 
               {/* Center Banner + Update Details */}
               <div className="flex-1 min-w-0">
+                {item.isGlobalBroadcast && (
+                  <span className="inline-block mb-1.5 px-1.5 py-[2px] rounded-[3px] bg-[#0095FF]/18 border border-[#0095FF]/40 text-[#4DB8FF] text-[9.5px] font-extrabold tracking-[0.04em] uppercase">
+                    Official Update
+                  </span>
+                )}
+
                 {item.banner && (
                   <div className="w-full max-w-[382px] rounded-[6px] overflow-hidden mb-3 border border-white/5">
                     <img
@@ -168,29 +199,29 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
                   </div>
                 )}
 
-                <div className="text-[13.5px] font-bold text-white leading-[1.4]">
+                <div className="text-[13.5px] font-bold text-white leading-[1.4] break-words">
                   {item.title}
                 </div>
 
-                <p className="text-[12.5px] text-[#CFD5E6] leading-[1.5] mt-2">
+                <p className="text-[12.5px] text-[#CFD5E6] leading-[1.5] mt-2 break-words whitespace-pre-wrap">
                   {item.body}{' '}
                   {item.promoCode && (
                     <>
-                      <span className="font-bold text-white">{item.promoCode}</span>{' '}
-                      <span>and get a 100% bonus on the amount deposited.</span>
+                      <span className="font-bold text-white">{item.promoCode}</span>
+                      {item.isGlobalBroadcast ? '' : ' and get a 100% bonus on the amount deposited.'}
                     </>
                   )}
                 </p>
 
                 {item.subNote && (
-                  <p className="text-[12.5px] text-[#CFD5E6] leading-[1.5] mt-2.5">
+                  <p className="text-[12.5px] text-[#CFD5E6] leading-[1.5] mt-2.5 break-words">
                     {item.subNote}
                   </p>
                 )}
 
                 {isExpanded && !item.action && (
                   <div className="mt-2.5 p-2.5 rounded-[5px] bg-[#252A3D] border border-[#323850] text-[12px] text-[#AEB6CC]">
-                    Update verified for your QUOTEX PRO account (quotexpro@support.mail). All market feeds and payout boosts are active immediately.
+                    Update verified for your QUOTEX PRO account. All platform announcements and market updates are active immediately.
                   </div>
                 )}
 

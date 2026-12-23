@@ -307,6 +307,60 @@ export async function deletePublicLeaderboardOverride(): Promise<void> {
   }
 }
 
+export async function adminSaveUserLeaderboardOverride(input: {
+  entryId: string;
+  ownerUid: string;
+  accountUid: string;
+  displayName: string;
+  country: string;
+  profitBalance: number;
+  lossBalance: number;
+  position: number;
+  avatarUrl?: string | null;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('AUTH_REQUIRED');
+  }
+
+  const cleanEntryId = sanitizeDocId(input.entryId, '');
+  if (!cleanEntryId) {
+    throw new Error('INVALID_ENTRY_ID');
+  }
+  const cleanOwnerUid = sanitizeDocId(input.ownerUid || cleanEntryId, cleanEntryId);
+  const sanitizedUid = input.accountUid.replace(/[^a-zA-Z0-9_-]/g, '') || cleanEntryId.slice(0, 32);
+  const cleanName = (input.displayName.trim() || `#${sanitizedUid}`).slice(0, 48);
+  const cleanCountry = (input.country.trim() || 'Bangladesh').slice(0, 40);
+  const profitBalance = Math.max(0, Math.min(100_000_000, Number(input.profitBalance.toFixed(2))));
+  const lossBalance = Math.max(0, Math.min(100_000_000, Number(input.lossBalance.toFixed(2))));
+  const netProfit = Number((profitBalance - lossBalance).toFixed(2));
+  const position = Math.max(0, Math.min(20, Math.round(input.position)));
+
+  const payload: Record<string, unknown> = {
+    ownerUid: cleanOwnerUid,
+    accountUid: sanitizedUid.slice(0, 32),
+    displayName: cleanName,
+    country: cleanCountry,
+    profitBalance,
+    lossBalance,
+    netProfit,
+    position,
+    isPublic: true,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (input.avatarUrl && input.avatarUrl.length <= 150000) {
+    payload.avatarUrl = input.avatarUrl;
+  }
+
+  const path = `${LEADERBOARD_COLLECTION}/${cleanEntryId}`;
+  try {
+    await setDoc(doc(db, LEADERBOARD_COLLECTION, cleanEntryId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export const GLOBAL_REFRESH_ACCOUNT_MARKER = '__GLOBAL_REFRESH__';
 
 export async function publishGlobalLeaderboardRefreshSignal(nonce: number): Promise<void> {
@@ -1506,5 +1560,346 @@ export async function superAdminReviewWithdrawalRequest(input: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export interface SuperAdminEditWithdrawalInput {
+  requestId: string;
+  method: string;
+  methodId: string;
+  receiveType: string;
+  accountDetails: string;
+  amount: number;
+  dateStr: string;
+  timeStr: string;
+  createdAtMs: number;
+  status: WithdrawalRequestStatus;
+  adminNote?: string;
+}
+
+export async function superAdminEditWithdrawalRequest(
+  input: SuperAdminEditWithdrawalInput
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  if (!isVerifiedSuperAdmin(user)) throw new Error('SUPER_ADMIN_ONLY');
+
+  const cleanRequestId = sanitizeDocId(input.requestId, '');
+  if (!cleanRequestId) throw new Error('INVALID_REQUEST_ID');
+
+  const cleanMethod = (input.method.trim() || 'Binance Pay').slice(0, 48);
+  const cleanMethodId = sanitizeDocId(input.methodId, 'binance-pay');
+  const cleanReceiveType = (input.receiveType.trim() || 'Account ID').slice(0, 48);
+  const cleanDetails = input.accountDetails.trim().slice(0, 160);
+  const safeAmount = Math.max(10, Math.min(100_000_000, Number(input.amount.toFixed(2))));
+  const cleanDate = (input.dateStr.trim() || '01.01.2026').slice(0, 16);
+  const cleanTime = (input.timeStr.trim() || '00:00:00').slice(0, 16);
+  const safeCreatedAtMs = Math.max(0, Math.round(input.createdAtMs || Date.now()));
+  const safeStatus: WithdrawalRequestStatus =
+    input.status === 'succeeded' || input.status === 'failed' ? input.status : 'pending';
+  const cleanNote = (input.adminNote ?? '').trim().slice(0, 300);
+  const reviewerEmail = normalizeEmailId(user.email || CLOUD_ADMIN_EMAIL).slice(0, 160);
+  const path = `${WITHDRAWAL_REQUESTS_COLLECTION}/${cleanRequestId}`;
+
+  try {
+    await updateDoc(doc(db, WITHDRAWAL_REQUESTS_COLLECTION, cleanRequestId), {
+      method: cleanMethod,
+      methodId: cleanMethodId,
+      receiveType: cleanReceiveType,
+      accountDetails: cleanDetails,
+      amount: safeAmount,
+      dateStr: cleanDate,
+      timeStr: cleanTime,
+      createdAtMs: safeCreatedAtMs,
+      status: safeStatus,
+      adminNote: cleanNote,
+      reviewedByEmail: reviewerEmail,
+      reviewedAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/* ============================================================================
+   GLOBAL PLATFORM NOTIFICATIONS (ADMIN BROADCAST TO ALL USERS)
+   ============================================================================ */
+
+const GLOBAL_NOTIFICATIONS_COLLECTION = 'globalNotifications';
+
+export type GlobalNotificationAction = 'none' | 'deposit' | 'trader2026' | 'tournaments';
+
+export const GLOBAL_NOTIFICATION_BANNERS = [
+  '',
+  '/assets/icons/notif_weekend_bonus.png',
+  '/assets/icons/notif_join_race.png',
+] as const;
+
+export interface GlobalNotificationRecord {
+  id: string;
+  title: string;
+  body: string;
+  promoCode: string;
+  subNote: string;
+  banner: string;
+  action: GlobalNotificationAction;
+  timestampStr: string;
+  isPublic: boolean;
+  createdByEmail: string;
+  createdByUid: string;
+  createdAtMs: number;
+}
+
+function formatGlobalNotifTimestamp(ms: number): string {
+  const d = new Date(ms);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+}
+
+export function subscribeGlobalNotifications(
+  onData: (items: GlobalNotificationRecord[]) => void,
+  onError?: (err: unknown) => void,
+  onRulesNotDeployed?: () => void
+): () => void {
+  const q = query(
+    collection(db, GLOBAL_NOTIFICATIONS_COLLECTION),
+    where('isPublic', '==', true),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: GlobalNotificationRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        const rawAction = String(d.action ?? 'none');
+        const action: GlobalNotificationAction =
+          rawAction === 'deposit' ||
+          rawAction === 'trader2026' ||
+          rawAction === 'tournaments'
+            ? rawAction
+            : 'none';
+        const rawBanner = String(d.banner ?? '');
+        const banner = (GLOBAL_NOTIFICATION_BANNERS as readonly string[]).includes(rawBanner)
+          ? rawBanner
+          : '';
+        list.push({
+          id: String(d.id ?? docSnap.id),
+          title: String(d.title ?? '').slice(0, 140),
+          body: String(d.body ?? '').slice(0, 1000),
+          promoCode: String(d.promoCode ?? '').slice(0, 32),
+          subNote: String(d.subNote ?? '').slice(0, 240),
+          banner,
+          action,
+          timestampStr: String(d.timestampStr ?? '').slice(0, 24),
+          isPublic: Boolean(d.isPublic),
+          createdByEmail: String(d.createdByEmail ?? '').slice(0, 160),
+          createdByUid: String(d.createdByUid ?? '').slice(0, 128),
+          createdAtMs: Math.max(0, Number(d.createdAtMs ?? 0)),
+        });
+      });
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(list);
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        if (onRulesNotDeployed) onRulesNotDeployed();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, GLOBAL_NOTIFICATIONS_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function publishGlobalNotification(input: {
+  title: string;
+  body: string;
+  promoCode?: string;
+  subNote?: string;
+  banner?: string;
+  action?: GlobalNotificationAction;
+}): Promise<GlobalNotificationRecord> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+
+  const nowMs = Date.now();
+  const rand = Math.random().toString(36).slice(2, 7).replace(/[^a-z0-9]/g, 'x');
+  const notifId = `gn_${nowMs}_${rand}`.slice(0, 64);
+  const title = input.title.trim().slice(0, 140);
+  const body = input.body.trim().slice(0, 1000);
+  if (!title || !body) {
+    throw new Error('INVALID_CONTENT');
+  }
+  const promoCode = (input.promoCode ?? '').trim().slice(0, 32);
+  const subNote = (input.subNote ?? '').trim().slice(0, 240);
+  const rawBanner = (input.banner ?? '').trim();
+  const banner = (GLOBAL_NOTIFICATION_BANNERS as readonly string[]).includes(rawBanner)
+    ? rawBanner
+    : '';
+  const rawAction = input.action ?? 'none';
+  const action: GlobalNotificationAction =
+    rawAction === 'deposit' || rawAction === 'trader2026' || rawAction === 'tournaments'
+      ? rawAction
+      : 'none';
+  const timestampStr = formatGlobalNotifTimestamp(nowMs).slice(0, 24);
+  const createdByEmail = normalizeEmailId(user.email || CLOUD_ADMIN_EMAIL).slice(0, 160);
+  const createdByUid = user.uid.slice(0, 128);
+
+  const path = `${GLOBAL_NOTIFICATIONS_COLLECTION}/${notifId}`;
+  try {
+    await setDoc(doc(db, GLOBAL_NOTIFICATIONS_COLLECTION, notifId), {
+      id: notifId,
+      title,
+      body,
+      promoCode,
+      subNote,
+      banner,
+      action,
+      timestampStr,
+      isPublic: true,
+      createdByEmail,
+      createdByUid,
+      createdAtMs: nowMs,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      id: notifId,
+      title,
+      body,
+      promoCode,
+      subNote,
+      banner,
+      action,
+      timestampStr,
+      isPublic: true,
+      createdByEmail,
+      createdByUid,
+      createdAtMs: nowMs,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteGlobalNotification(notifId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  const cleanId = notifId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  if (!cleanId) return;
+  const path = `${GLOBAL_NOTIFICATIONS_COLLECTION}/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, GLOBAL_NOTIFICATIONS_COLLECTION, cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/* ============================================================================
+   DEPOSIT REQUESTS (Auto-Verified Binance Pay Orders)
+   ============================================================================ */
+
+const DEPOSIT_REQUESTS_COLLECTION = 'depositRequests';
+
+export interface CloudDepositRequest {
+  orderId: string;
+  ownerUid: string;
+  method: string;
+  amount: number;
+  bonusAmount: number;
+  totalCredit: number;
+  promoCode: string;
+  currency: string;
+  status: 'pending' | 'succeeded' | 'failed';
+  matchedTxId: string;
+  createdAtMs: number;
+  verifiedAtMs: number;
+}
+
+export async function getCurrentFirebaseIdToken(): Promise<string | null> {
+  const user = auth.currentUser;
+  if (!user) return null;
+  try {
+    return await user.getIdToken();
+  } catch {
+    return null;
+  }
+}
+
+export async function createDepositRequestInCloud(input: {
+  orderId: string;
+  method: string;
+  amount: number;
+  bonusAmount: number;
+  totalCredit: number;
+  promoCode?: string;
+  currency: string;
+  createdAtMs: number;
+}): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  const cleanId = input.orderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+  if (!cleanId) return false;
+
+  const amount = Math.max(1, Math.min(1000000, Number(input.amount.toFixed(2))));
+  const bonusAmount = Math.max(0, Math.min(1000000, Number(input.bonusAmount.toFixed(2))));
+  const totalCredit = Math.max(1, Math.min(2000000, Number(input.totalCredit.toFixed(2))));
+  const cleanCurrency = (input.currency || 'USDT')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .slice(0, 8) || 'USDT';
+
+  try {
+    await setDoc(doc(db, DEPOSIT_REQUESTS_COLLECTION, cleanId), {
+      orderId: cleanId,
+      ownerUid: user.uid,
+      method: (input.method || 'Binance Pay').trim().slice(0, 48),
+      amount,
+      bonusAmount,
+      totalCredit,
+      promoCode: (input.promoCode || '').trim().slice(0, 32),
+      currency: cleanCurrency,
+      status: 'pending',
+      matchedTxId: '',
+      createdAtMs: Math.max(0, Math.round(input.createdAtMs)),
+      verifiedAtMs: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch {
+    // Non-fatal while rules are pending manual console publish
+    return false;
+  }
+}
+
+export async function markDepositRequestSucceeded(
+  orderId: string,
+  matchedTxId: string
+): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  const cleanId = orderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+  const cleanTx = matchedTxId.trim().slice(0, 128);
+  if (!cleanId || cleanTx.length < 6) return false;
+
+  try {
+    await updateDoc(doc(db, DEPOSIT_REQUESTS_COLLECTION, cleanId), {
+      status: 'succeeded',
+      matchedTxId: cleanTx,
+      verifiedAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch {
+    return false;
   }
 }

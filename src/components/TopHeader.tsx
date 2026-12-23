@@ -14,6 +14,7 @@ import { AccountMode, CurrencyCode } from '../types/trading';
 import { getCurrencyConfig } from '../data/currencies';
 import { NotificationsPopover } from './NotificationsPopover';
 import { useSettings } from '../context/SettingsContext';
+import { GlobalNotificationRecord } from '../firebase';
 
 interface TopHeaderProps {
   accountMode: AccountMode;
@@ -26,6 +27,7 @@ interface TopHeaderProps {
   accountEmail: string;
   accountId: string;
   unreadNotifications: number;
+  globalNotifications?: GlobalNotificationRecord[];
   alerts: Array<{ id: string; symbol: string; price: number }>;
   onToggleAccountMode: (mode: AccountMode) => void;
   onToggleBalanceHidden: () => void;
@@ -432,6 +434,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   accountEmail,
   accountId,
   unreadNotifications,
+  globalNotifications = [],
   alerts,
   onToggleAccountMode,
   onToggleBalanceHidden,
@@ -456,8 +459,25 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const { t } = useSettings();
   const [accountDropdownOpen, setAccountDropdownOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [readNotifIds, setReadNotifIds] = useState<Record<string, boolean>>({});
+  const [readNotifIds, setReadNotifIds] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem('qx_read_global_notifs_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed as Record<string, boolean>;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {};
+  });
   const [allNotifsRead, setAllNotifsRead] = useState(false);
+
+  const unreadGlobalCount = globalNotifications.reduce(
+    (acc, gn) => (readNotifIds[gn.id] ? acc : acc + 1),
+    0
+  );
+  const totalUnreadBadge = unreadNotifications + unreadGlobalCount;
 
   const mobileDropdownRef = useRef<HTMLDivElement>(null);
   const desktopDropdownRef = useRef<HTMLDivElement>(null);
@@ -494,14 +514,37 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     };
   }, []);
 
+  const persistReadMap = (next: Record<string, boolean>) => {
+    try {
+      localStorage.setItem('qx_read_global_notifs_v1', JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleMarkAllRead = () => {
     setAllNotifsRead(true);
+    setReadNotifIds((prev) => {
+      const next = { ...prev };
+      for (const gn of globalNotifications) {
+        next[gn.id] = true;
+      }
+      persistReadMap(next);
+      return next;
+    });
     onClearNotifications();
   };
 
   const handleMarkOneRead = (id: string) => {
-    setReadNotifIds((prev) => ({ ...prev, [id]: true }));
-    onDecrementNotification();
+    const isGlobal = globalNotifications.some((gn) => gn.id === id);
+    setReadNotifIds((prev) => {
+      const next = { ...prev, [id]: true };
+      persistReadMap(next);
+      return next;
+    });
+    if (!isGlobal) {
+      onDecrementNotification();
+    }
   };
 
   const currencyCfg = getCurrencyConfig(accountCurrency);
@@ -632,9 +675,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 alt="Notifications"
                 className="w-[13px] h-[15px] min-[340px]:w-[14px] min-[340px]:h-[16px] object-contain theme-invert-icon shrink-0"
               />
-              {unreadNotifications > 0 && (
+              {totalUnreadBadge > 0 && (
                 <span className="min-w-[16px] h-[16px] min-[340px]:min-w-[18px] min-[340px]:h-[18px] px-1 rounded-full bg-[#E64D3D] text-white text-[9px] min-[340px]:text-[10px] font-bold flex items-center justify-center tabular-nums leading-none">
-                  {unreadNotifications}
+                  {totalUnreadBadge}
                 </span>
               )}
             </button>
@@ -643,7 +686,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <div className="fixed left-2 right-2 top-[50px] z-50">
                 <NotificationsPopover
                   alerts={alerts}
-                  unreadCount={unreadNotifications}
+                  globalNotifications={globalNotifications}
+                  unreadCount={totalUnreadBadge}
                   readIds={readNotifIds}
                   allRead={allNotifsRead}
                   onMarkAllRead={handleMarkAllRead}
@@ -714,9 +758,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                   alt="Notifications"
                   className="w-[15px] h-[17px] object-contain theme-invert-icon shrink-0"
                 />
-                {unreadNotifications > 0 && (
+                {totalUnreadBadge > 0 && (
                   <span className="min-w-[19px] h-[19px] px-[5px] rounded-full bg-[#E64D3D] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums leading-none">
-                    {unreadNotifications}
+                    {totalUnreadBadge}
                   </span>
                 )}
               </button>
@@ -725,7 +769,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 <div className="absolute right-0 top-[46px] z-50">
                   <NotificationsPopover
                     alerts={alerts}
-                    unreadCount={unreadNotifications}
+                    globalNotifications={globalNotifications}
+                    unreadCount={totalUnreadBadge}
                     readIds={readNotifIds}
                     allRead={allNotifsRead}
                     onMarkAllRead={handleMarkAllRead}

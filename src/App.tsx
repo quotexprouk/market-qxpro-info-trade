@@ -112,6 +112,7 @@ import {
   adminSetCloudUserClosed,
   adminSetCloudUserLiveBalance,
   adminSetCloudUserLock,
+  adminSaveUserLeaderboardOverride,
   adminSetCloudUserReminder,
   adminSetCloudUserVipIndicators,
   auth,
@@ -122,11 +123,15 @@ import {
   CloudWalletAccount,
   CloudWithdrawalRequest,
   createCloudWithdrawalRequest,
+  deleteGlobalNotification,
   deletePublicLeaderboardOverride,
   GLOBAL_REFRESH_ACCOUNT_MARKER,
+  GlobalNotificationAction,
+  GlobalNotificationRecord,
   isVerifiedSuperAdmin,
   PublicLeaderboardOverride,
   publishGlobalLeaderboardRefreshSignal,
+  publishGlobalNotification,
   removeVipAdminEmail,
   saveMyCloudTradeState,
   savePublicLeaderboardOverride,
@@ -135,6 +140,7 @@ import {
   subscribeAdminCloudProfiles,
   subscribeAdminCloudWallets,
   subscribeAuthUser,
+  subscribeGlobalNotifications,
   subscribeMyCloudTradeState,
   subscribeMyCloudWallet,
   subscribeMyCloudWithdrawalRequests,
@@ -142,7 +148,9 @@ import {
   subscribePublicLeaderboardOverrides,
   subscribeSuperAdminWithdrawalRequests,
   subscribeVipAdminsList,
+  superAdminEditWithdrawalRequest,
   superAdminReviewWithdrawalRequest,
+  SuperAdminEditWithdrawalInput,
   syncMyCloudWalletAndProfile,
   VipAdminRecord,
   WithdrawalRequestStatus,
@@ -172,6 +180,8 @@ let tradeProfitAudioBufferLoading: Promise<AudioBuffer | null> | null = null;
 let tradeFailAudioBuffer: AudioBuffer | null = null;
 let tradeFailAudioBufferLoading: Promise<AudioBuffer | null> | null = null;
 
+let vipAudioWarmedUp = false;
+
 function getOrUnlockVipAudioContext(): AudioContext | null {
   try {
     const AudioCtx =
@@ -183,6 +193,19 @@ function getOrUnlockVipAudioContext(): AudioContext | null {
     }
     if (sharedVipAudioCtx.state === 'suspended') {
       void sharedVipAudioCtx.resume().catch(() => {});
+    }
+    // Play a silent 1-sample buffer once to fully unlock Web Audio on iOS Safari / Android Chrome
+    if (!vipAudioWarmedUp) {
+      try {
+        const silentBuf = sharedVipAudioCtx.createBuffer(1, 1, 22050);
+        const silentSrc = sharedVipAudioCtx.createBufferSource();
+        silentSrc.buffer = silentBuf;
+        silentSrc.connect(sharedVipAudioCtx.destination);
+        silentSrc.start(0);
+        vipAudioWarmedUp = true;
+      } catch {
+        // Retry on next user gesture
+      }
     }
     return sharedVipAudioCtx;
   } catch {
@@ -325,7 +348,6 @@ function isMobilePhoneDevice(): boolean {
 }
 
 function playTradePlaceSound() {
-  if (isMobilePhoneDevice()) return;
   playDecodedAudioClip(
     '/assets/audio/trade_place.mp3',
     () => tradePlaceAudioBuffer,
@@ -334,7 +356,6 @@ function playTradePlaceSound() {
 }
 
 function playTradeLossSound() {
-  if (isMobilePhoneDevice()) return;
   playDecodedAudioClip(
     '/assets/audio/trade_loss.mp3',
     () => tradeLossAudioBuffer,
@@ -343,7 +364,6 @@ function playTradeLossSound() {
 }
 
 function playTradeProfitSound() {
-  if (isMobilePhoneDevice()) return;
   playDecodedAudioClip(
     '/assets/audio/trade_profit.mp3',
     () => tradeProfitAudioBuffer,
@@ -352,7 +372,6 @@ function playTradeProfitSound() {
 }
 
 function playTradeFailSound() {
-  if (isMobilePhoneDevice()) return;
   playDecodedAudioClip(
     '/assets/audio/trade_fail.mp3',
     () => tradeFailAudioBuffer,
@@ -1030,9 +1049,13 @@ function AppWorkspace() {
       }
     };
     window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    window.addEventListener('touchend', unlock, { passive: true });
     window.addEventListener('keydown', unlock, { passive: true });
     return () => {
       window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+      window.removeEventListener('touchend', unlock);
       window.removeEventListener('keydown', unlock);
     };
   }, []);
@@ -1232,6 +1255,8 @@ function AppWorkspace() {
     []
   );
   const [withdrawalRulesPending, setWithdrawalRulesPending] = useState<boolean>(false);
+  const [globalNotifications, setGlobalNotifications] = useState<GlobalNotificationRecord[]>([]);
+  const [notifRulesPending, setNotifRulesPending] = useState<boolean>(false);
   const [cloudWallets, setCloudWallets] = useState<CloudWalletAccount[]>([]);
   const [cloudProfiles, setCloudProfiles] = useState<CloudUserProfile[]>([]);
   const lastAppliedAdminBalanceSetAtMsRef = useRef<number>(0);
@@ -1847,6 +1872,20 @@ function AppWorkspace() {
     }
     return null;
   });
+  const [adminUserLbOverrides, setAdminUserLbOverrides] = useState<PublicLeaderboardOverride[]>(
+    () => {
+      try {
+        const raw = localStorage.getItem('qx_admin_user_lb_overrides_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed as PublicLeaderboardOverride[];
+        }
+      } catch {
+        // Ignore storage error
+      }
+      return [];
+    }
+  );
 
   const [personalLeaderboardResetAtMs, setPersonalLeaderboardResetAtMs] = useState<number>(() => {
     try {
@@ -2536,8 +2575,21 @@ function AppWorkspace() {
         console.error('Leaderboard listener warning:', err);
       }
     );
+    const unsubNotifs = subscribeGlobalNotifications(
+      (list) => {
+        setGlobalNotifications(list);
+        setNotifRulesPending(false);
+      },
+      (err) => {
+        console.error('Global notifications listener warning:', err);
+      },
+      () => {
+        setNotifRulesPending(true);
+      }
+    );
     return () => {
       unsubLb();
+      unsubNotifs();
     };
   }, [demoAuthSession]);
 
@@ -2701,13 +2753,31 @@ function AppWorkspace() {
   }, [localVipOverride, effectiveOverrideCutoffMs]);
 
   const mergedVipOverrides = useMemo(() => {
-    if (!activeLocalVipOverride) return activeFirestoreOverrides;
-    const hasCloudMine = Boolean(
-      authUid && activeFirestoreOverrides.some((ov) => ov.ownerUid === authUid)
+    const activeAdminLocal = adminUserLbOverrides.filter(
+      (ov) =>
+        ov.accountUid !== GLOBAL_REFRESH_ACCOUNT_MARKER &&
+        typeof ov.updatedAtMs === 'number' &&
+        ov.updatedAtMs >= effectiveOverrideCutoffMs
     );
-    if (hasCloudMine) return activeFirestoreOverrides;
-    return [activeLocalVipOverride, ...activeFirestoreOverrides];
-  }, [activeFirestoreOverrides, activeLocalVipOverride, authUid]);
+    const base = [...activeFirestoreOverrides];
+    if (activeLocalVipOverride) {
+      const hasCloudMine = Boolean(
+        authUid && base.some((ov) => ov.ownerUid === authUid)
+      );
+      if (!hasCloudMine) base.unshift(activeLocalVipOverride);
+    }
+    for (const localOv of activeAdminLocal) {
+      const matchIdx = base.findIndex(
+        (ov) => ov.id === localOv.id || ov.accountUid === localOv.accountUid
+      );
+      if (matchIdx === -1) {
+        base.push(localOv);
+      } else if ((localOv.updatedAtMs ?? 0) > (base[matchIdx].updatedAtMs ?? 0)) {
+        base[matchIdx] = localOv;
+      }
+    }
+    return base;
+  }, [activeFirestoreOverrides, activeLocalVipOverride, adminUserLbOverrides, authUid, effectiveOverrideCutoffMs]);
 
   const mySavedLeaderboardOverride = useMemo(() => {
     const cloudMine = authUid
@@ -2900,11 +2970,95 @@ function AppWorkspace() {
     }
   }, []);
 
+  const handleSaveUserLeaderboardOverride = useCallback(
+    async (
+      targetUser: ManagedUserRecord,
+      draft: VipLeaderboardDraft
+    ): Promise<{ status: 'synced' | 'local' | 'error'; message?: string }> => {
+      const entryId = (targetUser.cloudOwnerUid || targetUser.uid).replace(/[^a-zA-Z0-9_-]/g, '');
+      const ownerUid = entryId || targetUser.uid;
+      const displayName = (targetUser.nickname || `#${targetUser.uid}`).trim();
+      const netProfit = Number((draft.profitBalance - draft.lossBalance).toFixed(2));
+      const nowMs = Date.now();
+      const entry: PublicLeaderboardOverride = {
+        id: entryId || targetUser.uid,
+        ownerUid,
+        accountUid: targetUser.uid,
+        displayName,
+        country: draft.country || targetUser.country || 'Bangladesh',
+        profitBalance: draft.profitBalance,
+        lossBalance: draft.lossBalance,
+        netProfit,
+        position: draft.position,
+        avatarUrl: targetUser.avatarUrl ?? undefined,
+        isPublic: true,
+        updatedAtMs: nowMs,
+      };
+
+      setAdminUserLbOverrides((prev) => {
+        const next = [
+          entry,
+          ...prev.filter((ov) => ov.id !== entry.id && ov.accountUid !== entry.accountUid),
+        ];
+        try {
+          localStorage.setItem('qx_admin_user_lb_overrides_v1', JSON.stringify(next));
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+
+      if (!auth.currentUser) {
+        return {
+          status: 'local',
+          message:
+            'Saved on this device. Connect a verified Admin Google account to publish live to all users.',
+        };
+      }
+
+      try {
+        await adminSaveUserLeaderboardOverride({
+          entryId: entry.id,
+          ownerUid: entry.ownerUid,
+          accountUid: entry.accountUid,
+          displayName: entry.displayName,
+          country: entry.country,
+          profitBalance: entry.profitBalance,
+          lossBalance: entry.lossBalance,
+          position: entry.position,
+          avatarUrl: targetUser.avatarUrl ?? undefined,
+        });
+        return { status: 'synced' };
+      } catch (err) {
+        const rawMsg = String((err as { message?: string })?.message ?? err).toLowerCase();
+        if (
+          rawMsg.includes('permission-denied') ||
+          rawMsg.includes('insufficient permissions')
+        ) {
+          return {
+            status: 'local',
+            message:
+              'Saved on this device. Deploy updated firestore.rules (leaderboardEntries admin rule) to sync live for all users.',
+          };
+        }
+        return {
+          status: 'error',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Could not save user leaderboard entry to server.',
+        };
+      }
+    },
+    []
+  );
+
   const handleRefreshAllLeaderboard = useCallback(async (): Promise<{
     status: 'synced' | 'local';
     message?: string;
   }> => {
     setLocalVipOverride(null);
+    setAdminUserLbOverrides([]);
     setHasManualVipOverride(false);
     lastAutoSyncedLbKeyRef.current = '';
     setPersonalLeaderboardResetAtMs(0);
@@ -2914,6 +3068,7 @@ function AppWorkspace() {
     setLocalGlobalRefreshNonce(nextNonce);
     try {
       localStorage.removeItem('qx_vip_leaderboard_local_v1');
+      localStorage.removeItem('qx_admin_user_lb_overrides_v1');
       localStorage.removeItem('qx_lb_manual_override_active_v1');
       localStorage.removeItem('qx_lb_manual_reset_at_v1');
       localStorage.setItem('qx_lb_global_refresh_at_v1', String(nowMs));
@@ -5635,6 +5790,7 @@ function AppWorkspace() {
         accountEmail={activeAccountEmail}
         accountId={activeAccountId}
         unreadNotifications={unreadNotifications}
+        globalNotifications={globalNotifications}
         alerts={alerts}
         onToggleAccountMode={handleToggleAccountMode}
         onToggleBalanceHidden={() => setBalanceHidden((v) => !v)}
@@ -6090,6 +6246,8 @@ function AppWorkspace() {
                   profile={accountProfile}
                   licenseKey={vipLicenseKey || 'VIP ACCESS'}
                   savedLeaderboardOverride={mySavedLeaderboardOverride}
+                  managedUsers={syncedManagedUsers}
+                  leaderboardOverrides={mergedVipOverrides}
                   isGoogleSignedIn={Boolean(authUid)}
                   googleEmail={authEmail}
                   onConnectGoogle={handleConnectGoogleForLeaderboard}
@@ -6104,10 +6262,15 @@ function AppWorkspace() {
                     }
                   }}
                   onSaveLeaderboardSettings={handleSaveVipLeaderboard}
+                  onSaveUserLeaderboardOverride={handleSaveUserLeaderboardOverride}
                   onResetPersonalLeaderboard={handleResetPersonalLeaderboard}
                   onRefreshAllLeaderboard={handleRefreshAllLeaderboard}
                   onSwitchToLive={() => setAccountMode('live')}
                   onOpenMyAccount={() => handleSidebarSelect('account')}
+                  onBackToVipAccess={() => {
+                    triggerLoading(140);
+                    setActiveSidebarSection(vipAccessSession ? 'vipAccess' : 'trade');
+                  }}
                   onBackToTrade={() => handleSidebarSelect('trade')}
                 />
               )}
@@ -6186,13 +6349,72 @@ function AppWorkspace() {
                       };
                     }
                   }}
-                  ownLiveBalance={liveBalance}
-                  ownTransactions={allFinancialTransactions}
-                  onCreateOwnTransaction={(input) => {
-                    if (!isSuperAdmin) {
+                  onEditWithdrawal={async (input: SuperAdminEditWithdrawalInput) => {
+                    if (!isSuperAdmin || !auth.currentUser?.emailVerified) {
                       return {
                         ok: false,
-                        message: 'Only Super Admin accounts can use Admin Financial Access.',
+                        message: 'Only Super Admin accounts can edit withdrawal history.',
+                      };
+                    }
+                    try {
+                      await superAdminEditWithdrawalRequest(input);
+                      // Mirror update into local withdrawals if present on this device
+                      const localWds = loadLocalWithdrawals(activeAccountId);
+                      const hasLocal = localWds.some((w) => w.id === input.requestId);
+                      if (hasLocal) {
+                        const updated = localWds.map((w) =>
+                          w.id === input.requestId
+                            ? {
+                                ...w,
+                                method: input.method,
+                                receiveType: input.receiveType,
+                                accountDetails: input.accountDetails,
+                                amount: input.amount,
+                                dateStr: input.dateStr,
+                                timeStr: input.timeStr,
+                                createdAtMs: input.createdAtMs,
+                                status: input.status,
+                                isLocalAdminEdit: true,
+                                editedAtMs: Date.now(),
+                              }
+                            : w
+                        );
+                        saveLocalWithdrawals(activeAccountId, updated);
+                      }
+                      setPaymentsListTick((n) => n + 1);
+                      return {
+                        ok: true,
+                        message: `Withdrawal #${input.requestId} updated and synced live.`,
+                      };
+                    } catch (err) {
+                      console.error('Edit withdrawal error:', err);
+                      return {
+                        ok: false,
+                        message:
+                          'Could not save edited withdrawal in Firestore. Please publish updated firestore.rules in Firebase Console.',
+                      };
+                    }
+                  }}
+                  accountMode={accountMode}
+                  ownLiveBalance={liveBalance}
+                  ownTransactions={allFinancialTransactions}
+                  onSaveLiveBalance={(nextBal) => {
+                    setLiveBalance(nextBal);
+                    setAccountMode('live');
+                    try {
+                      localStorage.setItem('qx_live_balance_v1', String(nextBal));
+                      localStorage.setItem('qx_account_mode_v1', 'live');
+                    } catch {
+                      // Ignore storage error
+                    }
+                  }}
+                  onSwitchToLive={() => setAccountMode('live')}
+                  onOpenMyAccount={() => handleSidebarSelect('account')}
+                  onCreateOwnTransaction={(input) => {
+                    if (!isSuperAdmin && !isCloudAdmin) {
+                      return {
+                        ok: false,
+                        message: 'Only Admin accounts can use Financial Access.',
                       };
                     }
                     const createdAtMs =
@@ -6203,17 +6425,37 @@ function AppWorkspace() {
                       ...myCloudWithdrawals.map((w) => w.requestId),
                     ];
                     const newId = generateUniqueTransactionId(existingIds);
+                    const nextStatus = input.status || 'succeeded';
                     if (input.type === 'deposit') {
+                      const applyBalance = nextStatus === 'succeeded';
+                      if (applyBalance) {
+                        setLiveBalance((b) => {
+                          const nextVal = Number((b + input.amount).toFixed(2));
+                          try {
+                            localStorage.setItem('qx_live_balance_v1', String(nextVal));
+                          } catch {
+                            // Ignore storage error
+                          }
+                          return nextVal;
+                        });
+                        const nextInfo = { amount: input.amount, dateMs: createdAtMs };
+                        setLastDepositInfo(nextInfo);
+                        try {
+                          localStorage.setItem('qx_last_deposit_v1', JSON.stringify(nextInfo));
+                        } catch {
+                          // Ignore storage error
+                        }
+                      }
                       const record: FinancialTransactionRecord = {
                         id: newId,
                         type: 'deposit',
-                        status: 'pending',
+                        status: nextStatus,
                         method: input.method,
                         amount: Number(input.amount.toFixed(2)),
                         createdAtMs,
                         dateStr: input.dateStr,
                         timeStr: input.timeStr,
-                        balanceApplied: false,
+                        balanceApplied: applyBalance,
                         refunded: false,
                         source: 'admin',
                         isLocalAdminEdit: true,
@@ -6229,10 +6471,26 @@ function AppWorkspace() {
                       setPaymentsListTick((n) => n + 1);
                       return {
                         ok: true,
-                        message: `Admin Deposit #${newId} created (Pending). Verify it below.`,
+                        message: applyBalance
+                          ? `Admin Deposit #${newId} succeeded (+${input.amount.toFixed(2)} added live to Balance & History).`
+                          : `Admin Deposit #${newId} saved as ${nextStatus} in live History.`,
                       };
                     }
 
+                    const shouldDeduct = Boolean(
+                      input.deductLiveBalance !== false && nextStatus !== 'failed'
+                    );
+                    if (shouldDeduct) {
+                      setLiveBalance((b) => {
+                        const nextVal = Math.max(0, Number((b - input.amount).toFixed(2)));
+                        try {
+                          localStorage.setItem('qx_live_balance_v1', String(nextVal));
+                        } catch {
+                          // Ignore storage error
+                        }
+                        return nextVal;
+                      });
+                    }
                     const localWds = loadLocalWithdrawals(activeAccountId);
                     const nextWds = [
                       {
@@ -6240,13 +6498,13 @@ function AppWorkspace() {
                         dateStr: input.dateStr,
                         timeStr: input.timeStr,
                         createdAtMs,
-                        status: 'pending' as const,
+                        status: nextStatus,
                         method: input.method,
                         amount: Number(input.amount.toFixed(2)),
                         receiveType: input.receiveType,
                         accountDetails: input.accountDetails,
                         refunded: false,
-                        balanceApplied: false,
+                        balanceApplied: shouldDeduct,
                         source: 'admin' as const,
                         isLocalAdminEdit: true,
                         editedAtMs: Date.now(),
@@ -6261,14 +6519,16 @@ function AppWorkspace() {
                     setPaymentsListTick((n) => n + 1);
                     return {
                       ok: true,
-                      message: `Admin Withdrawal #${newId} created (Pending). Verify it below.`,
+                      message: shouldDeduct
+                        ? `Admin Withdrawal #${newId} saved (${nextStatus}) & deducted from Live Balance.`
+                        : `Admin Withdrawal #${newId} saved (${nextStatus}) in live History.`,
                     };
                   }}
                   onReviewOwnTransaction={(tx, nextStatus, options) => {
-                    if (!isSuperAdmin) {
+                    if (!isSuperAdmin && !isCloudAdmin) {
                       return {
                         ok: false,
-                        message: 'Only Super Admin accounts can review own transactions.',
+                        message: 'Only Admin accounts can review own transactions.',
                       };
                     }
                     const nowEditMs = Date.now();
@@ -6293,7 +6553,15 @@ function AppWorkspace() {
                       }
 
                       if (delta !== 0) {
-                        setLiveBalance((b) => Math.max(0, Number((b + delta).toFixed(2))));
+                        setLiveBalance((b) => {
+                          const nextVal = Math.max(0, Number((b + delta).toFixed(2)));
+                          try {
+                            localStorage.setItem('qx_live_balance_v1', String(nextVal));
+                          } catch {
+                            // Ignore storage error
+                          }
+                          return nextVal;
+                        });
                       }
                       if (nextStatus === 'succeeded') {
                         const nextInfo = { amount: tx.amount, dateMs: tx.createdAtMs || nowEditMs };
@@ -6339,7 +6607,15 @@ function AppWorkspace() {
                       nextStatus === 'failed' && options?.refundLiveBalance && !alreadyRefunded
                     );
                     if (willRefund) {
-                      setLiveBalance((b) => Number((b + tx.amount).toFixed(2)));
+                      setLiveBalance((b) => {
+                        const nextVal = Number((b + tx.amount).toFixed(2));
+                        try {
+                          localStorage.setItem('qx_live_balance_v1', String(nextVal));
+                        } catch {
+                          // Ignore storage error
+                        }
+                        return nextVal;
+                      });
                     }
 
                     const localWds = loadLocalWithdrawals(activeAccountId);
@@ -6383,10 +6659,10 @@ function AppWorkspace() {
                     };
                   }}
                   onEditOwnTransaction={(input) => {
-                    if (!isSuperAdmin) {
+                    if (!isSuperAdmin && !isCloudAdmin) {
                       return {
                         ok: false,
-                        message: 'Only Super Admin accounts can edit own transactions.',
+                        message: 'Only Admin accounts can edit own transactions.',
                       };
                     }
                     const nowEditMs = Date.now();
@@ -6449,7 +6725,31 @@ function AppWorkspace() {
                     setPaymentsListTick((n) => n + 1);
                     return {
                       ok: true,
-                      message: `Transaction #${input.id} updated and saved.`,
+                      message: `Transaction #${input.id} updated and synced live.`,
+                    };
+                  }}
+                  onDeleteOwnTransaction={(tx) => {
+                    if (!isSuperAdmin && !isCloudAdmin) {
+                      return {
+                        ok: false,
+                        message: 'Only Admin accounts can delete own transactions.',
+                      };
+                    }
+                    if (tx.type === 'deposit') {
+                      setDepositHistory((prev) => {
+                        const next = prev.filter((item) => item.id !== tx.id);
+                        saveDepositHistory(activeAccountId, next);
+                        return next;
+                      });
+                    } else {
+                      const localWds = loadLocalWithdrawals(activeAccountId);
+                      const nextWds = localWds.filter((w) => w.id !== tx.id);
+                      saveLocalWithdrawals(activeAccountId, nextWds);
+                    }
+                    setPaymentsListTick((n) => n + 1);
+                    return {
+                      ok: true,
+                      message: `Transaction #${tx.id} removed from live history.`,
                     };
                   }}
                   onRevokeDemoLicense={(revokedKey) => {
@@ -6462,6 +6762,88 @@ function AppWorkspace() {
                       disableVipIndicatorCompletely();
                       setActiveSidebarSection((cur) => (cur === 'vipIndicators' ? 'trade' : cur));
                       showAdminVipNotice('Demo indicator license revoked. Indicator has been turned off.');
+                    }
+                  }}
+                  globalNotifications={globalNotifications}
+                  notifRulesPending={notifRulesPending}
+                  onPublishGlobalNotification={async (input: {
+                    title: string;
+                    body: string;
+                    promoCode?: string;
+                    subNote?: string;
+                    banner?: string;
+                    action?: GlobalNotificationAction;
+                  }) => {
+                    if (!isCloudAdmin || !auth.currentUser?.emailVerified) {
+                      return {
+                        ok: false,
+                        message:
+                          'Connect a verified Admin Google account first to broadcast notifications.',
+                      };
+                    }
+                    try {
+                      await publishGlobalNotification(input);
+                      setNotifRulesPending(false);
+                      return {
+                        ok: true,
+                        message: 'Global notification published to all users.',
+                      };
+                    } catch (err) {
+                      console.error('Publish global notification error:', err);
+                      const rawMsg = String(
+                        (err as { message?: string })?.message ?? err
+                      ).toLowerCase();
+                      if (
+                        rawMsg.includes('permission-denied') ||
+                        rawMsg.includes('insufficient permissions')
+                      ) {
+                        setNotifRulesPending(true);
+                        return {
+                          ok: false,
+                          message:
+                            'Firestore rules for globalNotifications are not deployed live yet. Deploy updated firestore.rules in Firebase Console.',
+                        };
+                      }
+                      return {
+                        ok: false,
+                        message: 'Could not publish notification. Please check fields and try again.',
+                      };
+                    }
+                  }}
+                  onDeleteGlobalNotification={async (notifId: string) => {
+                    if (!isCloudAdmin || !auth.currentUser?.emailVerified) {
+                      return {
+                        ok: false,
+                        message: 'Connect a verified Admin Google account first.',
+                      };
+                    }
+                    try {
+                      await deleteGlobalNotification(notifId);
+                      setNotifRulesPending(false);
+                      return {
+                        ok: true,
+                        message: 'Notification deleted for all users.',
+                      };
+                    } catch (err) {
+                      console.error('Delete global notification error:', err);
+                      const rawMsg = String(
+                        (err as { message?: string })?.message ?? err
+                      ).toLowerCase();
+                      if (
+                        rawMsg.includes('permission-denied') ||
+                        rawMsg.includes('insufficient permissions')
+                      ) {
+                        setNotifRulesPending(true);
+                        return {
+                          ok: false,
+                          message:
+                            'Firestore rules for globalNotifications are not deployed live yet. Deploy updated firestore.rules in Firebase Console.',
+                        };
+                      }
+                      return {
+                        ok: false,
+                        message: 'Could not delete notification. Please try again.',
+                      };
                     }
                   }}
                   onBackToTrade={() => handleSidebarSelect('trade')}
@@ -6800,7 +7182,30 @@ function AppWorkspace() {
           );
           setActivePairId(pair.id);
         }}
-        onDeposit={(amt, methodName) => {
+        onCreatePendingDeposit={(order) => {
+          const dt = new Date(order.createdAtMs);
+          const { dateStr, timeStr } = formatDateParts(dt);
+          setDepositHistory((prev) => {
+            if (prev.some((p) => p.id === order.orderId)) return prev;
+            const pendingDeposit: FinancialTransactionRecord = {
+              id: order.orderId,
+              type: 'deposit',
+              status: 'pending',
+              method: order.methodName?.trim() || 'Binance Pay',
+              amount: Number(order.amount.toFixed(2)),
+              createdAtMs: order.createdAtMs,
+              dateStr,
+              timeStr,
+            };
+            const next = [pendingDeposit, ...prev].sort(
+              (a, b) => b.createdAtMs - a.createdAtMs || Number(b.id) - Number(a.id)
+            );
+            saveDepositHistory(activeAccountId, next);
+            return next;
+          });
+          setPaymentsListTick((n) => n + 1);
+        }}
+        onDeposit={(amt, methodName, orderId) => {
           setLiveBalance((b) => Number((b + amt).toFixed(2)));
           const now = new Date();
           const createdAtMs = now.getTime();
@@ -6813,13 +7218,29 @@ function AppWorkspace() {
             // Ignore storage error
           }
           setDepositHistory((prev) => {
+            if (orderId && prev.some((p) => p.id === orderId)) {
+              const next = prev
+                .map((item) =>
+                  item.id === orderId
+                    ? {
+                        ...item,
+                        status: 'succeeded' as const,
+                        method: methodName?.trim() || item.method,
+                        amount: Number(amt.toFixed(2)),
+                      }
+                    : item
+                )
+                .sort((a, b) => b.createdAtMs - a.createdAtMs || Number(b.id) - Number(a.id));
+              saveDepositHistory(activeAccountId, next);
+              return next;
+            }
             const existingIds = [
               ...prev.map((p) => p.id),
               ...loadLocalWithdrawals(activeAccountId).map((w) => w.id),
               ...myCloudWithdrawals.map((w) => w.requestId),
             ];
             const newDeposit: FinancialTransactionRecord = {
-              id: generateUniqueTransactionId(existingIds),
+              id: orderId || generateUniqueTransactionId(existingIds),
               type: 'deposit',
               status: 'succeeded',
               method: methodName?.trim() || 'Binance Pay',

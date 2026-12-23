@@ -250,8 +250,9 @@ export function mergeFinancialHistory(params: {
     for (const cw of cloudWithdrawals) {
       if (!cw?.requestId) continue;
       const existingLocal = map.get(`wd:${cw.requestId}`);
-      // Preserve explicit Super Admin local edits and user-initiated cancellations on pending items
-      if (existingLocal?.isLocalAdminEdit) continue;
+      // Preserve explicit Super Admin local edits only if cloud does not have a newer edit
+      const cloudEditMs = Math.max(cw.reviewedAtMs || 0, cw.updatedAtMs || 0);
+      if (existingLocal?.isLocalAdminEdit && cloudEditMs <= (existingLocal.editedAtMs || 0)) continue;
       if (existingLocal?.canceledByUser && cw.status === 'pending') continue;
       const createdAtMs =
         typeof cw.createdAtMs === 'number' && Number.isFinite(cw.createdAtMs) && cw.createdAtMs > 0

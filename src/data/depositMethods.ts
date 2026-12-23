@@ -5,12 +5,45 @@ export interface DepositPaymentMethod {
   name: string;
   icon: string;
   minAmount: number;
+  maxAmount?: number;
   mobileMinAmount?: number;
   lastUsed?: boolean;
   repeat?: boolean;
   isWideIcon?: boolean;
   category: 'epay' | 'crypto';
 }
+
+export interface DepositPromoCode {
+  code: string;
+  percent: number;
+  minDeposit: number;
+  maxBonus: number;
+  wager: number;
+}
+
+export const DEPOSIT_PROMO_CODES: DepositPromoCode[] = [
+  {
+    code: 'QUOTEXVIP30',
+    percent: 30,
+    minDeposit: 100,
+    maxBonus: 1000,
+    wager: 100,
+  },
+  {
+    code: 'QUOTEXVIP50',
+    percent: 50,
+    minDeposit: 150,
+    maxBonus: 5000,
+    wager: 100,
+  },
+  {
+    code: 'QUOTEXVIP100',
+    percent: 100,
+    minDeposit: 300,
+    maxBonus: 10000,
+    wager: 100,
+  },
+];
 
 export interface DepositCategoryMeta {
   id: DepositCategoryId;

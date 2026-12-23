@@ -63,7 +63,13 @@ interface ModalsProps {
   onOpenDeposit?: () => void;
   onSelectPair: (pair: AssetPair) => void;
   onToggleFavorite: (pairId: string) => void;
-  onDeposit: (amount: number, methodName?: string) => void;
+  onDeposit: (amount: number, methodName?: string, orderId?: string) => void;
+  onCreatePendingDeposit?: (order: {
+    orderId: string;
+    amount: number;
+    methodName: string;
+    createdAtMs: number;
+  }) => void;
   onWithdraw: (amount: number) => void;
   onExchangeCurrency: (targetCurrency: CurrencyCode) => void;
   onSetDailyLimit: (limit: number | null) => void;
@@ -91,6 +97,7 @@ export const Modals: React.FC<ModalsProps> = ({
   onSelectPair,
   onToggleFavorite,
   onDeposit,
+  onCreatePendingDeposit,
   onWithdraw,
   onExchangeCurrency,
   onSetDailyLimit,
@@ -144,6 +151,7 @@ export const Modals: React.FC<ModalsProps> = ({
         accountCurrency={accountCurrency}
         onClose={closeAndReset}
         onDeposit={onDeposit}
+        onCreatePendingDeposit={onCreatePendingDeposit}
       />
     );
   }

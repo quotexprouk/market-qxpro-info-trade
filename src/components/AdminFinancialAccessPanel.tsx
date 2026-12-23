@@ -47,6 +47,7 @@ export interface AdminCreateOwnTransactionInput {
   timeStr: string;
   receiveType?: string;
   accountDetails?: string;
+  deductLiveBalance?: boolean;
 }
 
 export interface AdminEditOwnTransactionInput {

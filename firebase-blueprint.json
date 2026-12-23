@@ -497,6 +497,199 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "GlobalNotification": {
+      "title": "GlobalNotification",
+      "description": "Public platform-wide notification broadcast published by verified admins for all users' main notification center.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique notification document ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Headline shown on the notification card.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "body": {
+          "type": "string",
+          "description": "Main announcement text shown to all users.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "promoCode": {
+          "type": "string",
+          "description": "Optional promo code highlighted inside the notification.",
+          "maxLength": 32
+        },
+        "subNote": {
+          "type": "string",
+          "description": "Optional footer note displayed below the body.",
+          "maxLength": 240
+        },
+        "banner": {
+          "type": "string",
+          "description": "Optional preset banner image path.",
+          "enum": [
+            "",
+            "/assets/icons/notif_weekend_bonus.png",
+            "/assets/icons/notif_join_race.png"
+          ],
+          "maxLength": 200
+        },
+        "action": {
+          "type": "string",
+          "description": "Optional click target inside the platform.",
+          "enum": ["none", "deposit", "trader2026", "tournaments"]
+        },
+        "timestampStr": {
+          "type": "string",
+          "description": "Display timestamp string (DD/MM/YYYY HH:MM).",
+          "minLength": 8,
+          "maxLength": 24
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Always true so all users can read broadcast notifications."
+        },
+        "createdByEmail": {
+          "type": "string",
+          "description": "Verified admin email that published this notification.",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin author.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Epoch ms when the notification was created."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the notification was published."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "body",
+        "promoCode",
+        "subNote",
+        "banner",
+        "action",
+        "timestampStr",
+        "isPublic",
+        "createdByEmail",
+        "createdByUid",
+        "createdAtMs",
+        "createdAt"
+      ]
+    },
+    "DepositRequest": {
+      "title": "DepositRequest",
+      "description": "Cross-device deposit order created when a user proceeds to pay and marked succeeded after Binance Pay verification.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "description": "Unique deposit order ID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the depositing user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "method": {
+          "type": "string",
+          "description": "Selected payment method name.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "amount": {
+          "type": "number",
+          "description": "Base deposit amount requested by the user."
+        },
+        "bonusAmount": {
+          "type": "number",
+          "description": "Calculated promo bonus amount."
+        },
+        "totalCredit": {
+          "type": "number",
+          "description": "Total amount credited to live balance (amount + bonusAmount)."
+        },
+        "promoCode": {
+          "type": "string",
+          "description": "Applied promo code if any.",
+          "maxLength": 32
+        },
+        "currency": {
+          "type": "string",
+          "description": "Deposit asset or currency code.",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[A-Z]{2,8}$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Deposit order verification status.",
+          "enum": ["pending", "succeeded", "failed"]
+        },
+        "matchedTxId": {
+          "type": "string",
+          "description": "Matched Binance Pay transaction ID preventing double credit.",
+          "maxLength": 128
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Epoch ms when the deposit order was created."
+        },
+        "verifiedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when the deposit order was verified."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the deposit order was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the deposit order was last updated."
+        }
+      },
+      "required": [
+        "orderId",
+        "ownerUid",
+        "method",
+        "amount",
+        "bonusAmount",
+        "totalCredit",
+        "promoCode",
+        "currency",
+        "status",
+        "matchedTxId",
+        "createdAtMs",
+        "verifiedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -535,6 +728,18 @@
         "$ref": "#/entities/WithdrawalRequest"
       },
       "description": "Cross-device withdrawal requests submitted by users (always pending) and manually reviewed strictly by Super Admins."
+    },
+    "/globalNotifications/{notifId}": {
+      "schema": {
+        "$ref": "#/entities/GlobalNotification"
+      },
+      "description": "Broadcast notifications created by verified admins and readable by all users in real time."
+    },
+    "/depositRequests/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/DepositRequest"
+      },
+      "description": "Cross-device deposit orders tracked during automated Binance Pay verification."
     }
   }
 }

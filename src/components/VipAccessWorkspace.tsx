@@ -2,9 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
+  ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
+  ArrowUpFromLine,
   Ban,
+  Bell,
   Check,
   ChevronDown,
   ChevronUp,
@@ -21,6 +24,7 @@ import {
   LogOut,
   Mail,
   MessageSquarePlus,
+  Percent,
   Power,
   RefreshCw,
   Search,
@@ -29,6 +33,7 @@ import {
   ShieldCheck,
   Sliders,
   Trash2,
+  Trophy,
   Unlock,
   UserCheck,
   UserPlus,
@@ -37,6 +42,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AccountMode,
   CurrencyCode,
   ManagedUserRecord,
   UserLockState,
@@ -45,10 +51,14 @@ import {
 import { getCurrencyConfig } from '../data/currencies';
 import {
   CloudWithdrawalRequest,
+  GlobalNotificationAction,
+  GlobalNotificationRecord,
+  SuperAdminEditWithdrawalInput,
   VipAdminRecord,
   WithdrawalRequestStatus,
 } from '../firebase';
-import { FinancialControlOverlay } from './FinancialControlWorkspace';
+import { WithdrawalServiceOverlay } from './WithdrawalServiceWorkspace';
+import { FinancialAccessOverlay } from './FinancialAccessWorkspace';
 import {
   AdminCreateOwnTransactionInput,
   AdminEditOwnTransactionInput,
@@ -167,30 +177,6 @@ export function clearTrustedVipDevice(): void {
   }
 }
 
-const VIP_LANG_STORAGE_KEY = 'qx_vip_workspace_lang_v1';
-
-function useVipAccessLang(): ['en' | 'bn', (next: 'en' | 'bn') => void] {
-  const [lang, setLangState] = useState<'en' | 'bn'>(() => {
-    try {
-      const saved = localStorage.getItem(VIP_LANG_STORAGE_KEY);
-      if (saved === 'bn' || saved === 'en') return saved;
-    } catch {
-      // Ignore storage error
-    }
-    return 'en';
-  });
-
-  const setLang = (next: 'en' | 'bn') => {
-    setLangState(next);
-    try {
-      localStorage.setItem(VIP_LANG_STORAGE_KEY, next);
-    } catch {
-      // Ignore storage error
-    }
-  };
-
-  return [lang, setLang];
-}
 
 function formatCountdownMs(msRemaining: number): string {
   const totalSec = Math.max(0, Math.ceil(msRemaining / 1000));
@@ -1442,6 +1428,10 @@ interface VipAccessPageProps {
     nextStatus: WithdrawalRequestStatus,
     options?: { adminNote?: string; refundLiveBalance?: boolean }
   ) => Promise<{ ok: boolean; message: string }>;
+  onEditWithdrawal?: (
+    input: SuperAdminEditWithdrawalInput
+  ) => Promise<{ ok: boolean; message: string }>;
+  accountMode?: AccountMode;
   ownLiveBalance?: number;
   ownTransactions?: FinancialTransactionRecord[];
   onCreateOwnTransaction?: (input: AdminCreateOwnTransactionInput) => {
@@ -1457,6 +1447,24 @@ interface VipAccessPageProps {
     ok: boolean;
     message: string;
   };
+  onDeleteOwnTransaction?: (tx: FinancialTransactionRecord) => {
+    ok: boolean;
+    message: string;
+  };
+  onSaveLiveBalance?: (nextBalance: number) => void;
+  onSwitchToLive?: () => void;
+  onOpenMyAccount?: () => void;
+  globalNotifications?: GlobalNotificationRecord[];
+  notifRulesPending?: boolean;
+  onPublishGlobalNotification?: (input: {
+    title: string;
+    body: string;
+    promoCode?: string;
+    subNote?: string;
+    banner?: string;
+    action?: GlobalNotificationAction;
+  }) => Promise<{ ok: boolean; message: string }>;
+  onDeleteGlobalNotification?: (notifId: string) => Promise<{ ok: boolean; message: string }>;
   onBackToTrade: () => void;
 }
 
@@ -1486,15 +1494,24 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   withdrawalRequests = [],
   withdrawalRulesPending = false,
   onReviewWithdrawal,
+  onEditWithdrawal,
+  accountMode = 'live',
   ownLiveBalance = 0,
   ownTransactions = [],
   onCreateOwnTransaction,
   onReviewOwnTransaction,
   onEditOwnTransaction,
+  onDeleteOwnTransaction,
+  onSaveLiveBalance,
+  onSwitchToLive,
+  onOpenMyAccount,
+  globalNotifications = [],
+  notifRulesPending = false,
+  onPublishGlobalNotification,
+  onDeleteGlobalNotification,
   onBackToTrade,
 }) => {
-  const [lang, setLang] = useVipAccessLang();
-  const isBn = lang === 'bn';
+  const isBn = false;
   const [demoLicenses, setDemoLicenses] = useState<DemoIndicatorLicense[]>(() =>
     loadDemoIndicatorLicenses()
   );
@@ -1503,9 +1520,24 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   const [lastGeneratedKey, setLastGeneratedKey] = useState<string | null>(null);
   const [copiedDemoKey, setCopiedDemoKey] = useState<string | null>(null);
   const [usersPageOpen, setUsersPageOpen] = useState(false);
-  const [financialControlOpen, setFinancialControlOpen] = useState(false);
+  const [withdrawalServiceOpen, setWithdrawalServiceOpen] = useState(false);
+  const [financialAccessOpen, setFinancialAccessOpen] = useState(false);
+  const [adminPermPageOpen, setAdminPermPageOpen] = useState(false);
+  const [notifPageOpen, setNotifPageOpen] = useState(false);
+  const [licensePageOpen, setLicensePageOpen] = useState(false);
   const [expandedUserIds, setExpandedUserIds] = useState<Record<string, boolean>>({});
   const [highlightedUserId, setHighlightedUserId] = useState<string | null>(null);
+
+  // Global Notifications Broadcast composer states
+  const [gnTitle, setGnTitle] = useState('');
+  const [gnBody, setGnBody] = useState('');
+  const [gnPromoCode, setGnPromoCode] = useState('');
+  const [gnSubNote, setGnSubNote] = useState('');
+  const [gnBanner, setGnBanner] = useState('');
+  const [gnAction, setGnAction] = useState<GlobalNotificationAction>('none');
+  const [gnSaving, setGnSaving] = useState(false);
+  const [gnDeletingId, setGnDeletingId] = useState<string | null>(null);
+  const [gnFeedback, setGnFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   // All Active Users email search & filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -1515,15 +1547,18 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   const [controlModal, setControlModal] = useState<ActiveControlModal>(null);
 
   useEffect(() => {
-    if (!usersPageOpen) return;
+    if (!usersPageOpen && !adminPermPageOpen && !notifPageOpen && !licensePageOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !controlModal) {
-        setUsersPageOpen(false);
+        if (notifPageOpen) setNotifPageOpen(false);
+        else if (adminPermPageOpen) setAdminPermPageOpen(false);
+        else if (licensePageOpen) setLicensePageOpen(false);
+        else if (usersPageOpen) setUsersPageOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [usersPageOpen, controlModal]);
+  }, [usersPageOpen, adminPermPageOpen, notifPageOpen, licensePageOpen, controlModal]);
 
   // Control Modal 1: Reminder / Update Message states
   const [msgTitle, setMsgTitle] = useState('Important Platform Update');
@@ -1597,6 +1632,55 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
       setAdminPermFeedback(res);
     } finally {
       setAdminRemovingEmail(null);
+    }
+  };
+
+  const handlePublishGlobalNotifSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onPublishGlobalNotification || gnSaving) return;
+    const cleanTitle = gnTitle.trim();
+    const cleanBody = gnBody.trim();
+    if (!cleanTitle || !cleanBody) {
+      setGnFeedback({
+        ok: false,
+        msg: isBn ? 'টাইটেল এবং মেসেজ লিখুন।' : 'Please enter both a title and a message.',
+      });
+      return;
+    }
+    setGnSaving(true);
+    setGnFeedback(null);
+    try {
+      const res = await onPublishGlobalNotification({
+        title: cleanTitle,
+        body: cleanBody,
+        promoCode: gnPromoCode.trim(),
+        subNote: gnSubNote.trim(),
+        banner: gnBanner,
+        action: gnAction,
+      });
+      setGnFeedback({ ok: res.ok, msg: res.message });
+      if (res.ok) {
+        setGnTitle('');
+        setGnBody('');
+        setGnPromoCode('');
+        setGnSubNote('');
+        setGnBanner('');
+        setGnAction('none');
+      }
+    } finally {
+      setGnSaving(false);
+    }
+  };
+
+  const handleDeleteGlobalNotif = async (notifId: string) => {
+    if (!onDeleteGlobalNotification || gnDeletingId) return;
+    setGnDeletingId(notifId);
+    setGnFeedback(null);
+    try {
+      const res = await onDeleteGlobalNotification(notifId);
+      setGnFeedback({ ok: res.ok, msg: res.message });
+    } finally {
+      setGnDeletingId(null);
     }
   };
 
@@ -1903,394 +1987,424 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   const currencyCfg = getCurrencyConfig(accountCurrency);
 
   return (
-    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
-      <div className="max-w-[1320px] mx-auto flex flex-col gap-5">
-        {/* Top Corner Brand + VIP Access Identity Header (Matching VIP Members & VIP Indicators) */}
-        <div className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-4 sm:px-6 sm:py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3.5">
-            <div className="flex items-center gap-2.5">
-              <img
-                src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
-                alt="QUOTEX PRO Logo"
-                className="w-[30px] h-[30px] object-contain shrink-0 theme-invert-icon"
-              />
-              <span className="text-[19px] font-extrabold tracking-[0.05em] text-white leading-none">
-                QUOTEX PRO
-              </span>
-            </div>
-
-            <span className="h-5 w-[1px] bg-[#323A52] hidden sm:inline-block" />
-
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-[#211836] border border-[#6E34BC]">
-              <img
-                src="/assets/icons/icon_live_vip.png"
-                alt="VIP Access Badge"
-                className="w-[17px] h-[17px] object-contain shrink-0"
-              />
-              <span className="text-[11.5px] font-extrabold tracking-[0.05em] text-[#D8B8FF] uppercase">
-                {isBn ? 'ভিআইপি এক্সেস' : 'VIP ACCESS'}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 sm:gap-3.5">
-            <div className="flex items-center gap-3 bg-[#181C29] border border-[#2B3246] rounded-[6px] px-3.5 py-2">
-              {profile.avatarUrl ? (
-                <img
-                  src={profile.avatarUrl}
-                  alt="Profile Avatar"
-                  className="w-[36px] h-[36px] rounded-full object-cover border border-[#3E4661] shrink-0"
-                />
-              ) : (
-                <img
-                  src="/assets/icons/acc_avatar.png"
-                  alt="Avatar"
-                  className="w-[32px] h-[34px] object-contain shrink-0"
-                />
-              )}
-              <div className="leading-tight min-w-0">
-                <div className="text-[13px] font-bold text-white truncate">{accountEmail}</div>
-                <div className="mt-1">
-                  <span className="inline-block px-1.5 py-[2px] rounded-[3px] bg-[#262C3E] text-[10.5px] font-mono-num font-bold text-[#9BA3BC]">
-                    UID: {accountId}
+    <div className="flex-1 min-h-0 bg-[#1C1F2D] overflow-y-auto dark-scroll overscroll-contain px-3.5 py-4 sm:p-6 select-none">
+      <div className="max-w-[1320px] mx-auto flex flex-col gap-4 sm:gap-5 pb-6">
+        {/* TOP SECTION: Broker Website Admin Control (VERIFIED ADMIN) + 6 Clickable Box Buttons */}
+        <section className="bg-[#212636] border border-[#2E354B] rounded-[10px] p-4 sm:p-6 flex flex-col gap-4 sm:gap-5 shadow-[0_10px_30px_rgba(0,0,0,0.28)]">
+          {/* Header Row */}
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5 pb-4 border-b border-[#2C3348]">
+            <div className="flex flex-col gap-2 min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex items-center gap-2 shrink-0">
+                  <img
+                    src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
+                    alt="QUOTEX PRO Logo"
+                    className="w-[24px] h-[24px] object-contain shrink-0 theme-invert-icon"
+                  />
+                  <span className="text-[15px] sm:text-[16px] font-extrabold tracking-[0.04em] text-white leading-none">
+                    QUOTEX PRO
                   </span>
                 </div>
-              </div>
-            </div>
-
-            {onOpenVipMembers && (
-              <button
-                type="button"
-                onClick={onOpenVipMembers}
-                className="h-[38px] px-3.5 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[12.5px] font-extrabold inline-flex items-center gap-2 cursor-pointer transition-colors shrink-0 shadow-[0_0_12px_rgba(15,175,89,0.22)]"
-              >
-                <img
-                  src="/assets/icons/icon_live_vip.png"
-                  alt="VIP Members"
-                  className="w-[15px] h-[15px] object-contain shrink-0"
-                />
-                <span>{isBn ? 'ভিআইপি মেম্বারস' : 'VIP Members'}</span>
-              </button>
-            )}
-
-            {!isCloudAdminConnected && onConnectCloudAdmin && (
-              <button
-                type="button"
-                disabled={connectingCloud}
-                onClick={() => void handleCloudConnectClick()}
-                className="h-[38px] px-3.5 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] disabled:opacity-60 text-white text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
-              >
-                <Cloud className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {connectingCloud
-                    ? isBn
-                      ? 'যুক্ত হচ্ছে...'
-                      : 'Connecting...'
-                    : isBn
-                    ? 'Google অ্যাডমিন কানেক্ট'
-                    : 'Connect Google Admin'}
+                <span className="h-4 w-[1px] bg-[#323A52] hidden sm:inline-block" />
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-[#162721] border border-[#0FAF59]/60 text-[#2CE07F] text-[10.5px] font-extrabold uppercase tracking-[0.04em] shadow-[0_0_12px_rgba(15,175,89,0.16)]">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>VERIFIED ADMIN</span>
                 </span>
-              </button>
-            )}
-
-            {cloudAuthEmail && onSwitchGoogleAccount && (
-              <button
-                type="button"
-                onClick={() => void onSwitchGoogleAccount()}
-                title={cloudAuthEmail}
-                className="h-[38px] px-3 rounded-[6px] bg-[#211836] hover:bg-[#2C2047] border border-[#6E34BC]/70 text-[#D8B8FF] text-[11.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
-              >
-                <LogOut className="w-3.5 h-3.5 shrink-0" />
-                <span>{isBn ? 'জিমেইল পরিবর্তন' : 'Switch Gmail'}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onBackToTrade}
-              className="h-[38px] px-3.5 rounded-[6px] bg-[#2B3040] hover:bg-[#363E54] text-white text-[12.5px] font-bold inline-flex items-center gap-2 cursor-pointer transition-colors shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>{isBn ? 'ট্রেড টার্মিনাল' : 'Trade Terminal'}</span>
-            </button>
-
-            <div
-              className="inline-flex items-center p-[2px] rounded-[6px] bg-[#181C29] border border-[#2B3246] shrink-0"
-              role="group"
-              aria-label="Language Switcher"
-            >
-              <button
-                type="button"
-                onClick={() => setLang('en')}
-                className={`h-[30px] px-2.5 rounded-[4px] text-[11px] font-extrabold tracking-[0.03em] cursor-pointer transition-colors ${
-                  lang === 'en' ? 'bg-[#0095FF] text-white' : 'text-[#8E96B0] hover:text-white'
-                }`}
-              >
-                English
-              </button>
-              <button
-                type="button"
-                onClick={() => setLang('bn')}
-                className={`h-[30px] px-2.5 rounded-[4px] text-[11px] font-extrabold cursor-pointer transition-colors ${
-                  lang === 'bn' ? 'bg-[#0095FF] text-white' : 'text-[#8E96B0] hover:text-white'
-                }`}
-              >
-                বাংলা
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Demo Indicator License Generator (15m / 30m / 1h / 2h / 3h / 6h / 9h / 12h) */}
-        <div className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-5 sm:p-6 flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#2C3348]">
-            <div className="flex items-center gap-2.5">
-              <div className="w-[36px] h-[36px] rounded-[7px] bg-[#0095FF]/15 border border-[#0095FF]/40 flex items-center justify-center shrink-0">
-                <KeyRound className="w-4 h-4 text-[#4DB8FF]" />
               </div>
-              <div>
-                <h2 className="text-[15px] font-extrabold text-white">
-                  {isBn
-                    ? 'ডেমো ইন্ডিকেটর লাইসেন্স জেনারেটর'
-                    : 'Demo Indicator License Generator'}
-                </h2>
-                <p className="text-[11.5px] text-[#8E96B0] mt-0.5">
-                  {isBn
-                    ? 'প্র্যাকটিসের জন্য লিমিটেড টাইম লাইসেন্স তৈরি করুন। সময় শেষ হলে অটোমেটিক্যালি এক্সপায়ার ও অফ হয়ে যাবে।'
-                    : 'Generate timed practice licenses for VIP Indicators. They auto-expire and turn off when time ends.'}
+
+              <div className="min-w-0">
+                <h1 className="text-[17px] sm:text-[19px] font-extrabold text-white leading-snug">
+                  Broker Website Admin Control
+                </h1>
+                <p className="text-[12px] text-[#8E96B0] mt-0.5 leading-relaxed">
+                  Open any admin workspace directly from the 6 control panels below.
                 </p>
               </div>
             </div>
-            <span className="px-2.5 py-1 rounded-[5px] bg-[#181C29] border border-[#2E354B] text-[11px] font-bold text-[#9BA3BC] tabular-nums">
-              {demoLicenses.length} {isBn ? 'টি লাইসেন্স' : 'licenses'}
-            </span>
-          </div>
 
-          <div className="flex flex-wrap gap-2">
-            {DEMO_LICENSE_DURATION_OPTIONS.map((opt) => {
-              const active = genDuration === opt.key;
-              return (
+            {!isCloudAdminConnected && onConnectCloudAdmin && (
+              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
                 <button
-                  key={opt.key}
                   type="button"
-                  onClick={() => setGenDuration(opt.key)}
-                  className={`h-[34px] px-3 rounded-[5px] text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
-                    active
-                      ? 'bg-[#0095FF] border-[#3DB1FF] text-white'
-                      : 'bg-[#181C29] border-[#2C3348] text-[#B6BED4] hover:border-[#424B68] hover:text-white'
-                  }`}
+                  disabled={connectingCloud}
+                  onClick={() => void handleCloudConnectClick()}
+                  className="h-[36px] px-3.5 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] disabled:opacity-60 text-white text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
                 >
-                  {isBn ? opt.labelBn : opt.labelEn}
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                  <span>{connectingCloud ? 'Connecting...' : 'Connect Google Admin'}</span>
                 </button>
-              );
-            })}
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <input
-              type="text"
-              value={genNote}
-              onChange={(e) => setGenNote(e.target.value)}
-              placeholder={
-                isBn
-                  ? 'ঐচ্ছিক নোট (যেমন: মেম্বারের নাম বা আইডি)'
-                  : 'Optional note (e.g. member name or ID)'
-              }
-              className="flex-1 h-[38px] px-3 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] text-white placeholder-[#565E78] focus:outline-none"
-            />
+          {/* 6 Interactive Box Buttons Grid (Balanced 1 / 2 / 3 columns across mobile -> tablet -> Windows) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-3.5">
+            {/* BOX 1: ADMIN EMAIL + Right-side Switch Gmail */}
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => {
+                if (onSwitchGoogleAccount && cloudAuthEmail) {
+                  void onSwitchGoogleAccount();
+                } else if (onConnectCloudAdmin) {
+                  void handleCloudConnectClick();
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  if (onSwitchGoogleAccount && cloudAuthEmail) {
+                    void onSwitchGoogleAccount();
+                  } else if (onConnectCloudAdmin) {
+                    void handleCloudConnectClick();
+                  }
+                }
+              }}
+              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0FAF59]/60 flex items-center justify-between gap-3 cursor-pointer transition-all"
+            >
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/45 flex items-center justify-center shrink-0">
+                  <Mail className="w-[18px] h-[18px] text-[#2CE07F]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10.5px] font-extrabold text-[#8E96B0] uppercase tracking-[0.04em]">
+                    {isBn ? 'অ্যাডমিন ইমেইল' : 'ADMIN EMAIL'}
+                  </div>
+                  <div className="text-[13px] font-bold text-[#2CE07F] truncate mt-0.5">
+                    {cloudAuthEmail || session.email}
+                  </div>
+                </div>
+              </div>
+
+              {cloudAuthEmail && onSwitchGoogleAccount ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onSwitchGoogleAccount();
+                  }}
+                  title={cloudAuthEmail}
+                  className="h-[32px] px-2.5 rounded-[6px] bg-[#211836] hover:bg-[#2C2047] border border-[#6E34BC]/75 text-[#D8B8FF] text-[10.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+                >
+                  <LogOut className="w-3 h-3 shrink-0" />
+                  <span>{isBn ? 'সুইচ জিমেইল' : 'Switch Gmail'}</span>
+                </button>
+              ) : onConnectCloudAdmin ? (
+                <button
+                  type="button"
+                  disabled={connectingCloud}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleCloudConnectClick();
+                  }}
+                  className="h-[32px] px-2.5 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] disabled:opacity-60 text-white text-[10.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+                >
+                  <Cloud className="w-3 h-3 shrink-0" />
+                  <span>{isBn ? 'কানেক্ট' : 'Connect'}</span>
+                </button>
+              ) : null}
+            </div>
+
+            {/* BOX 2: LEADERBOARD CONTROL (formerly VIP MEMBERS) */}
             <button
               type="button"
-              onClick={() => {
-                const created = createDemoIndicatorLicense(genDuration, genNote);
-                setDemoLicenses(loadDemoIndicatorLicenses());
-                setLastGeneratedKey(created.key);
-                setGenNote('');
-              }}
-              className="h-[38px] px-5 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.99] text-white text-[12.5px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-all shrink-0"
+              onClick={() => onOpenVipMembers?.()}
+              disabled={!onOpenVipMembers}
+              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] disabled:opacity-60 border border-[#2C3348] hover:border-[#0FAF59]/60 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
             >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>{isBn ? 'লাইসেন্স জেনারেট করুন' : 'Generate License'}</span>
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/45 flex items-center justify-center shrink-0">
+                  <Trophy className="w-[18px] h-[18px] text-[#2CE07F]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                    LEADERBOARD CONTROL
+                  </div>
+                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                    My &amp; user leaderboard manager
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#2CE07F] group-hover:translate-x-0.5 transition-all shrink-0" />
+            </button>
+
+            {/* BOX 3: TRADE TERMINAL */}
+            <button
+              type="button"
+              onClick={onBackToTrade}
+              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0095FF]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#16263A] border border-[#0095FF]/45 flex items-center justify-center shrink-0">
+                  <ArrowLeft className="w-[18px] h-[18px] text-[#4DB8FF]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                    {isBn ? 'ট্রেড টার্মিনাল' : 'TRADE TERMINAL'}
+                  </div>
+                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                    {isBn ? 'লাইভ ট্রেডিং চার্টে ফিরে যান' : 'Return to live trading chart'}
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#4DB8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+            </button>
+
+            {/* BOX 4: ADMIN PERMISSION (Opens Dedicated Sub-Admin Tab/Page) */}
+            <button
+              type="button"
+              onClick={() => setAdminPermPageOpen(true)}
+              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#8F4DFF]/75 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#211836] border border-[#6E34BC]/70 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-[18px] h-[18px] text-[#D8B8FF]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                      {isBn ? 'অ্যাডমিন পারমিশন' : 'ADMIN PERMISSION'}
+                    </span>
+                  </div>
+                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                    {isSuperAdmin
+                      ? `${vipAdminsList.length} ${isBn ? 'সাব-অ্যাডমিন' : 'sub-admins'}`
+                      : isBn
+                      ? 'সাব-অ্যাডমিন স্ট্যাটাস দেখুন'
+                      : 'View sub-admin access'}
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#D8B8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+            </button>
+
+            {/* BOX 5: NOTIFICATION (NEW — Broadcast Update to All Users) */}
+            <button
+              type="button"
+              onClick={() => setNotifPageOpen(true)}
+              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F5A623]/75 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2B2214] border border-[#F5A623]/55 flex items-center justify-center shrink-0">
+                  <Bell className="w-[18px] h-[18px] text-[#FFC470]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                    {isBn ? 'নোটিফিকেশন' : 'NOTIFICATION'}
+                  </div>
+                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                    {globalNotifications.length}{' '}
+                    {isBn ? 'টি আপডেট পাঠানো হয়েছে' : 'published updates'}
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
+            </button>
+
+            {/* BOX 6: GENERATE LICENSE (Opens Dedicated License Generator Tab/Page) */}
+            <button
+              type="button"
+              onClick={() => setLicensePageOpen(true)}
+              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0095FF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#14253B] border border-[#0095FF]/50 flex items-center justify-center shrink-0">
+                  <KeyRound className="w-[18px] h-[18px] text-[#4DB8FF]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                    {isBn ? 'লাইসেন্স জেনারেট' : 'GENERATE LICENSE'}
+                  </div>
+                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                    {demoLicenses.length} {isBn ? 'টি লাইসেন্স সেভ আছে' : 'saved licenses'}
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#4DB8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
             </button>
           </div>
 
-          {lastGeneratedKey && (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-[6px] bg-[#0FAF59]/12 border border-[#0FAF59]/40">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-[11px] font-bold text-[#2CE07F]">
-                  {isBn ? 'নতুন তৈরি:' : 'Generated:'}
-                </span>
-                <span className="font-mono-num text-[13.5px] font-extrabold text-white tracking-[0.04em]">
-                  {lastGeneratedKey}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  try {
-                    void navigator.clipboard.writeText(lastGeneratedKey);
-                  } catch {
-                    // Ignore clipboard error
-                  }
-                  setCopiedDemoKey(lastGeneratedKey);
-                  window.setTimeout(() => setCopiedDemoKey(null), 1800);
-                }}
-                className="h-[30px] px-3 rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {copiedDemoKey === lastGeneratedKey ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>{isBn ? 'কপি হয়েছে' : 'Copied'}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>{isBn ? 'কপি' : 'Copy'}</span>
-                  </>
-                )}
-              </button>
+          {/* Compact Session Metadata Strip */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 border-t border-[#2C3348] text-[11px] text-[#8E96B0]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-bold uppercase text-[#6B7490]">
+                {isBn ? 'লাইসেন্স:' : 'License:'}
+              </span>
+              <span className="font-mono-num font-bold text-[#C89BFF] truncate">
+                {session.licenseKey}
+              </span>
             </div>
-          )}
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold uppercase text-[#6B7490]">UID:</span>
+              <span className="font-mono-num font-bold text-white">{accountId}</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold uppercase text-[#6B7490]">
+                {isBn ? 'কারেন্সি:' : 'Currency:'}
+              </span>
+              <span className="font-bold text-white">
+                {accountCurrency} ({currencyCfg.symbol})
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 ml-auto min-w-0">
+              <span className="truncate font-medium text-[#9BA3BC]">{accountEmail}</span>
+            </div>
+          </div>
+        </section>
 
-          {demoLicenses.length > 0 && (
-            <div className="flex flex-col gap-1.5 max-h-[210px] overflow-y-auto dark-scroll pr-1">
-              {demoLicenses.map((lic) => {
-                const isExpired = lic.expiresAtMs !== null && utcNowMs >= lic.expiresAtMs;
-                const isActive = lic.expiresAtMs !== null && !isExpired;
-                const remaining = isActive ? lic.expiresAtMs! - utcNowMs : 0;
-                return (
-                  <div
-                    key={lic.key}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[5px] bg-[#181C29] border border-[#2C3348]"
-                  >
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="font-mono-num text-[12px] font-extrabold text-white tracking-[0.04em]">
-                        {lic.key}
+        {/* SECTION 2 (SUPER ADMIN ONLY): FINANCIAL CONTROL — Matching Broker Control Style */}
+        {isSuperAdmin && (() => {
+          const pendingWithdrawCount = withdrawalRequests.filter((r) => r.status === 'pending').length;
+          const succeededWithdrawCount = withdrawalRequests.filter((r) => r.status === 'succeeded').length;
+          const failedWithdrawCount = withdrawalRequests.filter((r) => r.status === 'failed').length;
+          return (
+            <section className="bg-[#212636] border border-[#2E354B] rounded-[10px] p-4 sm:p-6 flex flex-col gap-4 sm:gap-5 shadow-[0_10px_30px_rgba(0,0,0,0.28)]">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5 pb-4 border-b border-[#2C3348]">
+                <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+                  <div className="w-[46px] h-[46px] rounded-[9px] bg-[#132920] border border-[#0FAF59]/60 flex items-center justify-center shrink-0">
+                    <Landmark className="w-5 h-5 text-[#2CE07F]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-[17px] sm:text-[18px] font-extrabold text-white leading-snug">
+                        Financial Control
+                      </h2>
+                      <span className="px-2 py-[2px] rounded-[4px] bg-[#8F4DFF]/20 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10px] font-extrabold uppercase">
+                        Super Admin Only
                       </span>
-                      <span className="px-1.5 py-[1px] rounded bg-[#262C3E] text-[10px] font-bold text-[#9BA3BC]">
-                        {lic.durationLabel}
-                      </span>
-                      {lic.note && (
-                        <span className="text-[11px] text-[#8E96B0] truncate max-w-[160px]">
-                          {lic.note}
+                      {pendingWithdrawCount > 0 && (
+                        <span className="px-2 py-[2px] rounded-[4px] bg-[#F5A623]/20 border border-[#F5A623]/55 text-[#FFC470] text-[10px] font-extrabold">
+                          {pendingWithdrawCount} PENDING
                         </span>
                       )}
                     </div>
+                    <p className="text-[12px] text-[#8E96B0] mt-0.5 leading-relaxed">
+                      Manage financial services directly from the control boxes below.
+                    </p>
+                  </div>
+                </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span
-                        className={`px-2 py-[2px] rounded text-[10px] font-extrabold tabular-nums ${
-                          isExpired
-                            ? 'bg-[#EC5543]/15 text-[#FF8C82]'
-                            : isActive
-                            ? 'bg-[#0FAF59]/15 text-[#2CE07F]'
-                            : 'bg-[#0095FF]/15 text-[#4DB8FF]'
-                        }`}
-                      >
-                        {isExpired
-                          ? isBn
-                            ? 'এক্সপায়ার্ড'
-                            : 'Expired'
-                          : isActive
-                          ? `${formatRemainingDuration(remaining)}`
-                          : isBn
-                          ? 'রেডি'
-                          : 'Ready'}
-                      </span>
-
-                      <button
-                        type="button"
-                        title="Copy"
-                        onClick={() => {
-                          try {
-                            void navigator.clipboard.writeText(lic.key);
-                          } catch {
-                            // Ignore clipboard error
-                          }
-                          setCopiedDemoKey(lic.key);
-                          window.setTimeout(() => setCopiedDemoKey(null), 1500);
-                        }}
-                        className="p-1.5 rounded bg-[#262C3E] hover:bg-[#333B52] text-[#B6BED4] hover:text-white cursor-pointer"
-                      >
-                        {copiedDemoKey === lic.key ? (
-                          <Check className="w-3.5 h-3.5 text-[#2CE07F]" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        title="Revoke"
-                        onClick={() => {
-                          const nextList = deleteDemoIndicatorLicense(lic.key);
-                          setDemoLicenses(nextList);
-                          if (lastGeneratedKey === lic.key) setLastGeneratedKey(null);
-                          onRevokeDemoLicense?.(lic.key);
-                        }}
-                        className="p-1.5 rounded bg-[#262C3E] hover:bg-[#EC5543] text-[#B6BED4] hover:text-white cursor-pointer transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                <div className="grid grid-cols-3 gap-2 text-center shrink-0">
+                  <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                    <div className="text-[9.5px] font-bold text-[#FFC470] uppercase">Pending</div>
+                    <div className="text-[13.5px] font-extrabold font-mono-num text-[#F5A623]">
+                      {pendingWithdrawCount}
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                  <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                    <div className="text-[9.5px] font-bold text-[#2CE07F] uppercase">Success</div>
+                    <div className="text-[13.5px] font-extrabold font-mono-num text-[#0FAF59]">
+                      {succeededWithdrawCount}
+                    </div>
+                  </div>
+                  <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                    <div className="text-[9.5px] font-bold text-[#FF8C82] uppercase">Failed</div>
+                    <div className="text-[13.5px] font-extrabold font-mono-num text-[#EC5543]">
+                      {failedWithdrawCount}
+                    </div>
+                  </div>
+                </div>
+              </div>
 
-        {/* Verified Broker Admin Control Session Summary */}
-        <div className="bg-[#212636] border border-[#2E354B] rounded-[8px] p-5 sm:p-6 flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#2C3348]">
-            <div>
-              <h2 className="text-[15px] font-extrabold text-white">
-                {isBn ? 'ব্রোকার ওয়েবসাইট অ্যাডমিন কন্ট্রোল' : 'Broker Website Admin Control'}
-              </h2>
-              <p className="text-[11.5px] text-[#8E96B0] mt-0.5">
-                {isBn
-                  ? 'এখান থেকে প্ল্যাটফর্মের সব অ্যাক্টিভ ইউজার ও ভিআইপি সিস্টেম নিয়ন্ত্রণ করা যাবে।'
-                  : 'Authorized administrator session for monitoring and controlling platform users.'}
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-[#211836] border border-[#6E34BC] text-[#D8B8FF] text-[10.5px] font-bold">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#2CE07F]" />
-              <span>{isBn ? 'ভেরিফায়েড অ্যাডমিন' : 'VERIFIED ADMIN'}</span>
-            </span>
-          </div>
+              {/* 4 Box Buttons Grid: Deposit Service, Withdrawal Service, Financial Access, Withdrawal Fee */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5">
+                {/* BOX 1: DEPOSIT SERVICE (Placeholder - no page opens yet) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    // Deposit Service is not yet attached — intentionally no action on click.
+                  }}
+                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#3B4462] flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#14253B] border border-[#0095FF]/45 flex items-center justify-center shrink-0">
+                      <ArrowDownToLine className="w-[18px] h-[18px] text-[#4DB8FF]" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                        DEPOSIT SERVICE
+                      </div>
+                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                        Deposit verification controls
+                      </div>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-[#6B7490] shrink-0" />
+                </button>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[12.5px]">
-            <div className="px-3.5 py-2.5 rounded-[6px] bg-[#181C29] border border-[#2B3246]">
-              <div className="text-[10.5px] font-bold text-[#8E96B0] uppercase">
-                {isBn ? 'অ্যাডমিন জিমেইল' : 'Admin Email'}
-              </div>
-              <div className="font-semibold text-[#2CE07F] truncate mt-0.5">{session.email}</div>
-            </div>
-            <div className="px-3.5 py-2.5 rounded-[6px] bg-[#181C29] border border-[#2B3246]">
-              <div className="text-[10.5px] font-bold text-[#8E96B0] uppercase">
-                {isBn ? 'অ্যাক্টিভ লাইসেন্স' : 'Active License'}
-              </div>
-              <div className="font-mono-num font-bold text-[#C89BFF] truncate mt-0.5">
-                {session.licenseKey}
-              </div>
-            </div>
-            <div className="px-3.5 py-2.5 rounded-[6px] bg-[#181C29] border border-[#2B3246]">
-              <div className="text-[10.5px] font-bold text-[#8E96B0] uppercase">
-                {isBn ? 'সেশন অ্যাকাউন্ট' : 'Session UID'}
-              </div>
-              <div className="font-mono-num font-bold text-white mt-0.5">{accountId}</div>
-            </div>
-            <div className="px-3.5 py-2.5 rounded-[6px] bg-[#181C29] border border-[#2B3246]">
-              <div className="text-[10.5px] font-bold text-[#8E96B0] uppercase">
-                {isBn ? 'প্ল্যাটফর্ম কারেন্সি' : 'Platform Currency'}
-              </div>
-              <div className="font-bold text-white mt-0.5">
-                {accountCurrency} ({currencyCfg.symbol})
-              </div>
-            </div>
-          </div>
-        </div>
+                {/* BOX 2: WITHDRAWAL SERVICE (Opens 6-box Withdrawal Service tab) */}
+                <button
+                  type="button"
+                  onClick={() => setWithdrawalServiceOpen(true)}
+                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0FAF59]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/55 flex items-center justify-center shrink-0">
+                      <ArrowUpFromLine className="w-[18px] h-[18px] text-[#2CE07F]" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                        WITHDRAWAL SERVICE
+                      </div>
+                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                        {pendingWithdrawCount} pending &bull; {withdrawalRequests.length} total
+                      </div>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#2CE07F] group-hover:translate-x-0.5 transition-all shrink-0" />
+                </button>
 
-        {/* Option Entry Card ONLY on VIP Access Main Page: ALL ACTIVE USER */}
+                {/* BOX 3: FINANCIAL ACCESS (Opens 4-box Financial Access workspace) */}
+                <button
+                  type="button"
+                  onClick={() => setFinancialAccessOpen(true)}
+                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#A36BFF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#211836] border border-[#A36BFF]/55 flex items-center justify-center shrink-0">
+                      <KeyRound className="w-[18px] h-[18px] text-[#D8B8FF]" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                        FINANCIAL ACCESS
+                      </div>
+                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                        {ownTransactions.length} records &bull; Balance &amp; history
+                      </div>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#D8B8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+                </button>
+
+                {/* BOX 4: WITHDRAWAL FEE (Placeholder - no page opens yet) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    // Withdrawal Fee is not yet attached — intentionally no action on click.
+                  }}
+                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#3B4462] flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2A2112] border border-[#F5A623]/45 flex items-center justify-center shrink-0">
+                      <Percent className="w-[18px] h-[18px] text-[#FFC470]" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                        WITHDRAWAL FEE
+                      </div>
+                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                        Withdrawal fee controls
+                      </div>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-[#6B7490] shrink-0" />
+                </button>
+              </div>
+            </section>
+          );
+        })()}
+
+        {/* Option Entry Card: ALL ACTIVE USER */}
         <div
           onClick={openUsersFullscreen}
           role="button"
@@ -2301,15 +2415,15 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
               openUsersFullscreen();
             }
           }}
-          className="group bg-[#212636] hover:bg-[#252B3D] border border-[#2E354B] hover:border-[#6E34BC] rounded-[8px] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5 cursor-pointer transition-all shadow-[0_8px_28px_rgba(0,0,0,0.25)]"
+          className="group bg-[#212636] hover:bg-[#252B3D] border border-[#2E354B] hover:border-[#6E34BC] rounded-[10px] p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-5 cursor-pointer transition-all shadow-[0_8px_28px_rgba(0,0,0,0.25)]"
         >
-          <div className="flex items-start sm:items-center gap-4">
-            <div className="w-[52px] h-[52px] rounded-[10px] bg-[#211836] border border-[#6E34BC] flex items-center justify-center shrink-0">
-              <Users className="w-6 h-6 text-[#D8B8FF]" />
+          <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0">
+            <div className="w-[48px] h-[48px] sm:w-[52px] sm:h-[52px] rounded-[10px] bg-[#211836] border border-[#6E34BC] flex items-center justify-center shrink-0">
+              <Users className="w-5 h-5 sm:w-6 sm:h-6 text-[#D8B8FF]" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[17px] font-extrabold text-white">
+                <h3 className="text-[16px] sm:text-[17px] font-extrabold text-white">
                   {isBn ? 'অল অ্যাক্টিভ ইউজার' : 'All Active User'}
                 </h3>
                 <span className="px-2 py-[2px] rounded-[4px] bg-[#0FAF59]/18 border border-[#0FAF59]/40 text-[#2CE07F] text-[10.5px] font-extrabold">
@@ -2319,7 +2433,7 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                   {totalUsersCount} {isBn ? 'মোট ইউজার' : 'TOTAL'}
                 </span>
               </div>
-              <p className="text-[12.5px] text-[#9BA3BC] mt-1">
+              <p className="text-[12px] sm:text-[12.5px] text-[#9BA3BC] mt-1 leading-relaxed">
                 {isBn
                   ? 'ক্লিক করলে ফুল-স্ক্রিন ইউজার লিস্ট ওপেন হবে — ইমেইল সার্চ, শর্ট ইনফো ও বিস্তারিত কন্ট্রোল দেখতে পারবেন।'
                   : 'Open full-screen All Active Users page with Email search, serial member list, expandable details, and 4+ admin controls.'}
@@ -2356,270 +2470,788 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
           </div>
         </div>
 
-        {/* SUPER ADMIN ONLY: Delegated Sub-Admin Permissions Manager */}
-        {isSuperAdmin && (
-          <div className="bg-[#212636] border border-[#6E34BC]/60 rounded-[8px] p-5 sm:p-6 flex flex-col gap-4 shadow-[0_8px_28px_rgba(0,0,0,0.25)]">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-start sm:items-center gap-3.5">
-                <div className="w-[46px] h-[46px] rounded-[10px] bg-[#211836] border border-[#8F4DFF] flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-5 h-5 text-[#D8B8FF]" />
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-[16px] font-extrabold text-white">
-                      {isBn ? 'অ্যাডমিন পারমিশন (Sub-Admin Gmail)' : 'Admin Permissions (Sub-Admin Access)'}
-                    </h3>
-                    <span className="px-2 py-[2px] rounded-[4px] bg-[#8F4DFF]/20 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10px] font-extrabold uppercase">
-                      {isBn ? 'শুধুমাত্র মেইন মালিক' : 'Super Admin Only'}
-                    </span>
-                  </div>
-                  <p className="text-[12px] text-[#9BA3BC] mt-1">
-                    {isBn
-                      ? 'এখানে যেসব Gmail অ্যাড করবেন, শুধুমাত্র তারাই ওই Gmail দিয়ে Google লগইন করে VIP ACCESS ও ইউজার কন্ট্রোল ব্যবহার করতে পারবে।'
-                      : 'Only the Gmail addresses added here can sign in with Google and access VIP ACCESS user controls from any device.'}
-                  </p>
-                </div>
-              </div>
-              <div className="px-3 py-1.5 rounded-[5px] bg-[#141824] border border-[#0FAF59]/45 text-[#2CE07F] text-[11px] font-bold">
-                {isBn ? 'সুপার অ্যাডমিন: ' : 'Super Admin: '}
-                <span className="font-mono-num">{cloudAuthEmail || superAdminEmail}</span>
-              </div>
-            </div>
-
-            <form
-              onSubmit={handleAddAdminSubmit}
-              className="grid grid-cols-1 md:grid-cols-[1.4fr_1fr_auto] gap-2.5"
-            >
-              <input
-                type="email"
-                required
-                value={adminEmailInput}
-                onChange={(e) => {
-                  setAdminEmailInput(e.target.value);
-                  setAdminPermFeedback(null);
-                }}
-                placeholder={isBn ? 'নতুন অ্যাডমিনের Gmail লিখুন (যেমন: helper@gmail.com)' : 'Enter Gmail address (e.g. helper@gmail.com)'}
-                className="h-[40px] px-3 rounded-[6px] bg-[#141824] border border-[#2E354B] focus:border-[#8F4DFF] outline-none text-[13px] text-white placeholder-[#68718C]"
-              />
-              <input
-                type="text"
-                maxLength={60}
-                value={adminLabelInput}
-                onChange={(e) => setAdminLabelInput(e.target.value)}
-                placeholder={isBn ? 'নাম / পরিচয় (ঐচ্ছিক)' : 'Name / Label (optional)'}
-                className="h-[40px] px-3 rounded-[6px] bg-[#141824] border border-[#2E354B] focus:border-[#8F4DFF] outline-none text-[13px] text-white placeholder-[#68718C]"
-              />
-              <button
-                type="submit"
-                disabled={adminSaving}
-                className="h-[40px] px-5 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-60 text-white text-[12.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <UserPlus className="w-4 h-4 shrink-0" />
-                <span>
-                  {adminSaving
-                    ? isBn
-                      ? 'যোগ হচ্ছে...'
-                      : 'Adding...'
-                    : isBn
-                    ? 'অ্যাডমিন যোগ করুন'
-                    : 'Add Admin'}
-                </span>
-              </button>
-            </form>
-
-            {adminPermFeedback && (
-              <div
-                className={`px-3 py-2 rounded-[6px] border text-[12px] font-semibold ${
-                  adminPermFeedback.ok
-                    ? 'bg-[#0FAF59]/12 border-[#0FAF59]/40 text-[#2CE07F]'
-                    : 'bg-[#DE4A3F]/15 border-[#EC5543]/45 text-[#FF8C82]'
-                }`}
-              >
-                {adminPermFeedback.msg}
-              </div>
-            )}
-
-            <div className="flex flex-col gap-2">
-              <div className="text-[11px] font-bold text-[#8E96B0] uppercase tracking-[0.04em]">
-                {isBn
-                  ? `অনুমোদিত সাব-অ্যাডমিন লিস্ট (${vipAdminsList.length})`
-                  : `Authorized Sub-Admins (${vipAdminsList.length})`}
-              </div>
-
-              {vipAdminsList.length === 0 ? (
-                <div className="px-4 py-3.5 rounded-[6px] bg-[#141824] border border-[#2B3246] text-[12px] text-[#7D859F]">
-                  {isBn
-                    ? 'এখনো কোনো সাব-অ্যাডমিন যোগ করা হয়নি। শুধুমাত্র মেইন মালিকের Gmail অ্যাডমিন প্যানেল ব্যবহার করতে পারবে।'
-                    : 'No sub-admins added yet. Only the Main Owner Gmail can access the Admin Panel.'}
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  {vipAdminsList.map((adm) => (
-                    <div
-                      key={adm.email}
-                      className="px-3.5 py-2.5 rounded-[6px] bg-[#141824] border border-[#2B3246] flex flex-wrap items-center justify-between gap-2.5"
-                    >
-                      <div className="min-w-0 flex items-center gap-2.5">
-                        <span className="w-7 h-7 rounded-[6px] bg-[#211836] border border-[#6E34BC]/70 flex items-center justify-center shrink-0">
-                          <Mail className="w-3.5 h-3.5 text-[#D8B8FF]" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[13px] font-bold text-white truncate">
-                            {adm.email}
-                          </div>
-                          <div className="text-[11px] text-[#8E96B0] truncate">
-                            {adm.label || (isBn ? 'অনুমোদিত সাব-অ্যাডমিন' : 'Authorized Sub-Admin')}
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={adminRemovingEmail === adm.email}
-                        onClick={() => void handleRemoveAdminClick(adm.email)}
-                        className="h-[32px] px-3 rounded-[5px] bg-[#2E181B] hover:bg-[#3C1E22] disabled:opacity-60 border border-[#EC5543]/55 text-[#FF8C82] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>
-                          {adminRemovingEmail === adm.email
-                            ? '...'
-                            : isBn
-                            ? 'রিমুভ'
-                            : 'Remove'}
-                        </span>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Non-super-admin subtle role badge when signed in as delegated Sub-Admin */}
-        {isCloudAdminConnected && !isSuperAdmin && cloudAuthEmail && (
-          <div className="px-4 py-3 rounded-[8px] bg-[#211836]/70 border border-[#6E34BC]/50 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#D8B8FF]">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span className="font-semibold">
-                {isBn
-                  ? `আপনি অনুমোদিত সাব-অ্যাডমিন (${cloudAuthEmail}) হিসেবে যুক্ত আছেন।`
-                  : `Signed in as authorized Sub-Admin (${cloudAuthEmail}).`}
-              </span>
-            </div>
-            <span className="text-[11px] text-[#9BA3BC]">
-              {isBn
-                ? 'অ্যাডমিন পারমিশন শুধুমাত্র মেইন মালিক পরিবর্তন করতে পারবেন।'
-                : 'Only the Main Owner can manage admin permissions.'}
-            </span>
-          </div>
-        )}
-
-        {/* SUPER ADMIN ONLY — BOTTOM ENTRY CARD: FINANCIAL CONTROL / ACCESS */}
-        {isSuperAdmin && (() => {
-          const pendingWithdrawCount = withdrawalRequests.filter((r) => r.status === 'pending').length;
-          const succeededWithdrawCount = withdrawalRequests.filter((r) => r.status === 'succeeded').length;
-          const failedWithdrawCount = withdrawalRequests.filter((r) => r.status === 'failed').length;
-          return (
-            <div
-              onClick={() => setFinancialControlOpen(true)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setFinancialControlOpen(true);
-                }
-              }}
-              className="group bg-[#212636] hover:bg-[#252B3D] border border-[#0FAF59]/45 hover:border-[#2CE07F] rounded-[8px] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5 cursor-pointer transition-all shadow-[0_8px_28px_rgba(0,0,0,0.28)]"
-            >
-              <div className="flex items-start sm:items-center gap-4">
-                <div className="w-[52px] h-[52px] rounded-[10px] bg-[#132920] border border-[#0FAF59]/60 flex items-center justify-center shrink-0">
-                  <Landmark className="w-6 h-6 text-[#2CE07F]" />
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-[17px] font-extrabold text-white">
-                      {isBn ? 'ফিনান্সিয়াল কন্ট্রোল (Financial Control)' : 'Financial Control'}
-                    </h3>
-                    <span className="px-2 py-[2px] rounded-[4px] bg-[#8F4DFF]/20 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10px] font-extrabold uppercase">
-                      {isBn ? 'সুপার অ্যাডমিন' : 'Super Admin Only'}
-                    </span>
-                    {pendingWithdrawCount > 0 && (
-                      <span className="px-2 py-[2px] rounded-[4px] bg-[#F5A623]/20 border border-[#F5A623]/55 text-[#FFC470] text-[10.5px] font-extrabold">
-                        {pendingWithdrawCount} {isBn ? 'পেন্ডিং' : 'PENDING'}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[12.5px] text-[#9BA3BC] mt-1">
-                    {isBn
-                      ? 'ডিপোজিট সার্ভিস ও উইথড্রয়াল সার্ভিস — ইমেইল/UID সার্চ, ফিল্টার ও লাইভ ম্যানুয়াল ভেরিফিকেশন কন্ট্রোল।'
-                      : 'Access Deposit Service and Withdrawal Service to manually review, filter, and verify user requests across devices.'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
-                    <div className="text-[10px] font-bold text-[#FFC470] uppercase">Pending</div>
-                    <div className="text-[14px] font-extrabold font-mono-num text-[#F5A623]">
-                      {pendingWithdrawCount}
-                    </div>
-                  </div>
-                  <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
-                    <div className="text-[10px] font-bold text-[#2CE07F] uppercase">Success</div>
-                    <div className="text-[14px] font-extrabold font-mono-num text-[#0FAF59]">
-                      {succeededWithdrawCount}
-                    </div>
-                  </div>
-                  <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
-                    <div className="text-[10px] font-bold text-[#FF8C82] uppercase">Failed</div>
-                    <div className="text-[14px] font-extrabold font-mono-num text-[#EC5543]">
-                      {failedWithdrawCount}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="h-[42px] px-5 rounded-[6px] bg-[#0FAF59] group-hover:bg-[#13C264] text-white text-[13px] font-extrabold inline-flex items-center gap-2 transition-colors">
-                  <span>{isBn ? 'ফিনান্সিয়াল কন্ট্রোল ওপেন' : 'Open Financial Control'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </div>
-              </div>
-            </div>
-          );
-        })()}
       </div>
 
-      {/* SUPER ADMIN ONLY: FINANCIAL CONTROL FULLSCREEN WORKSPACE */}
+      {/* SUPER ADMIN ONLY: WITHDRAWAL SERVICE 6-BOX FULLSCREEN WORKSPACE */}
       {isSuperAdmin && (
-        <FinancialControlOverlay
-          open={financialControlOpen}
-          isBn={isBn}
+        <WithdrawalServiceOverlay
+          open={withdrawalServiceOpen}
           isCloudAdminConnected={isCloudAdminConnected}
           cloudAuthEmail={cloudAuthEmail}
           managedUsers={managedUsers}
           withdrawalRequests={withdrawalRequests}
           rulesPending={withdrawalRulesPending}
-          utcNowMs={utcNowMs}
-          onClose={() => setFinancialControlOpen(false)}
+          onClose={() => setWithdrawalServiceOpen(false)}
           onConnectCloudAdmin={onConnectCloudAdmin}
           onReviewWithdrawal={
             onReviewWithdrawal ??
             (async () => ({
               ok: false,
-              message: isBn ? 'ক্লাউড কানেকশন পাওয়া যায়নি।' : 'Cloud connection not ready.',
+              message: 'Cloud connection not ready.',
             }))
           }
-          ownAccountId={accountId}
-          ownAccountEmail={accountEmail}
-          ownCurrency={accountCurrency}
-          ownLiveBalance={ownLiveBalance}
-          ownTransactions={ownTransactions}
-          onCreateOwnTransaction={onCreateOwnTransaction}
-          onReviewOwnTransaction={onReviewOwnTransaction}
-          onEditOwnTransaction={onEditOwnTransaction}
+          onEditWithdrawal={
+            onEditWithdrawal ??
+            (async () => ({
+              ok: false,
+              message: 'Cloud connection not ready.',
+            }))
+          }
         />
       )}
+
+      {/* ADMIN ONLY: FINANCIAL ACCESS 4-BOX FULLSCREEN WORKSPACE */}
+      {(isSuperAdmin || isCloudAdminConnected) && (
+        <FinancialAccessOverlay
+          open={financialAccessOpen}
+          ownAccountId={accountId}
+          ownAccountEmail={accountEmail}
+          ownAccountMode={accountMode}
+          ownCurrency={accountCurrency}
+          ownLiveBalance={ownLiveBalance}
+          ownProfile={profile}
+          licenseKey={session.licenseKey}
+          ownTransactions={ownTransactions}
+          onClose={() => setFinancialAccessOpen(false)}
+          onCreateTransaction={
+            onCreateOwnTransaction ??
+            (() => ({ ok: false, message: 'Admin Financial Access handler not ready.' }))
+          }
+          onReviewTransaction={
+            onReviewOwnTransaction ??
+            (() => ({ ok: false, message: 'Admin Financial Access handler not ready.' }))
+          }
+          onEditTransaction={
+            onEditOwnTransaction ??
+            (() => ({ ok: false, message: 'Admin Financial Access handler not ready.' }))
+          }
+          onDeleteTransaction={onDeleteOwnTransaction}
+          onSaveLiveBalance={onSaveLiveBalance}
+          onSwitchToLive={onSwitchToLive}
+          onOpenMyAccount={onOpenMyAccount}
+        />
+      )}
+
+      {/* ====================================================================
+          FULLSCREEN TAB 4: ADMIN PERMISSION (SUB-ADMIN GMAIL MANAGER)
+          ==================================================================== */}
+      <AnimatePresence>
+        {adminPermPageOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className="keep-light-text fixed inset-0 z-[114] bg-[#151824] flex flex-col overflow-hidden"
+          >
+            <header className="shrink-0 bg-[#1B2030] border-b border-[#2D344A] px-4 sm:px-6 py-3.5">
+              <div className="max-w-[1100px] mx-auto flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-[38px] h-[38px] rounded-[8px] bg-[#211836] border border-[#8F4DFF] flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-4 h-4 text-[#D8B8FF]" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-[15px] sm:text-[17px] font-extrabold text-white truncate">
+                      {isBn ? 'অ্যাডমিন পারমিশন (Sub-Admin Gmail)' : 'Admin Permissions (Sub-Admin Access)'}
+                    </h2>
+                    <p className="text-[11px] sm:text-[11.5px] text-[#8E96B0] truncate">
+                      {isBn
+                        ? 'অনুমোদিত সাব-অ্যাডমিন লিস্ট ও নতুন অ্যাডমিন যুক্ত করুন।'
+                        : 'Manage delegated Sub-Admin Gmail accounts authorized for VIP ACCESS.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAdminPermPageOpen(false)}
+                  aria-label="Close Admin Permissions"
+                  className="w-[36px] h-[36px] rounded-[7px] bg-[#262C3F] hover:bg-[#333B54] text-[#D2D8E8] hover:text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </header>
+
+            <div className="flex-1 min-h-0 overflow-y-auto dark-scroll overscroll-contain px-4 sm:px-6 py-5 sm:py-6">
+              <div className="max-w-[1100px] mx-auto flex flex-col gap-5 pb-8">
+                {isSuperAdmin ? (
+                  <div className="bg-[#212636] border border-[#6E34BC]/60 rounded-[10px] p-4 sm:p-6 flex flex-col gap-4 shadow-[0_8px_28px_rgba(0,0,0,0.25)]">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <span className="px-2.5 py-1 rounded-[4px] bg-[#8F4DFF]/20 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10.5px] font-extrabold uppercase">
+                        {isBn ? 'শুধুমাত্র মেইন মালিক' : 'Super Admin Only'}
+                      </span>
+                      <div className="px-3 py-1.5 rounded-[5px] bg-[#141824] border border-[#0FAF59]/45 text-[#2CE07F] text-[11px] font-bold max-w-full truncate">
+                        {isBn ? 'সুপার অ্যাডমিন: ' : 'Super Admin: '}
+                        <span className="font-mono-num">{cloudAuthEmail || superAdminEmail}</span>
+                      </div>
+                    </div>
+
+                    <p className="text-[12.5px] text-[#9BA3BC] leading-relaxed">
+                      {isBn
+                        ? 'এখানে যেসব Gmail অ্যাড করবেন, শুধুমাত্র তারাই ওই Gmail দিয়ে Google লগইন করে VIP ACCESS ও ইউজার কন্ট্রোল ব্যবহার করতে পারবে।'
+                        : 'Only the Gmail addresses added here can sign in with Google and access VIP ACCESS user controls from any device.'}
+                    </p>
+
+                    <form
+                      onSubmit={handleAddAdminSubmit}
+                      className="grid grid-cols-1 md:grid-cols-[1.4fr_1fr_auto] gap-2.5"
+                    >
+                      <input
+                        type="email"
+                        required
+                        value={adminEmailInput}
+                        onChange={(e) => {
+                          setAdminEmailInput(e.target.value);
+                          setAdminPermFeedback(null);
+                        }}
+                        placeholder={
+                          isBn
+                            ? 'নতুন অ্যাডমিনের Gmail লিখুন (যেমন: helper@gmail.com)'
+                            : 'Enter Gmail address (e.g. helper@gmail.com)'
+                        }
+                        className="h-[42px] px-3.5 rounded-[6px] bg-[#141824] border border-[#2E354B] focus:border-[#8F4DFF] outline-none text-[13px] text-white placeholder-[#68718C]"
+                      />
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={adminLabelInput}
+                        onChange={(e) => setAdminLabelInput(e.target.value)}
+                        placeholder={isBn ? 'নাম / পরিচয় (ঐচ্ছিক)' : 'Name / Label (optional)'}
+                        className="h-[42px] px-3.5 rounded-[6px] bg-[#141824] border border-[#2E354B] focus:border-[#8F4DFF] outline-none text-[13px] text-white placeholder-[#68718C]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={adminSaving}
+                        className="h-[42px] px-5 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-60 text-white text-[12.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <UserPlus className="w-4 h-4 shrink-0" />
+                        <span>
+                          {adminSaving
+                            ? isBn
+                              ? 'যোগ হচ্ছে...'
+                              : 'Adding...'
+                            : isBn
+                            ? 'অ্যাডমিন যোগ করুন'
+                            : 'Add Admin'}
+                        </span>
+                      </button>
+                    </form>
+
+                    {adminPermFeedback && (
+                      <div
+                        className={`px-3 py-2.5 rounded-[6px] border text-[12px] font-semibold ${
+                          adminPermFeedback.ok
+                            ? 'bg-[#0FAF59]/12 border-[#0FAF59]/40 text-[#2CE07F]'
+                            : 'bg-[#DE4A3F]/15 border-[#EC5543]/45 text-[#FF8C82]'
+                        }`}
+                      >
+                        {adminPermFeedback.msg}
+                      </div>
+                    )}
+
+                    <div className="flex flex-col gap-2 pt-2">
+                      <div className="text-[11px] font-bold text-[#8E96B0] uppercase tracking-[0.04em]">
+                        {isBn
+                          ? `অনুমোদিত সাব-অ্যাডমিন লিস্ট (${vipAdminsList.length})`
+                          : `Authorized Sub-Admins (${vipAdminsList.length})`}
+                      </div>
+
+                      {vipAdminsList.length === 0 ? (
+                        <div className="px-4 py-4 rounded-[6px] bg-[#141824] border border-[#2B3246] text-[12.5px] text-[#7D859F]">
+                          {isBn
+                            ? 'এখনো কোনো সাব-অ্যাডমিন যোগ করা হয়নি। শুধুমাত্র মেইন মালিকের Gmail অ্যাডমিন প্যানেল ব্যবহার করতে পারবে।'
+                            : 'No sub-admins added yet. Only the Main Owner Gmail can access the Admin Panel.'}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-2">
+                          {vipAdminsList.map((adm) => (
+                            <div
+                              key={adm.email}
+                              className="px-3.5 py-3 rounded-[7px] bg-[#141824] border border-[#2B3246] flex flex-wrap items-center justify-between gap-2.5"
+                            >
+                              <div className="min-w-0 flex items-center gap-2.5">
+                                <span className="w-8 h-8 rounded-[6px] bg-[#211836] border border-[#6E34BC]/70 flex items-center justify-center shrink-0">
+                                  <Mail className="w-3.5 h-3.5 text-[#D8B8FF]" />
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-[13px] font-bold text-white truncate">
+                                    {adm.email}
+                                  </div>
+                                  <div className="text-[11px] text-[#8E96B0] truncate">
+                                    {adm.label ||
+                                      (isBn ? 'অনুমোদিত সাব-অ্যাডমিন' : 'Authorized Sub-Admin')}
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={adminRemovingEmail === adm.email}
+                                onClick={() => void handleRemoveAdminClick(adm.email)}
+                                className="h-[34px] px-3.5 rounded-[5px] bg-[#2E181B] hover:bg-[#3C1E22] disabled:opacity-60 border border-[#EC5543]/55 text-[#FF8C82] text-[11.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>
+                                  {adminRemovingEmail === adm.email
+                                    ? '...'
+                                    : isBn
+                                    ? 'রিমুভ'
+                                    : 'Remove'}
+                                </span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-5 rounded-[10px] bg-[#211836]/75 border border-[#6E34BC]/60 flex flex-col gap-2 text-[#D8B8FF]">
+                    <div className="flex items-center gap-2 font-extrabold text-[15px]">
+                      <ShieldCheck className="w-5 h-5 shrink-0" />
+                      <span>
+                        {isBn
+                          ? `আপনি অনুমোদিত সাব-অ্যাডমিন (${cloudAuthEmail || session.email}) হিসেবে যুক্ত আছেন।`
+                          : `Signed in as authorized Sub-Admin (${cloudAuthEmail || session.email}).`}
+                      </span>
+                    </div>
+                    <p className="text-[12.5px] text-[#B8C0D8] leading-relaxed">
+                      {isBn
+                        ? 'নতুন অ্যাডমিন যোগ বা রিমুভ করার পারমিশন শুধুমাত্র মেইন মালিকের (Super Admin) জন্য সংরক্ষিত।'
+                        : 'Only the Main Owner (Super Admin) can add or remove Sub-Admin Gmail accounts.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ====================================================================
+          FULLSCREEN TAB 5: GLOBAL NOTIFICATION BROADCAST TO ALL USERS
+          ==================================================================== */}
+      <AnimatePresence>
+        {notifPageOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className="keep-light-text fixed inset-0 z-[114] bg-[#151824] flex flex-col overflow-hidden"
+          >
+            <header className="shrink-0 bg-[#1B2030] border-b border-[#2D344A] px-4 sm:px-6 py-3.5">
+              <div className="max-w-[1100px] mx-auto flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-[38px] h-[38px] rounded-[8px] bg-[#2B2214] border border-[#F5A623]/65 flex items-center justify-center shrink-0">
+                    <Bell className="w-4 h-4 text-[#FFC470]" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-[15px] sm:text-[17px] font-extrabold text-white truncate">
+                      {isBn ? 'গ্লোবাল নোটিফিকেশন আপডেট' : 'Global Notifications Broadcast'}
+                    </h2>
+                    <p className="text-[11px] sm:text-[11.5px] text-[#8E96B0] truncate">
+                      {isBn
+                        ? 'এখান থেকে পাঠানো আপডেট সব ইউজারের মেইন পেজের Notification আইকনে দেখা যাবে।'
+                        : 'Publish updates that appear instantly inside every user’s main Notification bell.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNotifPageOpen(false)}
+                  aria-label="Close Notifications Manager"
+                  className="w-[36px] h-[36px] rounded-[7px] bg-[#262C3F] hover:bg-[#333B54] text-[#D2D8E8] hover:text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </header>
+
+            <div className="flex-1 min-h-0 overflow-y-auto dark-scroll overscroll-contain px-4 sm:px-6 py-5 sm:py-6">
+              <div className="max-w-[1100px] mx-auto flex flex-col gap-5 pb-8">
+                {notifRulesPending && (
+                  <div className="px-4 py-3 rounded-[8px] bg-[#2B2214] border border-[#F5A623]/55 text-[#FFD394] text-[12px] leading-relaxed">
+                    {isBn
+                      ? 'Firebase Firestore Rules এখনো লাইভে আপডেট হয়নি। Firebase Console → Firestore Rules-এ নতুন globalNotifications রুল ডিপ্লয় করলে সব ডিভাইসে লাইভ সিঙ্ক চালু হবে।'
+                      : 'Firestore rules for globalNotifications are not deployed live yet. Deploy the updated firestore.rules in Firebase Console so broadcasts sync across all devices.'}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => void handlePublishGlobalNotifSubmit(e)}
+                  className="bg-[#212636] border border-[#2E354B] rounded-[10px] p-4 sm:p-6 flex flex-col gap-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#2C3348]">
+                    <div>
+                      <h3 className="text-[15px] font-extrabold text-white">
+                        {isBn ? 'নতুন নোটিফিকেশন পাঠান' : 'Send New Global Notification'}
+                      </h3>
+                      <p className="text-[11.5px] text-[#8E96B0] mt-0.5">
+                        {isBn
+                          ? 'পাবলিশ করলেই সব ইউজারের নোটিফিকেশন বেল কাউন্ট বাড়বে ও লিস্টে নতুন আপডেট যোগ হবে।'
+                          : 'Once published, all users receive it at the top of their Notifications panel.'}
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-[5px] bg-[#181C29] border border-[#2E354B] text-[11px] font-bold text-[#FFC470] tabular-nums">
+                      {globalNotifications.length} {isBn ? 'টি লাইভ' : 'live'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[11px] font-bold text-[#9BA3BC] uppercase">
+                        {isBn ? 'টাইটেল *' : 'Title *'}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={140}
+                        value={gnTitle}
+                        onChange={(e) => {
+                          setGnTitle(e.target.value);
+                          setGnFeedback(null);
+                        }}
+                        placeholder={
+                          isBn
+                            ? 'যেমন: Weekend Bonus Live Now!'
+                            : 'e.g. Weekend 100% Bonus Is Live!'
+                        }
+                        className="h-[40px] px-3 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[13px] text-white placeholder-[#5D6682] outline-none"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[11px] font-bold text-[#9BA3BC] uppercase">
+                        {isBn ? 'প্রোমো কোড (ঐচ্ছিক)' : 'Promo Code (optional)'}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={32}
+                        value={gnPromoCode}
+                        onChange={(e) => setGnPromoCode(e.target.value)}
+                        placeholder={isBn ? 'যেমন: BONUS100' : 'e.g. BONUS100'}
+                        className="h-[40px] px-3 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[13px] font-mono-num text-white placeholder-[#5D6682] outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[11px] font-bold text-[#9BA3BC] uppercase">
+                      {isBn ? 'মেসেজ / বিস্তারিত *' : 'Message Body *'}
+                    </label>
+                    <textarea
+                      required
+                      rows={3}
+                      maxLength={1000}
+                      value={gnBody}
+                      onChange={(e) => {
+                        setGnBody(e.target.value);
+                        setGnFeedback(null);
+                      }}
+                      placeholder={
+                        isBn
+                          ? 'সব ইউজারের জন্য আপডেট মেসেজ লিখুন...'
+                          : 'Write the announcement message for all users...'
+                      }
+                      className="px-3 py-2.5 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[13px] text-white placeholder-[#5D6682] outline-none resize-y min-h-[84px]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[11px] font-bold text-[#9BA3BC] uppercase">
+                        {isBn ? 'সাব-নোট (ঐচ্ছিক)' : 'Sub Note (optional)'}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={240}
+                        value={gnSubNote}
+                        onChange={(e) => setGnSubNote(e.target.value)}
+                        placeholder={isBn ? 'যেমন: সীমিত সময়ের জন্য!' : 'e.g. Limited time offer!'}
+                        className="h-[40px] px-3 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] text-white placeholder-[#5D6682] outline-none"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[11px] font-bold text-[#9BA3BC] uppercase">
+                        {isBn ? 'ব্যানার ছবি' : 'Banner Image'}
+                      </label>
+                      <select
+                        value={gnBanner}
+                        onChange={(e) => setGnBanner(e.target.value)}
+                        className="h-[40px] px-3 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] text-white outline-none"
+                      >
+                        <option value="">{isBn ? 'কোনো ব্যানার নেই' : 'No Banner'}</option>
+                        <option value="/assets/icons/notif_weekend_bonus.png">
+                          {isBn ? 'উইকএন্ড বোনাস ব্যানার' : 'Weekend Bonus Banner'}
+                        </option>
+                        <option value="/assets/icons/notif_join_race.png">
+                          {isBn ? 'টুর্নামেন্ট রেস ব্যানার' : 'Tournament Race Banner'}
+                        </option>
+                      </select>
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[11px] font-bold text-[#9BA3BC] uppercase">
+                        {isBn ? 'ক্লিক অ্যাকশন' : 'Click Action'}
+                      </label>
+                      <select
+                        value={gnAction}
+                        onChange={(e) => setGnAction(e.target.value as GlobalNotificationAction)}
+                        className="h-[40px] px-3 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] text-white outline-none"
+                      >
+                        <option value="none">{isBn ? 'সাধারণ আপডেট' : 'Info Only'}</option>
+                        <option value="deposit">{isBn ? 'ডিপোজিট পেজ খুলবে' : 'Open Deposit'}</option>
+                        <option value="trader2026">{isBn ? 'ট্রেডার ২০২৬ পেজ' : 'Trader 2026'}</option>
+                        <option value="tournaments">{isBn ? 'টুর্নামেন্ট পেজ' : 'Tournaments'}</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {gnFeedback && (
+                    <div
+                      className={`px-3 py-2.5 rounded-[6px] border text-[12px] font-semibold ${
+                        gnFeedback.ok
+                          ? 'bg-[#0FAF59]/12 border-[#0FAF59]/40 text-[#2CE07F]'
+                          : 'bg-[#DE4A3F]/15 border-[#EC5543]/45 text-[#FF8C82]'
+                      }`}
+                    >
+                      {gnFeedback.msg}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                    <button
+                      type="submit"
+                      disabled={gnSaving || !onPublishGlobalNotification}
+                      className="h-[42px] px-6 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-60 text-white text-[13px] font-extrabold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <Send className="w-4 h-4 shrink-0" />
+                      <span>
+                        {gnSaving
+                          ? isBn
+                            ? 'পাঠানো হচ্ছে...'
+                            : 'Publishing...'
+                          : isBn
+                          ? 'সব ইউজারের কাছে পাঠান'
+                          : 'Publish to All Users'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+
+                {/* Published Global Notifications List */}
+                <div className="bg-[#212636] border border-[#2E354B] rounded-[10px] p-4 sm:p-6 flex flex-col gap-3">
+                  <div className="text-[12px] font-extrabold text-[#9BA3BC] uppercase tracking-[0.04em]">
+                    {isBn
+                      ? `পাঠানো গ্লোবাল নোটিফিকেশন (${globalNotifications.length})`
+                      : `Published Global Notifications (${globalNotifications.length})`}
+                  </div>
+
+                  {globalNotifications.length === 0 ? (
+                    <div className="px-4 py-6 rounded-[8px] bg-[#141824] border border-[#2B3246] text-center text-[12.5px] text-[#7D859F]">
+                      {isBn
+                        ? 'এখনো কোনো গ্লোবাল নোটিফিকেশন পাঠানো হয়নি।'
+                        : 'No global notifications published yet.'}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-2.5">
+                      {globalNotifications.map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-3.5 sm:p-4 rounded-[8px] bg-[#141824] border border-[#2B3246] flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-1.5 py-[2px] rounded bg-[#0095FF]/18 border border-[#0095FF]/40 text-[#4DB8FF] text-[9.5px] font-extrabold uppercase">
+                                Live
+                              </span>
+                              <span className="text-[13.5px] font-bold text-white break-words">
+                                {item.title}
+                              </span>
+                            </div>
+                            <p className="text-[12px] text-[#C4CCE0] mt-1.5 leading-relaxed break-words whitespace-pre-wrap">
+                              {item.body}{' '}
+                              {item.promoCode && (
+                                <span className="font-mono-num font-bold text-white">
+                                  {item.promoCode}
+                                </span>
+                              )}
+                            </p>
+                            {item.subNote && (
+                              <p className="text-[11.5px] text-[#9BA3BC] mt-1 break-words">
+                                {item.subNote}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap items-center gap-3 mt-2 text-[10.5px] text-[#7D859F] tabular-nums">
+                              <span>{item.timestampStr}</span>
+                              <span className="truncate">{item.createdByEmail}</span>
+                              {item.action !== 'none' && (
+                                <span className="text-[#4DB8FF] uppercase font-bold">
+                                  Action: {item.action}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={gnDeletingId === item.id || !onDeleteGlobalNotification}
+                            onClick={() => void handleDeleteGlobalNotif(item.id)}
+                            className="h-[34px] px-3 rounded-[5px] bg-[#2E181B] hover:bg-[#3C1E22] disabled:opacity-60 border border-[#EC5543]/55 text-[#FF8C82] text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>
+                              {gnDeletingId === item.id ? '...' : isBn ? 'ডিলিট' : 'Delete'}
+                            </span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ====================================================================
+          FULLSCREEN TAB 6: GENERATE DEMO INDICATOR LICENSE
+          ==================================================================== */}
+      <AnimatePresence>
+        {licensePageOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className="keep-light-text fixed inset-0 z-[114] bg-[#151824] flex flex-col overflow-hidden"
+          >
+            <header className="shrink-0 bg-[#1B2030] border-b border-[#2D344A] px-4 sm:px-6 py-3.5">
+              <div className="max-w-[1100px] mx-auto flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-[38px] h-[38px] rounded-[8px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
+                    <KeyRound className="w-4 h-4 text-[#4DB8FF]" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-[15px] sm:text-[17px] font-extrabold text-white truncate">
+                      {isBn
+                        ? 'ডেমো ইন্ডিকেটর লাইসেন্স জেনারেটর'
+                        : 'Demo Indicator License Generator'}
+                    </h2>
+                    <p className="text-[11px] sm:text-[11.5px] text-[#8E96B0] truncate">
+                      {isBn
+                        ? 'লিমিটেড টাইম লাইসেন্স তৈরি করুন এবং সেভ করা লিস্ট পরিচালনা করুন।'
+                        : 'Generate timed practice licenses and manage saved keys.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLicensePageOpen(false)}
+                  aria-label="Close License Generator"
+                  className="w-[36px] h-[36px] rounded-[7px] bg-[#262C3F] hover:bg-[#333B54] text-[#D2D8E8] hover:text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </header>
+
+            <div className="flex-1 min-h-0 overflow-y-auto dark-scroll overscroll-contain px-4 sm:px-6 py-5 sm:py-6">
+              <div className="max-w-[1100px] mx-auto flex flex-col gap-5 pb-8">
+                <div className="bg-[#212636] border border-[#2E354B] rounded-[10px] p-4 sm:p-6 flex flex-col gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#2C3348]">
+                    <p className="text-[12px] text-[#8E96B0]">
+                      {isBn
+                        ? 'প্র্যাকটিসের জন্য লিমিটেড টাইম লাইসেন্স তৈরি করুন। সময় শেষ হলে অটোমেটিক্যালি এক্সপায়ার ও অফ হয়ে যাবে।'
+                        : 'Generate timed practice licenses for VIP Indicators. They auto-expire and turn off when time ends.'}
+                    </p>
+                    <span className="px-2.5 py-1 rounded-[5px] bg-[#181C29] border border-[#2E354B] text-[11px] font-bold text-[#9BA3BC] tabular-nums shrink-0">
+                      {demoLicenses.length} {isBn ? 'টি লাইসেন্স' : 'licenses'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {DEMO_LICENSE_DURATION_OPTIONS.map((opt) => {
+                      const active = genDuration === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setGenDuration(opt.key)}
+                          className={`h-[34px] px-3 rounded-[5px] text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#0095FF] border-[#3DB1FF] text-white'
+                              : 'bg-[#181C29] border-[#2C3348] text-[#B6BED4] hover:border-[#424B68] hover:text-white'
+                          }`}
+                        >
+                          {isBn ? opt.labelBn : opt.labelEn}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <input
+                      type="text"
+                      value={genNote}
+                      onChange={(e) => setGenNote(e.target.value)}
+                      placeholder={
+                        isBn
+                          ? 'ঐচ্ছিক নোট (যেমন: মেম্বারের নাম বা আইডি)'
+                          : 'Optional note (e.g. member name or ID)'
+                      }
+                      className="flex-1 h-[40px] px-3.5 rounded-[6px] bg-[#141824] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] text-white placeholder-[#565E78] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const created = createDemoIndicatorLicense(genDuration, genNote);
+                        setDemoLicenses(loadDemoIndicatorLicenses());
+                        setLastGeneratedKey(created.key);
+                        setGenNote('');
+                      }}
+                      className="h-[40px] px-5 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.99] text-white text-[12.5px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-all shrink-0"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>{isBn ? 'লাইসেন্স জেনারেট করুন' : 'Generate License'}</span>
+                    </button>
+                  </div>
+
+                  {lastGeneratedKey && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-[6px] bg-[#0FAF59]/12 border border-[#0FAF59]/40">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[11px] font-bold text-[#2CE07F]">
+                          {isBn ? 'নতুন তৈরি:' : 'Generated:'}
+                        </span>
+                        <span className="font-mono-num text-[13.5px] font-extrabold text-white tracking-[0.04em] break-all">
+                          {lastGeneratedKey}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            void navigator.clipboard.writeText(lastGeneratedKey);
+                          } catch {
+                            // Ignore clipboard error
+                          }
+                          setCopiedDemoKey(lastGeneratedKey);
+                          window.setTimeout(() => setCopiedDemoKey(null), 1800);
+                        }}
+                        className="h-[30px] px-3 rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {copiedDemoKey === lastGeneratedKey ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{isBn ? 'কপি হয়েছে' : 'Copied'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>{isBn ? 'কপি' : 'Copy'}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  {demoLicenses.length === 0 ? (
+                    <div className="px-4 py-5 rounded-[6px] bg-[#141824] border border-[#2B3246] text-center text-[12.5px] text-[#7D859F]">
+                      {isBn
+                        ? 'এখনো কোনো লাইসেন্স তৈরি করা হয়নি।'
+                        : 'No licenses generated yet.'}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-2">
+                      {demoLicenses.map((lic) => {
+                        const isExpired = lic.expiresAtMs !== null && utcNowMs >= lic.expiresAtMs;
+                        const isActive = lic.expiresAtMs !== null && !isExpired;
+                        const remaining = isActive ? lic.expiresAtMs! - utcNowMs : 0;
+                        return (
+                          <div
+                            key={lic.key}
+                            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]"
+                          >
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="font-mono-num text-[12.5px] font-extrabold text-white tracking-[0.04em] break-all">
+                                {lic.key}
+                              </span>
+                              <span className="px-1.5 py-[1px] rounded bg-[#262C3E] text-[10px] font-bold text-[#9BA3BC]">
+                                {lic.durationLabel}
+                              </span>
+                              {lic.note && (
+                                <span className="text-[11px] text-[#8E96B0] truncate max-w-[180px]">
+                                  {lic.note}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span
+                                className={`px-2 py-[2px] rounded text-[10px] font-extrabold tabular-nums ${
+                                  isExpired
+                                    ? 'bg-[#EC5543]/15 text-[#FF8C82]'
+                                    : isActive
+                                    ? 'bg-[#0FAF59]/15 text-[#2CE07F]'
+                                    : 'bg-[#0095FF]/15 text-[#4DB8FF]'
+                                }`}
+                              >
+                                {isExpired
+                                  ? isBn
+                                    ? 'এক্সপায়ার্ড'
+                                    : 'Expired'
+                                  : isActive
+                                  ? `${formatRemainingDuration(remaining)}`
+                                  : isBn
+                                  ? 'রেডি'
+                                  : 'Ready'}
+                              </span>
+
+                              <button
+                                type="button"
+                                title="Copy"
+                                onClick={() => {
+                                  try {
+                                    void navigator.clipboard.writeText(lic.key);
+                                  } catch {
+                                    // Ignore clipboard error
+                                  }
+                                  setCopiedDemoKey(lic.key);
+                                  window.setTimeout(() => setCopiedDemoKey(null), 1500);
+                                }}
+                                className="p-1.5 rounded bg-[#262C3E] hover:bg-[#333B52] text-[#B6BED4] hover:text-white cursor-pointer"
+                              >
+                                {copiedDemoKey === lic.key ? (
+                                  <Check className="w-3.5 h-3.5 text-[#2CE07F]" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                title="Revoke"
+                                onClick={() => {
+                                  const nextList = deleteDemoIndicatorLicense(lic.key);
+                                  setDemoLicenses(nextList);
+                                  if (lastGeneratedKey === lic.key) setLastGeneratedKey(null);
+                                  onRevokeDemoLicense?.(lic.key);
+                                }}
+                                className="p-1.5 rounded bg-[#262C3E] hover:bg-[#EC5543] text-[#B6BED4] hover:text-white cursor-pointer transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ====================================================================
           FULLSCREEN ALL ACTIVE USERS PAGE (SERIAL SHORT ROWS + EXPAND + X CLOSE)
