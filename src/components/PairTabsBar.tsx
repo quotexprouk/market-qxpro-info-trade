@@ -19,6 +19,9 @@ interface PairTabsBarProps {
   onCloseTab: (pairId: string) => void;
   onAddTab: (pair: AssetPair) => void;
   onReplaceTab?: (oldPairId: string, newPair: AssetPair) => void;
+  tutorialOpenAddSeq?: number;
+  tutorialBannerText?: string;
+  onTutorialPickerClosedWithoutSelect?: () => void;
 }
 
 type PickerAnchorState =
@@ -51,10 +54,23 @@ export const PairTabsBar: React.FC<PairTabsBarProps> = ({
   onCloseTab,
   onAddTab,
   onReplaceTab,
+  tutorialOpenAddSeq = 0,
+  tutorialBannerText,
+  onTutorialPickerClosedWithoutSelect,
 }) => {
   const [pickerAnchor, setPickerAnchor] = useState<PickerAnchorState>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const lastTutorialSeqRef = useRef<number>(tutorialOpenAddSeq);
+  const tutorialOpenedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (tutorialOpenAddSeq > lastTutorialSeqRef.current) {
+      lastTutorialSeqRef.current = tutorialOpenAddSeq;
+      tutorialOpenedRef.current = true;
+      setPickerAnchor({ mode: 'add', leftPx: 4 });
+    }
+  }, [tutorialOpenAddSeq]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -65,11 +81,17 @@ export const PairTabsBar: React.FC<PairTabsBarProps> = ({
       ) {
         return;
       }
-      setPickerAnchor(null);
+      setPickerAnchor((prev) => {
+        if (prev && tutorialOpenedRef.current) {
+          tutorialOpenedRef.current = false;
+          onTutorialPickerClosedWithoutSelect?.();
+        }
+        return null;
+      });
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
-  }, []);
+  }, [onTutorialPickerClosedWithoutSelect]);
 
   const nowMs = utcNowMs ?? Date.now();
   const isAddOpen = pickerAnchor?.mode === 'add';
@@ -326,6 +348,7 @@ export const PairTabsBar: React.FC<PairTabsBarProps> = ({
             favoriteIds={favoriteIds}
             onToggleFavorite={onToggleFavorite}
             onSelectPair={(selectedPair) => {
+              tutorialOpenedRef.current = false;
               if (pickerAnchor.mode === 'replace' && onReplaceTab) {
                 onReplaceTab(pickerAnchor.tabPairId, selectedPair);
               } else {
@@ -333,7 +356,14 @@ export const PairTabsBar: React.FC<PairTabsBarProps> = ({
               }
               setPickerAnchor(null);
             }}
-            onClose={() => setPickerAnchor(null)}
+            onClose={() => {
+              if (tutorialOpenedRef.current) {
+                tutorialOpenedRef.current = false;
+                onTutorialPickerClosedWithoutSelect?.();
+              }
+              setPickerAnchor(null);
+            }}
+            tutorialHint={tutorialBannerText}
           />
         </div>
       )}

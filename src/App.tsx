@@ -87,6 +87,12 @@ import {
   hasSeenWelcomeForUser,
   markWelcomeSeenForUser,
 } from './components/VerifiedWelcomeModal';
+import {
+  TradingOnboardingTutorial,
+  TutorialStep,
+  SimulatedTutorialTrade,
+} from './components/TradingOnboardingTutorial';
+import { isServerVerifiedIdentity } from './components/VerifiedShieldBadge';
 import { SettingsProvider, useSettings } from './context/SettingsContext';
 import {
   AccountPage,
@@ -99,6 +105,7 @@ import { SupportPage, DemoSupportRequest } from './components/SupportPage';
 import { AnalyticsPage } from './components/AnalyticsPage';
 import { WithdrawalPage } from './components/WithdrawalPage';
 import { PaymentsPage } from './components/PaymentsPage';
+import { PayFeeModal } from './components/PayFeeModal';
 import { TradesPage } from './components/TradesPage';
 import {
   FinancialTransactionRecord,
@@ -123,6 +130,7 @@ import {
 import { TIMEFRAME_MOTION_PROFILE, TIMEFRAME_MS, createIndicatorInstance } from './data/chartTools';
 import {
   addVipAdminEmail,
+  AdvanceFeeStatus,
   adminArchiveExistingApprovedToVault,
   adminReviewIdentityVerification,
   adminSetCloudUserClosed,
@@ -150,6 +158,8 @@ import {
   GlobalNotificationRecord,
   IdentityRejectedSide,
   getMyAccountOnboardingStatus,
+  getMyCloudUserProfile,
+  getMyTradingTutorialStatus,
   isVerifiedSuperAdmin,
   PublicLeaderboardOverride,
   publishGlobalLeaderboardRefreshSignal,
@@ -158,6 +168,8 @@ import {
   sanitizeChartDrawingsList,
   sanitizeChartIndicatorsList,
   saveMyAccountOnboardingCompleted,
+  saveMyPersonalProfile,
+  saveMyTradingTutorialCompleted,
   saveMyCloudChartState,
   saveMyCloudFinancialState,
   saveMyCloudTradeState,
@@ -176,16 +188,25 @@ import {
   subscribeMyCloudFinancialState,
   subscribeMyCloudTradeState,
   subscribeMyCloudWallet,
+  CloudDepositRequest,
+  DepositRequestStatus,
+  subscribeMyCloudDepositRequests,
   subscribeMyCloudWithdrawalRequests,
   subscribeMyIdentityVerification,
   subscribeMyVipAdminStatus,
   subscribePublicLeaderboardOverrides,
+  subscribeSuperAdminDepositRequests,
   subscribeSuperAdminWithdrawalRequests,
   subscribeVipAdminsList,
   VaultCaseStatus,
   superAdminDeleteWithdrawalRequest,
+  superAdminEditDepositRequest,
   superAdminEditWithdrawalRequest,
+  superAdminReviewDepositRequest,
   superAdminReviewWithdrawalRequest,
+  superAdminSetWithdrawalAdvanceFeeStatus,
+  submitUserWithdrawalFeeProof,
+  SuperAdminEditDepositInput,
   SuperAdminEditWithdrawalInput,
   syncMyCloudWalletAndProfile,
   VALID_CHART_STYLES,
@@ -1341,6 +1362,9 @@ function AppWorkspace() {
   const [isCloudAdmin, setIsCloudAdmin] = useState<boolean>(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState<boolean>(false);
   const [vipAdminsList, setVipAdminsList] = useState<VipAdminRecord[]>([]);
+  const [myCloudDeposits, setMyCloudDeposits] = useState<CloudDepositRequest[]>([]);
+  const [adminDepositRequests, setAdminDepositRequests] = useState<CloudDepositRequest[]>([]);
+  const [depositRulesPending, setDepositRulesPending] = useState<boolean>(false);
   const [myCloudWithdrawals, setMyCloudWithdrawals] = useState<CloudWithdrawalRequest[]>([]);
   const [adminWithdrawalRequests, setAdminWithdrawalRequests] = useState<CloudWithdrawalRequest[]>(
     []
@@ -1384,6 +1408,7 @@ function AppWorkspace() {
     null
   );
   const [cloudWalletHydratedForUid, setCloudWalletHydratedForUid] = useState<string | null>(null);
+  const cloudWalletAccountUidRef = useRef<string | null>(null);
   const accountCurrencyRef = useRef<CurrencyCode>(accountCurrency);
   accountCurrencyRef.current = accountCurrency;
   const accountModeRef = useRef<AccountMode>(accountMode);
@@ -1642,15 +1667,17 @@ function AppWorkspace() {
     setDeletedHistoryIds(loadDeletedHistoryIds(activeAccountId));
   }, [activeAccountId]);
   const [paymentsListTick, setPaymentsListTick] = useState(0);
+  const [payFeeTx, setPayFeeTx] = useState<FinancialTransactionRecord | null>(null);
   const allFinancialTransactions = useMemo(
     () =>
       mergeFinancialHistory({
         deposits: depositHistory,
         localWithdrawals: loadLocalWithdrawals(activeAccountId),
+        cloudDeposits: myCloudDeposits,
         cloudWithdrawals: myCloudWithdrawals,
         deletedIds: deletedHistoryIds,
       }),
-    [depositHistory, activeAccountId, myCloudWithdrawals, deletedHistoryIds, paymentsListTick]
+    [depositHistory, activeAccountId, myCloudDeposits, myCloudWithdrawals, deletedHistoryIds, paymentsListTick]
   );
   const hasActiveManualVipLicense = Boolean(
     vipIndicatorsSession &&
@@ -2159,6 +2186,131 @@ function AppWorkspace() {
     accountProfile.country,
     accountCurrency,
   ]);
+
+  // Persistent one-time interactive Trading Welcome Tutorial tracking per user (localStorage + Firestore)
+  const tradingTutorialUserKey = authUid || activeAccountId;
+  const readLocalTradingTutorial = useCallback((userKey: string): boolean => {
+    try {
+      return localStorage.getItem(`qx_trading_tutorial_completed_v1_${userKey}`) === 'true';
+    } catch {
+      return false;
+    }
+  }, []);
+  const writeLocalTradingTutorial = useCallback((userKey: string) => {
+    try {
+      localStorage.setItem(`qx_trading_tutorial_completed_v1_${userKey}`, 'true');
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
+  const [tradingTutorialState, setTradingTutorialState] = useState<{
+    userKey: string;
+    ready: boolean;
+    completed: boolean;
+  }>(() => {
+    const initialCompleted = (() => {
+      try {
+        return localStorage.getItem(`qx_trading_tutorial_completed_v1_${tradingTutorialUserKey}`) === 'true';
+      } catch {
+        return false;
+      }
+    })();
+    return {
+      userKey: tradingTutorialUserKey,
+      ready: initialCompleted || !authUid,
+      completed: initialCompleted,
+    };
+  });
+
+  const [tutorialStep, setTutorialStep] = useState<TutorialStep>('idle');
+  const [simulatedTutorialTrade, setSimulatedTutorialTrade] =
+    useState<SimulatedTutorialTrade | null>(null);
+  const [tutorialOpenAddSeq, setTutorialOpenAddSeq] = useState<number>(0);
+  const tutorialSimTimerRef = useRef<number | null>(null);
+  const tutorialAutoShownForUserRef = useRef<string>('');
+
+  useEffect(() => {
+    const userKey = tradingTutorialUserKey;
+    if (readLocalTradingTutorial(userKey)) {
+      setTradingTutorialState({ userKey, ready: true, completed: true });
+      return;
+    }
+
+    if (!authUid || !auth.currentUser?.emailVerified) {
+      setTradingTutorialState({ userKey, ready: true, completed: false });
+      return;
+    }
+
+    let cancelled = false;
+    setTradingTutorialState({ userKey, ready: false, completed: false });
+
+    const fallbackTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      setTradingTutorialState((prev) =>
+        prev.userKey === userKey && !prev.ready
+          ? { userKey, ready: true, completed: false }
+          : prev
+      );
+    }, 1800);
+
+    void getMyTradingTutorialStatus(authUid).then((completedInCloud) => {
+      window.clearTimeout(fallbackTimer);
+      if (cancelled) return;
+      if (completedInCloud) {
+        writeLocalTradingTutorial(userKey);
+      }
+      setTradingTutorialState({
+        userKey,
+        ready: true,
+        completed: completedInCloud,
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [
+    tradingTutorialUserKey,
+    authUid,
+    authEmailVerified,
+    readLocalTradingTutorial,
+    writeLocalTradingTutorial,
+  ]);
+
+  const handleCompleteTradingTutorial = useCallback(() => {
+    const userKey = tradingTutorialUserKey;
+    writeLocalTradingTutorial(userKey);
+    setTradingTutorialState({ userKey, ready: true, completed: true });
+    if (authUid && auth.currentUser?.emailVerified) {
+      void saveMyTradingTutorialCompleted({
+        accountUid: activeAccountId,
+        email: auth.currentUser.email || activeAccountEmail,
+        nickname: accountProfile.nickname.trim() || `#${activeAccountId}`,
+        country: accountProfile.country || 'Bangladesh',
+        currency: accountCurrency,
+      });
+    }
+  }, [
+    tradingTutorialUserKey,
+    writeLocalTradingTutorial,
+    authUid,
+    activeAccountId,
+    activeAccountEmail,
+    accountProfile.nickname,
+    accountProfile.country,
+    accountCurrency,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (tutorialSimTimerRef.current !== null) {
+        window.clearTimeout(tutorialSimTimerRef.current);
+        tutorialSimTimerRef.current = null;
+      }
+    };
+  }, []);
   const [firestoreOverrides, setFirestoreOverrides] = useState<PublicLeaderboardOverride[]>([]);
   const [localVipOverride, setLocalVipOverride] = useState<PublicLeaderboardOverride | null>(() => {
     try {
@@ -2269,6 +2421,7 @@ function AppWorkspace() {
         setCloudChartHydratedForUid(null);
         setCloudFinancialHydratedForUid(null);
         setCloudWalletHydratedForUid(null);
+        cloudWalletAccountUidRef.current = null;
         return;
       }
       const identityKey = `${u.uid}|${nextVerified ? '1' : '0'}`;
@@ -2365,6 +2518,45 @@ function AppWorkspace() {
     };
   }, [isSuperAdmin, authUid]);
 
+  // Real-time personal deposit requests for the logged-in user
+  useEffect(() => {
+    if (!authUid) {
+      setMyCloudDeposits([]);
+      return;
+    }
+    const unsub = subscribeMyCloudDepositRequests(
+      authUid,
+      (list) => {
+        setDepositRulesPending(false);
+        setMyCloudDeposits(list);
+      },
+      (err) => console.error('My deposit requests sync warning:', err),
+      () => setDepositRulesPending(true)
+    );
+    return () => {
+      unsub();
+    };
+  }, [authUid]);
+
+  // Real-time ALL users deposit requests strictly for Super Admins
+  useEffect(() => {
+    if (!isSuperAdmin || !authUid) {
+      setAdminDepositRequests([]);
+      return;
+    }
+    const unsub = subscribeSuperAdminDepositRequests(
+      (list) => {
+        setDepositRulesPending(false);
+        setAdminDepositRequests(list);
+      },
+      (err) => console.error('Super Admin deposit requests warning:', err),
+      () => setDepositRulesPending(true)
+    );
+    return () => {
+      unsub();
+    };
+  }, [isSuperAdmin, authUid]);
+
   // Keep latest values in a ref so one-shot wallet initialization doesn't re-run on balance ticks
   const initialWalletSyncPayloadRef = useRef({
     accountUid: activeAccountId,
@@ -2418,6 +2610,10 @@ function AppWorkspace() {
       (wallet) => {
         const isFirstHydration = didHydrateWalletUidRef.current !== authUid;
         if (!wallet) {
+          cloudWalletAccountUidRef.current = null;
+          if (!demoAuthSession?.userId || activeManagedUserId === 'current-session-user') {
+            return;
+          }
           if (isFirstHydration) {
             didHydrateWalletUidRef.current = authUid;
             setCloudWalletHydratedForUid(authUid);
@@ -2443,6 +2639,7 @@ function AppWorkspace() {
           return;
         }
 
+        cloudWalletAccountUidRef.current = wallet.accountUid;
         const setAt = wallet.lastAdminBalanceSetAtMs || 0;
         const adminUpdatedBalance = setAt > 0 && setAt > lastAppliedAdminBalanceSetAtMsRef.current;
         if (isFirstHydration) {
@@ -2712,6 +2909,7 @@ function AppWorkspace() {
   }, [
     authUid,
     authEmailVerified,
+    demoAuthSession?.userId,
     activeManagedUserId,
     disableVipIndicatorCompletely,
     showAdminVipNotice,
@@ -2843,6 +3041,56 @@ function AppWorkspace() {
       unsubMyVerification();
     };
   }, [authUid]);
+
+  // Hydrate personal profile from Firestore userProfiles/{uid}
+  useEffect(() => {
+    if (!authUid || !authEmailVerified) return;
+    let cancelled = false;
+    void getMyCloudUserProfile(authUid).then((cloudProf) => {
+      if (cancelled || !cloudProf) return;
+      setAccountProfile((prev) => ({
+        ...prev,
+        nickname:
+          cloudProf.nickname && !(cloudProf.nickname === '#91973015' && cloudProf.accountUid !== '91973015')
+            ? cloudProf.nickname
+            : prev.nickname,
+        country: cloudProf.country || prev.country,
+        firstName: cloudProf.firstName !== undefined && cloudProf.firstName !== '' ? cloudProf.firstName : prev.firstName,
+        lastName: cloudProf.lastName !== undefined && cloudProf.lastName !== '' ? cloudProf.lastName : prev.lastName,
+        dob: cloudProf.dob !== undefined && cloudProf.dob !== '' ? cloudProf.dob : prev.dob,
+        address: cloudProf.address !== undefined && cloudProf.address !== '' ? cloudProf.address : prev.address,
+      }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUid, authEmailVerified]);
+
+  // Whenever server approves identity verification, preserve exact verified personal fields locally
+  useEffect(() => {
+    if (!myIdentityVerification || !isServerVerifiedIdentity(myIdentityVerification)) return;
+    setAccountProfile((prev) => {
+      const nextFirst = myIdentityVerification.firstName?.trim() || prev.firstName;
+      const nextLast = myIdentityVerification.lastName?.trim() || prev.lastName;
+      const nextDob = myIdentityVerification.dob?.trim() || prev.dob;
+      const nextAddress = myIdentityVerification.address?.trim() || prev.address;
+      if (
+        nextFirst === prev.firstName &&
+        nextLast === prev.lastName &&
+        nextDob === prev.dob &&
+        nextAddress === prev.address
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        firstName: nextFirst,
+        lastName: nextLast,
+        dob: nextDob,
+        address: nextAddress,
+      };
+    });
+  }, [myIdentityVerification]);
 
   // Admin real-time subscriptions for all cloud wallets, profiles & identity verifications (cross-device control)
   useEffect(() => {
@@ -3151,12 +3399,47 @@ function AppWorkspace() {
 
   const handleSaveProfile = useCallback(
     (nextProfile: AccountProfileState) => {
-      setAccountProfile(nextProfile);
+      const isApprovedLocked = isServerVerifiedIdentity(myIdentityVerification);
+      const effectiveAccountUid = cloudWalletAccountUidRef.current || activeAccountId;
+      const safeNickname = (nextProfile.nickname.trim() || `#${effectiveAccountUid}`).slice(0, 48);
+
+      // Never allow overwriting verified personal info once identity verification is approved
+      const safeProfile: AccountProfileState = isApprovedLocked
+        ? {
+            ...nextProfile,
+            nickname: safeNickname,
+            firstName: myIdentityVerification?.firstName?.trim() || accountProfile.firstName,
+            lastName: myIdentityVerification?.lastName?.trim() || accountProfile.lastName,
+            dob: myIdentityVerification?.dob?.trim() || accountProfile.dob,
+            address: myIdentityVerification?.address?.trim() || accountProfile.address,
+          }
+        : {
+            ...nextProfile,
+            nickname: safeNickname,
+          };
+
+      setAccountProfile(safeProfile);
+
+      if (authUid && auth.currentUser?.emailVerified) {
+        void saveMyPersonalProfile({
+          accountUid: effectiveAccountUid,
+          email: auth.currentUser.email || activeAccountEmail,
+          nickname: safeProfile.nickname,
+          country: safeProfile.country || 'Bangladesh',
+          currency: accountCurrency,
+          firstName: isApprovedLocked ? undefined : safeProfile.firstName,
+          lastName: isApprovedLocked ? undefined : safeProfile.lastName,
+          dob: isApprovedLocked ? undefined : safeProfile.dob,
+          address: isApprovedLocked ? undefined : safeProfile.address,
+          isIdentityVerifiedLocked: isApprovedLocked,
+        });
+      }
+
       if (mySavedLeaderboardOverride) {
         const updatedLocal: PublicLeaderboardOverride = {
           ...mySavedLeaderboardOverride,
-          displayName: nextProfile.nickname.trim() || '#91973015',
-          avatarUrl: nextProfile.avatarUrl ?? undefined,
+          displayName: safeProfile.nickname,
+          avatarUrl: safeProfile.avatarUrl ?? undefined,
           updatedAtMs: Date.now(),
         };
         setLocalVipOverride(updatedLocal);
@@ -3167,20 +3450,31 @@ function AppWorkspace() {
         }
         if (auth.currentUser) {
           void savePublicLeaderboardOverride({
-            accountUid: '91973015',
+            accountUid: mySavedLeaderboardOverride.accountUid || effectiveAccountUid,
             displayName: updatedLocal.displayName,
             country: mySavedLeaderboardOverride.country,
             profitBalance: mySavedLeaderboardOverride.profitBalance,
             lossBalance: mySavedLeaderboardOverride.lossBalance,
             position: mySavedLeaderboardOverride.position,
-            avatarUrl: nextProfile.avatarUrl,
+            avatarUrl: safeProfile.avatarUrl,
           }).catch(() => {
             // Non-blocking sync
           });
         }
       }
     },
-    [mySavedLeaderboardOverride]
+    [
+      myIdentityVerification,
+      activeAccountId,
+      activeAccountEmail,
+      accountProfile.firstName,
+      accountProfile.lastName,
+      accountProfile.dob,
+      accountProfile.address,
+      authUid,
+      accountCurrency,
+      mySavedLeaderboardOverride,
+    ]
   );
 
   const handleConnectGoogleForLeaderboard = useCallback(async (): Promise<boolean> => {
@@ -5461,7 +5755,92 @@ function AppWorkspace() {
     setDemoBalance(Number((10000 * currencyCfg.usdRate).toFixed(2)));
   };
 
+  // Auto-open interactive Welcome Tutorial once for newly registered / first-time users
+  useEffect(() => {
+    if (!demoAuthSession) return;
+    if (showVerifiedWelcome) return;
+    if (activeSidebarSection !== 'trade') return;
+    if (!tradingTutorialState.ready) return;
+    if (tradingTutorialState.userKey !== tradingTutorialUserKey) return;
+    if (tradingTutorialState.completed) return;
+    if (tutorialStep !== 'idle') return;
+    if (tutorialAutoShownForUserRef.current === tradingTutorialUserKey) return;
+
+    tutorialAutoShownForUserRef.current = tradingTutorialUserKey;
+    const tId = window.setTimeout(() => {
+      setTutorialStep('welcome');
+    }, 350);
+    return () => window.clearTimeout(tId);
+  }, [
+    demoAuthSession,
+    showVerifiedWelcome,
+    activeSidebarSection,
+    tradingTutorialState,
+    tradingTutorialUserKey,
+    tutorialStep,
+  ]);
+
+  const handleStartInteractiveTutorialReplay = useCallback(() => {
+    if (tutorialSimTimerRef.current !== null) {
+      window.clearTimeout(tutorialSimTimerRef.current);
+      tutorialSimTimerRef.current = null;
+    }
+    setSimulatedTutorialTrade(null);
+    setModal(null);
+    setHelpDrawerOpen(false);
+    setSettingsDrawerOpen(false);
+    if (activeSidebarSection !== 'trade') {
+      setActiveSidebarSection('trade');
+    }
+    setTutorialStep('welcome');
+  }, [activeSidebarSection]);
+
+  const handleStartTutorialSimulation = useCallback(
+    (direction: 'buy' | 'sell') => {
+      if (tutorialSimTimerRef.current !== null) {
+        window.clearTimeout(tutorialSimTimerRef.current);
+        tutorialSimTimerRef.current = null;
+      }
+      const rawStake = investPercentMode
+        ? Number(((Math.max(1, demoBalance) * investPercent) / 100).toFixed(2))
+        : Number(investment.toFixed(2));
+      const safeStake = Math.max(1, Math.min(rawStake || 1, Math.max(1, demoBalance)));
+      const payoutAmount = Number((safeStake * (1 + activePair.payout / 100)).toFixed(2));
+      const nowMs = Date.now();
+      const simDurationRealMs = 3500;
+
+      setSimulatedTutorialTrade({
+        pair: activePair,
+        direction,
+        amount: safeStake,
+        payoutAmount,
+        entryPrice: effectiveDisplayPrice,
+        durationSec: 5,
+        startedAtMs: nowMs,
+        endsAtMs: nowMs + simDurationRealMs,
+      });
+      setTutorialStep('simulating');
+      if (!soundMutedRef.current) {
+        playTradePlaceSound();
+      }
+      tutorialSimTimerRef.current = window.setTimeout(() => {
+        tutorialSimTimerRef.current = null;
+        if (!soundMutedRef.current) {
+          playTradeProfitSound();
+        }
+        setTutorialStep('trade_success');
+      }, simDurationRealMs);
+    },
+    [activePair, demoBalance, effectiveDisplayPrice, investPercent, investPercentMode, investment]
+  );
+
   const handlePlaceTrade = (direction: 'buy' | 'sell') => {
+    // Intercept Buy/Sell during interactive tutorial to run a safe virtual demo simulation
+    if (tutorialStep === 'tooltip_direction') {
+      handleStartTutorialSimulation(direction);
+      return;
+    }
+
     if (dailyLimitBlocked) {
       if (!soundMutedRef.current) playTradeFailSound();
       return;
@@ -5933,19 +6312,21 @@ function AppWorkspace() {
   // Debounced sync of settled liveBalance & demoBalance back to cloud wallet when signed in with Google
   useEffect(() => {
     if (!authUid || !auth.currentUser?.emailVerified) return;
+    if (!demoAuthSession?.userId || activeManagedUserId === 'current-session-user') return;
     if (cloudWalletHydratedForUid !== authUid) return;
     if (hasOpenLiveTrade) return;
 
-    const syncKey = `${activeAccountId}|${liveBalance.toFixed(2)}|${demoBalance.toFixed(2)}|${accountCurrency}`;
+    const targetAccountUid = cloudWalletAccountUidRef.current || activeAccountId;
+    const syncKey = `${targetAccountUid}|${liveBalance.toFixed(2)}|${demoBalance.toFixed(2)}|${accountCurrency}`;
     if (lastSyncedWalletKeyRef.current === syncKey) return;
 
     const timer = window.setTimeout(() => {
       if (!auth.currentUser?.emailVerified) return;
       lastSyncedWalletKeyRef.current = syncKey;
       void syncMyCloudWalletAndProfile({
-        accountUid: activeAccountId,
+        accountUid: targetAccountUid,
         email: auth.currentUser.email || activeAccountEmail,
-        nickname: accountProfile.nickname.trim() || `#${activeAccountId}`,
+        nickname: accountProfile.nickname.trim() || `#${targetAccountUid}`,
         country: accountProfile.country || 'Bangladesh',
         currency: accountCurrency,
         liveBalance,
@@ -5963,6 +6344,8 @@ function AppWorkspace() {
   }, [
     authUid,
     authEmailVerified,
+    demoAuthSession?.userId,
+    activeManagedUserId,
     cloudWalletHydratedForUid,
     hasOpenLiveTrade,
     activeAccountId,
@@ -6769,6 +7152,7 @@ function AppWorkspace() {
           <SupportSlidePanel
             onClose={() => setHelpDrawerOpen(false)}
             onMobileNavSelect={handleMobileNavSelect}
+            onStartInteractiveTutorial={handleStartInteractiveTutorialReplay}
           />
         )}
         {chartToolPanel === 'drawings' && (
@@ -7024,6 +7408,7 @@ function AppWorkspace() {
                       playVipAccessNotificationSound();
                     }
                   }}
+                  onOpenPayFee={(tx) => setPayFeeTx(tx)}
                 />
               )}
 
@@ -7035,8 +7420,15 @@ function AppWorkspace() {
                   transactions={allFinancialTransactions}
                   onNavigateTab={handleSubNavTab}
                   onOpenExchangeCurrency={() => setModal({ type: 'exchangeCurrency' })}
+                  onOpenPayFee={(tx) => setPayFeeTx(tx)}
                   onCancelPendingWithdrawal={(tx) => {
-                    if (tx.type !== 'withdrawal' || tx.status !== 'pending') return;
+                    if (
+                      tx.type !== 'withdrawal' ||
+                      tx.status !== 'pending' ||
+                      (tx.advanceFeeStatus && tx.advanceFeeStatus !== 'none')
+                    ) {
+                      return;
+                    }
                     const localWds = loadLocalWithdrawals(activeAccountId);
                     let found = false;
                     let shouldRefund = false;
@@ -7250,6 +7642,107 @@ function AppWorkspace() {
                     triggerLoading(180);
                     setActiveSidebarSection('vipMembers');
                   }}
+                  depositRequests={adminDepositRequests}
+                  depositRulesPending={depositRulesPending}
+                  onReviewDeposit={async (req, nextStatus: DepositRequestStatus, options) => {
+                    if (!isSuperAdmin || !auth.currentUser?.emailVerified) {
+                      return {
+                        ok: false,
+                        message: 'Only Super Admin accounts can manually verify deposits.',
+                      };
+                    }
+                    try {
+                      const willCredit = Boolean(
+                        nextStatus === 'succeeded' &&
+                          options?.creditLiveBalance &&
+                          !req.balanceCredited
+                      );
+                      await superAdminReviewDepositRequest({
+                        orderId: req.orderId,
+                        status: nextStatus,
+                        adminNote: options?.adminNote,
+                        balanceCredited: willCredit ? true : Boolean(req.balanceCredited),
+                        verificationSource: nextStatus === 'pending' ? 'waiting' : 'manual_admin',
+                      });
+                      if (willCredit) {
+                        const creditAmount = Number((req.totalCredit || req.amount || 0).toFixed(2));
+                        const targetUser = syncedManagedUsersRef.current.find(
+                          (u) =>
+                            (req.accountUid && u.uid === req.accountUid) ||
+                            (req.ownerUid && u.cloudOwnerUid === req.ownerUid) ||
+                            (req.userEmail && u.email.toLowerCase() === req.userEmail.toLowerCase())
+                        );
+                        if (targetUser && creditAmount > 0) {
+                          const nextLive = Number((targetUser.liveBalance + creditAmount).toFixed(2));
+                          await handleSetUserLiveBalance(targetUser, nextLive);
+                        }
+                      }
+                      const label =
+                        nextStatus === 'succeeded'
+                          ? willCredit
+                            ? `Deposit #${req.orderId} approved and credited to Live Balance.`
+                            : `Deposit #${req.orderId} marked Succeeded.`
+                          : nextStatus === 'failed'
+                          ? `Deposit #${req.orderId} marked Failed.`
+                          : `Deposit #${req.orderId} moved back to Waiting.`;
+                      return { ok: true, message: label };
+                    } catch (err) {
+                      console.error('Review deposit error:', err);
+                      return {
+                        ok: false,
+                        message:
+                          'Could not save deposit review in Firestore. Ensure updated firestore.rules are deployed.',
+                      };
+                    }
+                  }}
+                  onEditDeposit={async (input: SuperAdminEditDepositInput) => {
+                    if (!isSuperAdmin || !auth.currentUser?.emailVerified) {
+                      return {
+                        ok: false,
+                        message: 'Only Super Admin accounts can edit deposit history.',
+                      };
+                    }
+                    try {
+                      await superAdminEditDepositRequest(input);
+                      setDepositHistory((prev) => {
+                        const hasLocal = prev.some((d) => d.id === input.orderId);
+                        if (!hasLocal) return prev;
+                        const methodLabel =
+                          input.promoCode && input.bonusAmount > 0
+                            ? `${input.method} (${input.promoCode} +${input.bonusAmount.toFixed(2)})`
+                            : input.method;
+                        const next = prev.map((d) =>
+                          d.id === input.orderId
+                            ? {
+                                ...d,
+                                method: methodLabel,
+                                amount: input.totalCredit,
+                                dateStr: input.dateStr,
+                                timeStr: input.timeStr,
+                                createdAtMs: input.createdAtMs,
+                                status: input.status,
+                                isLocalAdminEdit: true,
+                                editedAtMs: Date.now(),
+                              }
+                            : d
+                        );
+                        saveDepositHistory(activeAccountId, next);
+                        return next;
+                      });
+                      setPaymentsListTick((n) => n + 1);
+                      return {
+                        ok: true,
+                        message: `Deposit #${input.orderId} updated and synced live.`,
+                      };
+                    } catch (err) {
+                      console.error('Edit deposit error:', err);
+                      return {
+                        ok: false,
+                        message:
+                          'Could not save edited deposit in Firestore. Please publish updated firestore.rules in Firebase Console.',
+                      };
+                    }
+                  }}
                   withdrawalRequests={adminWithdrawalRequests}
                   withdrawalRulesPending={withdrawalRulesPending}
                   onReviewWithdrawal={async (req, nextStatus: WithdrawalRequestStatus, options) => {
@@ -7341,6 +7834,66 @@ function AppWorkspace() {
                         ok: false,
                         message:
                           'Could not save edited withdrawal in Firestore. Please publish updated firestore.rules in Firebase Console.',
+                      };
+                    }
+                  }}
+                  onUpdateAdvanceFeeStatus={async (req, nextFeeStatus: AdvanceFeeStatus, options) => {
+                    if (!isSuperAdmin || !auth.currentUser?.emailVerified) {
+                      return {
+                        ok: false,
+                        message: 'Only Super Admin accounts can manage advance withdrawal fees.',
+                      };
+                    }
+                    try {
+                      await superAdminSetWithdrawalAdvanceFeeStatus({
+                        requestId: req.requestId,
+                        advanceFeeStatus: nextFeeStatus,
+                        feeAmount: options?.feeAmount,
+                        feePaymentMethod: options?.feePaymentMethod,
+                        adminNote: options?.adminNote,
+                      });
+                      const nowMs = Date.now();
+                      const localWds = loadLocalWithdrawals(activeAccountId);
+                      const hasLocal = localWds.some((w) => w.id === req.requestId);
+                      if (hasLocal) {
+                        const updated = localWds.map((w) =>
+                          w.id === req.requestId
+                            ? {
+                                ...w,
+                                advanceFeeStatus: nextFeeStatus,
+                                feeAmount:
+                                  typeof options?.feeAmount === 'number'
+                                    ? options.feeAmount
+                                    : w.feeAmount,
+                                feePaymentMethod: options?.feePaymentMethod ?? w.feePaymentMethod,
+                                feeRequestedAtMs:
+                                  nextFeeStatus === 'requested' ? nowMs : w.feeRequestedAtMs,
+                                feeReviewedAtMs:
+                                  nextFeeStatus === 'approved' ||
+                                  nextFeeStatus === 'rejected_unpaid'
+                                    ? nowMs
+                                    : w.feeReviewedAtMs,
+                                editedAtMs: nowMs,
+                              }
+                            : w
+                        );
+                        saveLocalWithdrawals(activeAccountId, updated);
+                      }
+                      setPaymentsListTick((n) => n + 1);
+                      const msgMap: Record<AdvanceFeeStatus, string> = {
+                        none: `Advance fee reset for #${req.requestId}.`,
+                        requested: `Get Fee enabled for #${req.requestId}. User now sees Pay Fee button.`,
+                        submitted: `Advance fee marked Submitted for #${req.requestId}.`,
+                        approved: `Advance fee approved for #${req.requestId}. User now sees 3-hour processing notice.`,
+                        rejected_unpaid: `Advance fee marked Unpaid / Rejected for #${req.requestId}.`,
+                      };
+                      return { ok: true, message: msgMap[nextFeeStatus] };
+                    } catch (err) {
+                      console.error('Update advance fee status error:', err);
+                      return {
+                        ok: false,
+                        message:
+                          'Could not update advance fee status in Firestore. Please publish updated firestore.rules in Firebase Console.',
                       };
                     }
                   }}
@@ -8078,6 +8631,9 @@ function AppWorkspace() {
                       prev.some((p) => p.id === pair.id) ? prev : [...prev, pair]
                     );
                     setActivePairId(pair.id);
+                    if (tutorialStep === 'select_asset') {
+                      setTutorialStep('first_prediction');
+                    }
                   }}
                   onReplaceTab={(oldPairId, newPair) => {
                     if (newPair.id !== activePairId) triggerChartSwitch(260);
@@ -8094,6 +8650,20 @@ function AppWorkspace() {
                       return next;
                     });
                     setActivePairId(newPair.id);
+                    if (tutorialStep === 'select_asset') {
+                      setTutorialStep('first_prediction');
+                    }
+                  }}
+                  tutorialOpenAddSeq={tutorialOpenAddSeq}
+                  tutorialBannerText={
+                    tutorialStep === 'select_asset'
+                      ? 'Pick any asset to start — you can switch anytime.'
+                      : undefined
+                  }
+                  onTutorialPickerClosedWithoutSelect={() => {
+                    if (tutorialStep === 'select_asset') {
+                      setTutorialStep('first_prediction');
+                    }
                   }}
                 />
 
@@ -8333,7 +8903,16 @@ function AppWorkspace() {
         dailyNetLoss={dailyNetLoss}
         alerts={alerts}
         trades={activeModeTrades}
+        depositUserMeta={{
+          accountUid: activeAccountId,
+          userEmail: activeAccountEmail,
+          firstName: accountProfile.firstName,
+          lastName: accountProfile.lastName,
+        }}
         onClose={() => {
+          if (modal?.type === 'pairPicker' && tutorialStep === 'select_asset') {
+            setTutorialStep('first_prediction');
+          }
           setModal(null);
         }}
         onOpenDeposit={() => {
@@ -8351,7 +8930,15 @@ function AppWorkspace() {
             prev.some((p) => p.id === pair.id) ? prev : [...prev, pair]
           );
           setActivePairId(pair.id);
+          if (tutorialStep === 'select_asset') {
+            setTutorialStep('first_prediction');
+          }
         }}
+        pairPickerTutorialHint={
+          tutorialStep === 'select_asset'
+            ? 'Pick any asset to start — you can switch anytime.'
+            : undefined
+        }
         onCreatePendingDeposit={(order) => {
           const dt = new Date(order.createdAtMs);
           const { dateStr, timeStr } = formatDateParts(dt);
@@ -8480,6 +9067,13 @@ function AppWorkspace() {
             setDemoAuthSession(null);
             setShowVerifiedWelcome(false);
             setWelcomeUserKey('');
+            if (tutorialSimTimerRef.current !== null) {
+              window.clearTimeout(tutorialSimTimerRef.current);
+              tutorialSimTimerRef.current = null;
+            }
+            setTutorialStep('idle');
+            setSimulatedTutorialTrade(null);
+            tutorialAutoShownForUserRef.current = '';
             setAuthTransition(null);
           }, 1500);
         }}
@@ -8500,6 +9094,64 @@ function AppWorkspace() {
           if (welcomeUserKey) markWelcomeSeenForUser(welcomeUserKey);
           setShowVerifiedWelcome(false);
           handleSidebarSelect('account');
+        }}
+      />
+
+      {/* Interactive First-Time Welcome Tutorial & Guided Onboarding System */}
+      <TradingOnboardingTutorial
+        step={demoAuthSession && !showVerifiedWelcome ? tutorialStep : 'idle'}
+        platformName="QUOTEX.AI"
+        demoBalance={demoBalance}
+        liveBalance={liveBalance}
+        currencySymbol={currencyCfg.symbol}
+        activePair={activePair}
+        simulatedTrade={simulatedTutorialTrade}
+        onStartTutorial={() => setTutorialStep('explore')}
+        onLaterOrClose={() => {
+          if (tutorialSimTimerRef.current !== null) {
+            window.clearTimeout(tutorialSimTimerRef.current);
+            tutorialSimTimerRef.current = null;
+          }
+          setSimulatedTutorialTrade(null);
+          setTutorialStep('idle');
+          handleCompleteTradingTutorial();
+        }}
+        onExploreNext={() => setTutorialStep('how_to_start')}
+        onOpenAssetSelector={() => {
+          setTutorialStep('select_asset');
+          if (typeof window !== 'undefined' && window.innerWidth < 768) {
+            setModal({ type: 'pairPicker' });
+          } else {
+            setTutorialOpenAddSeq((n) => n + 1);
+          }
+        }}
+        onStartFirstTradeGuidance={() => setTutorialStep('tooltip_settings')}
+        onTooltipStepChange={(nextStep) => setTutorialStep(nextStep)}
+        onFinishEarly={() => {
+          if (tutorialSimTimerRef.current !== null) {
+            window.clearTimeout(tutorialSimTimerRef.current);
+            tutorialSimTimerRef.current = null;
+          }
+          setSimulatedTutorialTrade(null);
+          setTutorialStep('idle');
+          handleCompleteTradingTutorial();
+        }}
+        onSimulationSuccessNext={() => setTutorialStep('ready')}
+        onReadyStartTrading={() => setTutorialStep('account_select')}
+        onSelectRealAccount={() => {
+          handleCompleteTradingTutorial();
+          setSimulatedTutorialTrade(null);
+          setTutorialStep('idle');
+          setAccountMode('live');
+          if (liveBalance <= 0) {
+            setModal({ type: 'deposit' });
+          }
+        }}
+        onSelectDemoAccount={() => {
+          handleCompleteTradingTutorial();
+          setSimulatedTutorialTrade(null);
+          setTutorialStep('idle');
+          setAccountMode('demo');
         }}
       />
 
@@ -8715,6 +9367,55 @@ function AppWorkspace() {
           </p>
         </div>
       )}
+
+      {/* Advance Withdrawal Fee Payment & Proof Verification Modal */}
+      <PayFeeModal
+        open={Boolean(payFeeTx)}
+        transaction={payFeeTx}
+        currencySymbol={currencyCfg.symbol}
+        accountCurrency={accountCurrency}
+        onClose={() => setPayFeeTx(null)}
+        onSubmitProof={async (input) => {
+          const result = await submitUserWithdrawalFeeProof(input);
+          if (result.ok) {
+            const nowMs = Date.now();
+            const localWds = loadLocalWithdrawals(activeAccountId);
+            const hasLocal = localWds.some((w) => w.id === input.requestId);
+            if (hasLocal) {
+              const updated = localWds.map((w) =>
+                w.id === input.requestId
+                  ? {
+                      ...w,
+                      advanceFeeStatus: 'submitted' as AdvanceFeeStatus,
+                      feePaymentMethod: input.feePaymentMethod,
+                      feeOrderId: input.feeOrderId,
+                      feeTrxId: input.feeTrxId,
+                      feePayerUid: input.feePayerUid || '',
+                      feeSubmittedAtMs: nowMs,
+                      editedAtMs: nowMs,
+                    }
+                  : w
+              );
+              saveLocalWithdrawals(activeAccountId, updated);
+            }
+            setPayFeeTx((prev) =>
+              prev && prev.id === input.requestId
+                ? {
+                    ...prev,
+                    advanceFeeStatus: 'submitted',
+                    feePaymentMethod: input.feePaymentMethod,
+                    feeOrderId: input.feeOrderId,
+                    feeTrxId: input.feeTrxId,
+                    feePayerUid: input.feePayerUid || '',
+                    feeSubmittedAtMs: nowMs,
+                  }
+                : prev
+            );
+            setPaymentsListTick((n) => n + 1);
+          }
+          return result;
+        }}
+      />
 
       {/* 120 FPS Transparent Logo + Thin Blue Circular Loading Overlay */}
       <LoadingOverlay visible={isLoading || authTransition !== null || isResumeRefreshing} />

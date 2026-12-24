@@ -37,6 +37,8 @@ import {
   POPULAR_DEPOSIT_METHODS,
 } from '../data/depositMethods';
 import { parseTransactionTimestamp } from '../utils/financialHistory';
+import { calculateWithdrawalFee } from '../utils/withdrawalFee';
+import { WithdrawalFeeBadge } from './WithdrawalFeeBadge';
 
 const PAYMENT_ICON_MAP: Record<string, { src: string; wide?: boolean }> = {
   'binance-pay': { src: '/assets/icons/payments/binance_pay.png' },
@@ -625,12 +627,22 @@ export const WithdrawalServiceOverlay: React.FC<WithdrawalServiceOverlayProps> =
           </div>
 
           <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
-            <div className="text-left sm:text-right">
+            <div className="flex flex-col items-start sm:items-end">
               <div className="text-[14px] font-extrabold font-mono-num text-white">
                 {formatMoney(req.amount, req.currency)}
               </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 justify-end">
+                <WithdrawalFeeBadge
+                  amount={req.amount}
+                  currencySymbol={getCurrencyConfig(req.currency as CurrencyCode)?.symbol || '$'}
+                  align="right"
+                />
+              </div>
+              <div className="text-[10px] font-mono-num text-[#2CE07F] mt-0.5">
+                Net: {formatMoney(calculateWithdrawalFee(req.amount).netReceiveAmount, req.currency)}
+              </div>
               {userInfo && (
-                <div className="text-[10.5px] font-mono-num text-[#8E96B0]">
+                <div className="text-[10px] font-mono-num text-[#8E96B0]">
                   Live: {formatMoney(userInfo.liveBalance, userInfo.currency)}
                 </div>
               )}

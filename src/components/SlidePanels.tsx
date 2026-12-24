@@ -31,6 +31,7 @@ import { MobileBottomNav, MobileNavKey } from './MobileBottomNav';
 interface SupportSlidePanelProps {
   onClose: () => void;
   onMobileNavSelect?: (key: MobileNavKey) => void;
+  onStartInteractiveTutorial?: () => void;
 }
 
 type SupportSubView = 'menu' | 'faq' | 'tutorials' | 'ticket';
@@ -38,6 +39,7 @@ type SupportSubView = 'menu' | 'faq' | 'tutorials' | 'ticket';
 export const SupportSlidePanel: React.FC<SupportSlidePanelProps> = ({
   onClose,
   onMobileNavSelect,
+  onStartInteractiveTutorial,
 }) => {
   const [subView, setSubView] = useState<SupportSubView>('menu');
   const [topic, setTopic] = useState('Trading & Chart Execution');
@@ -220,6 +222,27 @@ export const SupportSlidePanel: React.FC<SupportSlidePanelProps> = ({
 
       {subView === 'tutorials' && (
         <div className="flex-1 px-4 pb-4 overflow-y-auto dark-scroll flex flex-col gap-2.5">
+          {onStartInteractiveTutorial && (
+            <div className="p-3.5 rounded-[8px] bg-[#202B42] border border-[#0095FF]/45 mb-1">
+              <div className="text-[12.5px] font-bold text-white mb-1">
+                Interactive Welcome Guide
+              </div>
+              <div className="text-[11px] text-[#C6CDE0] leading-relaxed mb-3">
+                Take a guided 2-minute walkthrough: pick an asset, try a risk-free demo prediction, and explore the terminal.
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onStartInteractiveTutorial();
+                }}
+                className="w-full h-[36px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.985] transition-all text-[12px] font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <span>Start Interactive Tutorial</span>
+                <ChevronRight className="w-3.5 h-3.5 stroke-[2.6]" />
+              </button>
+            </div>
+          )}
           {[
             [
               '1. Select Pair & Payout',

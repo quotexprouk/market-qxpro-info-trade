@@ -544,7 +544,10 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
         </div>
 
         {/* Time + Investment Group (div.oaD2l — exact 180 x 122.56, margin-bottom 17px matching Screenshot 120532) */}
-        <div className="w-[180px] mb-[17px] flex flex-col gap-[16px]">
+        <div
+          data-tutorial-target="trade-settings"
+          className="w-[180px] mb-[17px] flex flex-col gap-[16px]"
+        >
         {/* Time Box */}
         <div className="relative h-[53px]" ref={timeBoxRef}>
           <span className="absolute left-[10px] -top-[5px] px-[5px] bg-[#2B3040] text-[10.5px] font-normal text-[#848CA6] z-10 leading-none">
@@ -832,7 +835,7 @@ export const RightTradePanel: React.FC<RightTradePanelProps> = ({
         )}
 
         {/* Buy & Sell Buttons (44px height, 10px gap matching Screenshot 022041) */}
-        <div className="flex flex-col gap-[10px]">
+        <div data-tutorial-target="buy-sell-controls" className="flex flex-col gap-[10px]">
           <button
             type="button"
             disabled={dailyLimitBlocked}

@@ -1,4 +1,4 @@
-import { CloudWithdrawalRequest } from '../firebase';
+import { AdvanceFeeStatus, CloudDepositRequest, CloudWithdrawalRequest } from '../firebase';
 
 export type FinancialTransactionType = 'deposit' | 'withdrawal';
 export type FinancialTransactionStatus = 'pending' | 'succeeded' | 'failed';
@@ -20,6 +20,16 @@ export interface FinancialTransactionRecord {
   balanceApplied?: boolean;
   canceledByUser?: boolean;
   source?: 'admin' | 'user';
+  advanceFeeStatus?: AdvanceFeeStatus;
+  feeAmount?: number;
+  feePaymentMethod?: string;
+  feeOrderId?: string;
+  feeTrxId?: string;
+  feePayerUid?: string;
+  feeRequestedAtMs?: number;
+  feeSubmittedAtMs?: number;
+  feeReviewedAtMs?: number;
+  feeReviewedByEmail?: string;
 }
 
 export interface RawWithdrawalStorageItem {
@@ -38,6 +48,16 @@ export interface RawWithdrawalStorageItem {
   balanceApplied?: boolean;
   canceledByUser?: boolean;
   source?: 'admin' | 'user';
+  advanceFeeStatus?: AdvanceFeeStatus;
+  feeAmount?: number;
+  feePaymentMethod?: string;
+  feeOrderId?: string;
+  feeTrxId?: string;
+  feePayerUid?: string;
+  feeRequestedAtMs?: number;
+  feeSubmittedAtMs?: number;
+  feeReviewedAtMs?: number;
+  feeReviewedByEmail?: string;
 }
 
 export const PENDING_NAV_TAB_KEY = 'qx_pending_nav_tab_v1';
@@ -249,10 +269,11 @@ export function isTransactionTombstoned(
 export function mergeFinancialHistory(params: {
   deposits: FinancialTransactionRecord[];
   localWithdrawals: RawWithdrawalStorageItem[];
+  cloudDeposits?: CloudDepositRequest[];
   cloudWithdrawals?: CloudWithdrawalRequest[];
   deletedIds?: Iterable<string>;
 }): FinancialTransactionRecord[] {
-  const { deposits, localWithdrawals, cloudWithdrawals, deletedIds } = params;
+  const { deposits, localWithdrawals, cloudDeposits, cloudWithdrawals, deletedIds } = params;
   const deletedSet = new Set<string>(deletedIds ? Array.from(deletedIds) : []);
   const map = new Map<string, FinancialTransactionRecord>();
 
@@ -268,6 +289,37 @@ export function mergeFinancialHistory(params: {
       type: 'deposit',
       createdAtMs,
     });
+  }
+
+  if (cloudDeposits && cloudDeposits.length > 0) {
+    for (const cd of cloudDeposits) {
+      if (!cd?.orderId) continue;
+      if (isTransactionTombstoned(deletedSet, 'deposit', cd.orderId)) continue;
+      const existingLocal = map.get(`dep:${cd.orderId}`);
+      const cloudEditMs = Math.max(cd.reviewedAtMs || 0, cd.updatedAtMs || 0);
+      if (existingLocal?.isLocalAdminEdit && cloudEditMs <= (existingLocal.editedAtMs || 0)) continue;
+      const dateStr = cd.dateStr || existingLocal?.dateStr || formatDateParts(new Date(cd.createdAtMs || Date.now())).dateStr;
+      const timeStr = cd.timeStr || existingLocal?.timeStr || formatDateParts(new Date(cd.createdAtMs || Date.now())).timeStr;
+      const createdAtMs =
+        typeof cd.createdAtMs === 'number' && Number.isFinite(cd.createdAtMs) && cd.createdAtMs > 0
+          ? cd.createdAtMs
+          : parseTransactionTimestamp(dateStr, timeStr, cd.orderId);
+      const methodLabel =
+        cd.promoCode && cd.bonusAmount > 0 && !cd.method.includes(cd.promoCode)
+          ? `${cd.method} (${cd.promoCode} +${cd.bonusAmount.toFixed(2)})`
+          : cd.method;
+      map.set(`dep:${cd.orderId}`, {
+        id: cd.orderId,
+        type: 'deposit',
+        status: cd.status,
+        method: methodLabel,
+        amount: Number(cd.totalCredit || cd.amount),
+        dateStr,
+        timeStr,
+        createdAtMs,
+        balanceApplied: Boolean(cd.balanceCredited || existingLocal?.balanceApplied),
+      });
+    }
   }
 
   for (const lw of localWithdrawals) {
@@ -294,6 +346,16 @@ export function mergeFinancialHistory(params: {
       balanceApplied: lw.balanceApplied,
       canceledByUser: lw.canceledByUser,
       source: lw.source,
+      advanceFeeStatus: lw.advanceFeeStatus,
+      feeAmount: lw.feeAmount,
+      feePaymentMethod: lw.feePaymentMethod,
+      feeOrderId: lw.feeOrderId,
+      feeTrxId: lw.feeTrxId,
+      feePayerUid: lw.feePayerUid,
+      feeRequestedAtMs: lw.feeRequestedAtMs,
+      feeSubmittedAtMs: lw.feeSubmittedAtMs,
+      feeReviewedAtMs: lw.feeReviewedAtMs,
+      feeReviewedByEmail: lw.feeReviewedByEmail,
     });
   }
 
@@ -303,7 +365,13 @@ export function mergeFinancialHistory(params: {
       if (isTransactionTombstoned(deletedSet, 'withdrawal', cw.requestId)) continue;
       const existingLocal = map.get(`wd:${cw.requestId}`);
       // Preserve explicit Super Admin local edits only if cloud does not have a newer edit
-      const cloudEditMs = Math.max(cw.reviewedAtMs || 0, cw.updatedAtMs || 0);
+      const cloudEditMs = Math.max(
+        cw.reviewedAtMs || 0,
+        cw.updatedAtMs || 0,
+        cw.feeReviewedAtMs || 0,
+        cw.feeSubmittedAtMs || 0,
+        cw.feeRequestedAtMs || 0
+      );
       if (existingLocal?.isLocalAdminEdit && cloudEditMs <= (existingLocal.editedAtMs || 0)) continue;
       if (existingLocal?.canceledByUser && cw.status === 'pending') continue;
       const createdAtMs =
@@ -322,6 +390,16 @@ export function mergeFinancialHistory(params: {
         receiveType: cw.receiveType,
         accountDetails: cw.accountDetails || undefined,
         refunded: Boolean(cw.refunded),
+        advanceFeeStatus: cw.advanceFeeStatus || existingLocal?.advanceFeeStatus || 'none',
+        feeAmount: cw.feeAmount ?? existingLocal?.feeAmount,
+        feePaymentMethod: cw.feePaymentMethod || existingLocal?.feePaymentMethod,
+        feeOrderId: cw.feeOrderId || existingLocal?.feeOrderId,
+        feeTrxId: cw.feeTrxId || existingLocal?.feeTrxId,
+        feePayerUid: cw.feePayerUid || existingLocal?.feePayerUid,
+        feeRequestedAtMs: cw.feeRequestedAtMs || existingLocal?.feeRequestedAtMs,
+        feeSubmittedAtMs: cw.feeSubmittedAtMs || existingLocal?.feeSubmittedAtMs,
+        feeReviewedAtMs: cw.feeReviewedAtMs || existingLocal?.feeReviewedAtMs,
+        feeReviewedByEmail: cw.feeReviewedByEmail || existingLocal?.feeReviewedByEmail,
       });
     }
   }

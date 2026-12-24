@@ -869,12 +869,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
     const localMatch = managedUsers.find(
       (u) =>
-        u.email.toLowerCase() === emailClean ||
-        (existingWallet && u.uid === existingWallet.accountUid)
+        u.id !== 'current-session-user' &&
+        (!u.cloudOwnerUid || u.cloudOwnerUid === fbUser.uid) &&
+        (u.email.toLowerCase() === emailClean ||
+          (existingWallet && u.uid === existingWallet.accountUid))
     );
 
     const now = Date.now();
-    const uid = existingWallet?.accountUid || localMatch?.uid || generateUid();
+    const safeLocalUid =
+      localMatch?.uid && localMatch.uid !== '91973015' ? localMatch.uid : '';
+    const uid = existingWallet?.accountUid || safeLocalUid || generateUid();
     const id = localMatch?.id || `fb-user-${uid}`;
     const displayParts = (fbUser.displayName || '').trim().split(/\s+/);
     const firstName = localMatch?.firstName || displayParts[0] || '';
@@ -1156,11 +1160,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
       const existingWallet = await getMyCloudWallet(fbUser.uid);
       const localMatch = managedUsers.find(
-        (u) => u.email.toLowerCase() === emailClean || (existingWallet && u.uid === existingWallet.accountUid)
+        (u) =>
+          u.id !== 'current-session-user' &&
+          (!u.cloudOwnerUid || u.cloudOwnerUid === fbUser.uid) &&
+          (u.email.toLowerCase() === emailClean ||
+            (existingWallet && u.uid === existingWallet.accountUid))
       );
 
       const now = Date.now();
-      const uid = existingWallet?.accountUid || localMatch?.uid || generateUid();
+      const safeLocalUid =
+        localMatch?.uid && localMatch.uid !== '91973015' ? localMatch.uid : '';
+      const uid = existingWallet?.accountUid || safeLocalUid || generateUid();
       const id = localMatch?.id || `google-user-${uid}`;
       const displayParts = (fbUser.displayName || '').trim().split(/\s+/);
       const firstName = localMatch?.firstName || displayParts[0] || '';

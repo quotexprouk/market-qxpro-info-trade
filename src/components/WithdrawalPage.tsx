@@ -35,6 +35,8 @@ import {
   POPULAR_DEPOSIT_METHODS,
 } from '../data/depositMethods';
 import { LoadingOverlay } from './LoadingOverlay';
+import { WithdrawalFeeBadge } from './WithdrawalFeeBadge';
+import { calculateWithdrawalFee, formatCurrencyFull } from '../utils/withdrawalFee';
 import {
   WithdrawalOtpEmailDetailsPage,
   WithdrawalOtpModal,
@@ -226,7 +228,7 @@ const FAQ_LEFT: FaqItem[] = [
     id: 'faq-4',
     question: 'Is there any fee for depositing or withdrawing funds from the account?',
     answer:
-      'Your first 2 withdrawals within 24 hours are completely commission-free. After that, a 3% fee applies per withdrawal request.',
+      'Deposits are commission-free. A fixed 10% commission fee applies to every withdrawal request (for both users and admins). For example, withdrawing $1,000 has a $100 fee and you receive $900.',
   },
   {
     id: 'faq-5',
@@ -312,6 +314,7 @@ interface WithdrawalPageProps {
   onOpenExchangeCurrency: () => void;
   onOpenFullFaq: () => void;
   onPlayNotificationSound?: () => void;
+  onOpenPayFee?: (tx: FinancialTransactionRecord) => void;
 }
 
 function formatOtpTimestamp(timestampMs: number = Date.now()): string {
@@ -342,6 +345,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   onOpenExchangeCurrency,
   onOpenFullFaq,
   onPlayNotificationSound,
+  onOpenPayFee,
 }) => {
   const effectiveDeletedIds = useMemo(
     () => deletedIds ?? loadDeletedHistoryIds(accountId),
@@ -379,12 +383,17 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   const methodMenuRef = useRef<HTMLDivElement>(null);
   const receiveMenuRef = useRef<HTMLDivElement>(null);
   const otpTimerRef = useRef<number | null>(null);
+  const otpAutoOpenTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (otpTimerRef.current !== null) {
         window.clearTimeout(otpTimerRef.current);
         otpTimerRef.current = null;
+      }
+      if (otpAutoOpenTimerRef.current !== null) {
+        window.clearTimeout(otpAutoOpenTimerRef.current);
+        otpAutoOpenTimerRef.current = null;
       }
     };
   }, []);
@@ -450,6 +459,16 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
           receiveType: cr.receiveType,
           accountDetails: cr.accountDetails || undefined,
           refunded: Boolean(cr.refunded),
+          advanceFeeStatus: cr.advanceFeeStatus || 'none',
+          feeAmount: cr.feeAmount,
+          feePaymentMethod: cr.feePaymentMethod,
+          feeOrderId: cr.feeOrderId,
+          feeTrxId: cr.feeTrxId,
+          feePayerUid: cr.feePayerUid,
+          feeRequestedAtMs: cr.feeRequestedAtMs,
+          feeSubmittedAtMs: cr.feeSubmittedAtMs,
+          feeReviewedAtMs: cr.feeReviewedAtMs,
+          feeReviewedByEmail: cr.feeReviewedByEmail,
         });
       }
       const next = Array.from(merged.values())
@@ -483,7 +502,13 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   );
 
   const handleCancelPendingWithdrawal = (item: FinancialTransactionRecord) => {
-    if (item.type !== 'withdrawal' || item.status !== 'pending') return;
+    if (
+      item.type !== 'withdrawal' ||
+      item.status !== 'pending' ||
+      (item.advanceFeeStatus && item.advanceFeeStatus !== 'none')
+    ) {
+      return;
+    }
     let shouldRefund = false;
     setRequests((prev) => {
       let found = false;
@@ -649,12 +674,18 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
     if (otpTimerRef.current !== null) {
       window.clearTimeout(otpTimerRef.current);
     }
+    if (otpAutoOpenTimerRef.current !== null) {
+      window.clearTimeout(otpAutoOpenTimerRef.current);
+      otpAutoOpenTimerRef.current = null;
+    }
     setPendingDraft(draft);
     setOtpModalOpen(false);
     setOtpNotifVisible(false);
+    setOtpEmailDetailsOpen(false);
     setIsPreparingOtp(true);
 
-    // Show smooth ~1.15s loading before dropping down 2-step verification notification + sound
+    // Show smooth ~1.15s loading before dropping down 2-step verification notification + sound,
+    // then automatically slide into the full-screen code page 1 second later.
     otpTimerRef.current = window.setTimeout(() => {
       otpTimerRef.current = null;
       const nowMs = Date.now();
@@ -667,23 +698,44 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
       setOtpModalOpen(true);
       setOtpNotifVisible(true);
       onPlayNotificationSound?.();
+
+      otpAutoOpenTimerRef.current = window.setTimeout(() => {
+        otpAutoOpenTimerRef.current = null;
+        setOtpNotifVisible(false);
+        setOtpEmailDetailsOpen(true);
+      }, 1000);
     }, 1150);
   };
 
   const handleResendOtpCode = () => {
+    if (otpAutoOpenTimerRef.current !== null) {
+      window.clearTimeout(otpAutoOpenTimerRef.current);
+      otpAutoOpenTimerRef.current = null;
+    }
     const nowMs = Date.now();
     const freshCode = String(100000 + Math.floor(Math.random() * 900000));
     setOtpCode(freshCode);
     setOtpCreatedAtMs(nowMs);
     setOtpTimeLabel(formatOtpTimestamp(nowMs));
+    setOtpEmailDetailsOpen(false);
     setOtpNotifVisible(true);
     onPlayNotificationSound?.();
+
+    otpAutoOpenTimerRef.current = window.setTimeout(() => {
+      otpAutoOpenTimerRef.current = null;
+      setOtpNotifVisible(false);
+      setOtpEmailDetailsOpen(true);
+    }, 1000);
   };
 
   const handleCancelOtp = () => {
     if (otpTimerRef.current !== null) {
       window.clearTimeout(otpTimerRef.current);
       otpTimerRef.current = null;
+    }
+    if (otpAutoOpenTimerRef.current !== null) {
+      window.clearTimeout(otpAutoOpenTimerRef.current);
+      otpAutoOpenTimerRef.current = null;
     }
     setIsPreparingOtp(false);
     setOtpModalOpen(false);
@@ -695,6 +747,10 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   };
 
   const handleOtpVerifySuccess = () => {
+    if (otpAutoOpenTimerRef.current !== null) {
+      window.clearTimeout(otpAutoOpenTimerRef.current);
+      otpAutoOpenTimerRef.current = null;
+    }
     const draft = pendingDraft;
     setOtpModalOpen(false);
     setOtpNotifVisible(false);
@@ -888,6 +944,26 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                         {accountCurrency}
                       </span>
                     </label>
+                    {(() => {
+                      const parsed = Number(amountInput);
+                      if (!Number.isFinite(parsed) || parsed <= 0) return null;
+                      const fee = calculateWithdrawalFee(parsed);
+                      return (
+                        <div className="mt-[6px] flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] text-[#9BA3BC]">
+                          <WithdrawalFeeBadge
+                            amount={parsed}
+                            currencySymbol={currencySymbol}
+                            align="left"
+                          />
+                          <span className="tabular-nums">
+                            Receive:{' '}
+                            <strong className="text-[#2CE07F] font-semibold">
+                              {formatCurrencyFull(fee.netReceiveAmount, currencySymbol)}
+                            </strong>
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Payment Method Dropdown (Locked strictly to user's deposit method) */}
@@ -1182,34 +1258,115 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                               </span>
                             </span>
 
-                            {isPendingWithdrawal && (
-                              <>
-                                <div className="w-full max-w-[205px] px-[12px] py-[10px] rounded-[7px] bg-[#2C313E] text-[11.5px] leading-[1.45] text-[#DCE1EE]">
-                                  The withdrawal is currently being processed on the side of the
-                                  financial operator. Please wait - the funds should be received
-                                  within 48 hours.
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCancelPendingWithdrawal(item)}
-                                  className="h-[30px] px-[14px] rounded-[5px] bg-[#33394A] hover:bg-[#41485D] border border-[#454C61] text-white text-[12px] font-medium cursor-pointer transition-colors"
-                                >
-                                  Cancel
-                                </button>
-                              </>
-                            )}
+                            {isPendingWithdrawal && (() => {
+                              const advStatus = item.advanceFeeStatus || 'none';
+                              const feeAmt =
+                                typeof item.feeAmount === 'number' && item.feeAmount > 0
+                                  ? item.feeAmount
+                                  : calculateWithdrawalFee(item.amount).feeAmount;
+
+                              if (advStatus === 'approved') {
+                                return (
+                                  <div className="w-full max-w-[215px] px-[12px] py-[10px] rounded-[7px] bg-[#0FAF59]/12 border border-[#0FAF59]/35 text-[11.5px] leading-[1.45] text-[#DCE1EE]">
+                                    <div className="text-[#2ED17B] font-semibold mb-[3px]">
+                                      Advance fee verified
+                                    </div>
+                                    The withdrawal is currently being processed on the side of the
+                                    financial operator. Your advance fee has been verified. Please
+                                    wait - the funds should be received within{' '}
+                                    <strong className="text-white">3 hours</strong>.
+                                  </div>
+                                );
+                              }
+
+                              if (advStatus === 'submitted') {
+                                return (
+                                  <>
+                                    <div className="w-full max-w-[215px] px-[12px] py-[10px] rounded-[7px] bg-[#0099FA]/12 border border-[#0099FA]/35 text-[11.5px] leading-[1.45] text-[#DCE1EE]">
+                                      Your advance fee payment proof has been submitted. Our team is
+                                      verifying it now.
+                                    </div>
+                                    <span className="inline-flex items-center gap-[5px] px-[10px] py-[4px] rounded-[5px] bg-[#0099FA]/18 border border-[#0099FA]/40 text-[#5CC0FF] text-[11px] font-semibold">
+                                      Fee submitted — waiting for verification
+                                    </span>
+                                  </>
+                                );
+                              }
+
+                              if (advStatus === 'requested') {
+                                return (
+                                  <>
+                                    <div className="w-full max-w-[215px] px-[12px] py-[10px] rounded-[7px] bg-[#F0B90B]/12 border border-[#F0B90B]/40 text-[11.5px] leading-[1.45] text-[#DCE1EE]">
+                                      To receive your full withdrawal amount without deduction,
+                                      please easily pay your 10% withdrawal fee (
+                                      <strong className="text-[#F8D159]">
+                                        {formatCurrencyFull(feeAmt, currencySymbol)}
+                                      </strong>
+                                      ) in advance to complete your withdrawal.
+                                    </div>
+                                    {onOpenPayFee && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenPayFee(item)}
+                                        className="h-[30px] px-[14px] rounded-[5px] bg-[#0FAF59] hover:bg-[#13C264] border border-[#22CE72]/60 text-white text-[12px] font-semibold cursor-pointer transition-colors"
+                                      >
+                                        Pay Fee
+                                      </button>
+                                    )}
+                                  </>
+                                );
+                              }
+
+                              if (advStatus === 'rejected_unpaid') {
+                                return (
+                                  <div className="w-full max-w-[215px] px-[12px] py-[10px] rounded-[7px] bg-[#EC5543]/12 border border-[#EC5543]/40 text-[11.5px] leading-[1.45] text-[#DCE1EE]">
+                                    <div className="text-[#FF8577] font-semibold mb-[3px]">
+                                      Advance fee not verified (Unpaid)
+                                    </div>
+                                    We could not verify your advance fee payment. Please contact
+                                    support to request a retry link and complete your withdrawal.
+                                  </div>
+                                );
+                              }
+
+                              return (
+                                <>
+                                  <div className="w-full max-w-[205px] px-[12px] py-[10px] rounded-[7px] bg-[#2C313E] text-[11.5px] leading-[1.45] text-[#DCE1EE]">
+                                    The withdrawal is currently being processed on the side of the
+                                    financial operator. Please wait - the funds should be received
+                                    within 48 hours.
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCancelPendingWithdrawal(item)}
+                                    className="h-[30px] px-[14px] rounded-[5px] bg-[#33394A] hover:bg-[#41485D] border border-[#454C61] text-white text-[12px] font-medium cursor-pointer transition-colors"
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              );
+                            })()}
                           </span>
                           <span className={`font-normal text-[#DCE1EE] truncate pr-2 ${isPendingWithdrawal ? 'pt-[2px]' : ''}`}>
                             {item.method}
                           </span>
                           <span
-                            className={`text-right font-medium tabular-nums whitespace-nowrap pl-2 ${
+                            className={`flex flex-col items-end justify-center gap-[3px] text-right font-medium tabular-nums whitespace-nowrap pl-2 ${
                               isPendingWithdrawal ? 'pt-[2px]' : ''
                             } ${isDeposit ? 'text-[#0FAF59]' : 'text-[#FF6251]'}`}
                           >
-                            {isDeposit ? '+' : '-'}
-                            {currencySymbol}
-                            {formattedAmount}
+                            <span>
+                              {isDeposit ? '+' : '-'}
+                              {currencySymbol}
+                              {formattedAmount}
+                            </span>
+                            {!isDeposit && (
+                              <WithdrawalFeeBadge
+                                amount={item.amount}
+                                currencySymbol={currencySymbol}
+                                align="right"
+                              />
+                            )}
                           </span>
                         </div>
                       );
@@ -1267,7 +1424,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
             <div className="flex items-center gap-[10px]">
               <Percent className="w-[14px] h-[14px] text-[#0FAF59] shrink-0 stroke-[2.4]" />
               <span className="text-[#C7CEE0]">
-                First 2 withdrawals in 24 hours are commission-free; then a 3% fee applies
+                10% commission fee applies to every withdrawal (you receive 90% net payout)
               </span>
             </div>
           </div>
@@ -1304,7 +1461,20 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
         code={otpCode}
         timeLabel={otpTimeLabel}
         createdAtMs={otpCreatedAtMs ?? undefined}
-        onOpenDetails={() => setOtpEmailDetailsOpen(true)}
+        onCopyFromBanner={() => {
+          if (otpAutoOpenTimerRef.current !== null) {
+            window.clearTimeout(otpAutoOpenTimerRef.current);
+            otpAutoOpenTimerRef.current = null;
+          }
+        }}
+        onOpenDetails={() => {
+          if (otpAutoOpenTimerRef.current !== null) {
+            window.clearTimeout(otpAutoOpenTimerRef.current);
+            otpAutoOpenTimerRef.current = null;
+          }
+          setOtpNotifVisible(false);
+          setOtpEmailDetailsOpen(true);
+        }}
         onDismissAfterCopy={() => setOtpNotifVisible(false)}
       />
 
@@ -1321,13 +1491,20 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
         onClose={handleCancelOtp}
       />
 
-      {/* Full Verification Email Details Tab Page (fades in when notification is clicked) */}
+      {/* Full Verification Email Details Tab Page (auto-slides open 1s after notification & fades out after 30s) */}
       <WithdrawalOtpEmailDetailsPage
         open={otpEmailDetailsOpen && Boolean(otpCode)}
         code={otpCode}
         recipientEmail={accountEmail || 'me'}
         createdAtMs={otpCreatedAtMs ?? Date.now()}
-        onClose={() => setOtpEmailDetailsOpen(false)}
+        autoCloseSeconds={30}
+        onClose={() => {
+          if (otpAutoOpenTimerRef.current !== null) {
+            window.clearTimeout(otpAutoOpenTimerRef.current);
+            otpAutoOpenTimerRef.current = null;
+          }
+          setOtpEmailDetailsOpen(false);
+        }}
       />
     </div>
   );

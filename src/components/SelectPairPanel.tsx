@@ -11,6 +11,7 @@ interface SelectPairPanelProps {
   onSelectPair: (pair: AssetPair) => void;
   onClose: () => void;
   mobileModal?: boolean;
+  tutorialHint?: string;
 }
 
 const CATEGORIES: Array<{ key: PairCategory; label: string }> = [
@@ -29,12 +30,14 @@ export const SelectPairPanel: React.FC<SelectPairPanelProps> = ({
   onSelectPair,
   onClose,
   mobileModal = false,
+  tutorialHint,
 }) => {
   const [category, setCategory] = useState<PairCategory>('currencies');
   const [query, setQuery] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [sortDesc, setSortDesc] = useState(true);
   const [mobileSortMode, setMobileSortMode] = useState<'default' | 'name' | 'profit' | 'change'>('default');
+  const [hintDismissed, setHintDismissed] = useState(false);
 
   const visiblePairs = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -157,6 +160,22 @@ export const SelectPairPanel: React.FC<SelectPairPanelProps> = ({
             )}
           </div>
         </div>
+
+        {tutorialHint && !hintDismissed && (
+          <div className="mx-4 mb-3 px-3 py-2.5 rounded-[6px] bg-[#2D3652] border border-[#425178] flex items-center justify-between gap-2 shrink-0">
+            <span className="text-[12.5px] font-medium text-[#EBF0FA] leading-snug">
+              {tutorialHint}
+            </span>
+            <button
+              type="button"
+              onClick={() => setHintDismissed(true)}
+              aria-label="Dismiss hint"
+              className="w-[20px] h-[20px] rounded-full bg-[#1C2130] hover:bg-[#131722] text-[#C8CFE2] hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            >
+              <X className="w-[11px] h-[11px] stroke-[2.6]" />
+            </button>
+          </div>
+        )}
 
         {/* Divider + Sort By Row */}
         <div className="mx-4 border-t border-[#2E313C] shrink-0" />
@@ -377,6 +396,22 @@ export const SelectPairPanel: React.FC<SelectPairPanelProps> = ({
           )}
         </div>
       </div>
+
+      {tutorialHint && !hintDismissed && (
+        <div className="mx-[11px] mb-[10px] px-[12px] py-[8px] rounded-[5px] bg-[#363E59] border border-[#465173] flex items-center justify-between gap-2 shrink-0">
+          <span className="text-[11.5px] font-medium text-[#EFF3FC] leading-snug">
+            {tutorialHint}
+          </span>
+          <button
+            type="button"
+            onClick={() => setHintDismissed(true)}
+            aria-label="Dismiss hint"
+            className="w-[18px] h-[18px] rounded-full bg-[#1B1F2C] hover:bg-[#10131C] text-[#D0D6E6] hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+          >
+            <X className="w-[10px] h-[10px] stroke-[2.6]" />
+          </button>
+        </div>
+      )}
 
       {/* Table Column Headers (-10%) */}
       <div className="mx-[11px] pb-[8px] mb-[5px] grid grid-cols-[minmax(88px,1fr)_50px_48px_36px] min-[380px]:grid-cols-[minmax(112px,1fr)_64px_62px_44px] sm:grid-cols-[minmax(222px,1fr)_104px_86px_58px] items-center text-[9.5px] min-[380px]:text-[10px] sm:text-[10.5px] font-medium text-[#8C8C8C] border-b border-[#3B3B3B] shrink-0">

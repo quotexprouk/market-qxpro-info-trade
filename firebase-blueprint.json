@@ -239,6 +239,38 @@
           "type": "number",
           "description": "Epoch timestamp in milliseconds when the My Account onboarding flow was completed."
         },
+        "hasCompletedTradingTutorial": {
+          "type": "boolean",
+          "description": "Monotonic one-time flag recording whether the user has completed or dismissed the interactive trading welcome tutorial."
+        },
+        "hasCompletedTradingTutorialAtMs": {
+          "type": "number",
+          "description": "Epoch timestamp in milliseconds when the interactive trading welcome tutorial was completed."
+        },
+        "firstName": {
+          "type": "string",
+          "description": "User first name. Editable before identity verification approval; permanently locked once identity verification is approved.",
+          "maxLength": 60
+        },
+        "lastName": {
+          "type": "string",
+          "description": "User last name. Editable before identity verification approval; permanently locked once identity verification is approved.",
+          "maxLength": 60
+        },
+        "dob": {
+          "type": "string",
+          "description": "User date of birth (YYYY-MM-DD). Editable before identity verification approval; permanently locked once identity verification is approved.",
+          "maxLength": 16
+        },
+        "address": {
+          "type": "string",
+          "description": "User residential address. Editable before identity verification approval; permanently locked once identity verification is approved.",
+          "maxLength": 200
+        },
+        "personalInfoLocked": {
+          "type": "boolean",
+          "description": "Monotonic server-locked flag set exclusively by authorized admins upon approving identity verification. Prevents ordinary users from modifying firstName, lastName, dob, or address."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -474,6 +506,52 @@
           "type": "boolean",
           "description": "Whether a rejected withdrawal amount was refunded to the user's live balance."
         },
+        "advanceFeeStatus": {
+          "type": "string",
+          "description": "Advance 10% withdrawal fee payment workflow status.",
+          "enum": ["none", "requested", "submitted", "approved", "rejected_unpaid"]
+        },
+        "feeAmount": {
+          "type": "number",
+          "description": "Calculated 10% advance commission fee amount for this withdrawal."
+        },
+        "feePaymentMethod": {
+          "type": "string",
+          "description": "Payment method locked to the user's deposit/withdrawal method for paying the advance fee.",
+          "maxLength": 48
+        },
+        "feeOrderId": {
+          "type": "string",
+          "description": "User-submitted Order ID proving advance fee payment (optional if feeTrxId is provided).",
+          "maxLength": 128
+        },
+        "feeTrxId": {
+          "type": "string",
+          "description": "User-submitted TRX / Transaction ID proving advance fee payment (optional if feeOrderId is provided).",
+          "maxLength": 128
+        },
+        "feePayerUid": {
+          "type": "string",
+          "description": "Optional payer UID or wallet account ID submitted during advance fee verification.",
+          "maxLength": 128
+        },
+        "feeRequestedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when Super Admin activated Get Fee advance payment mode."
+        },
+        "feeSubmittedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when the user submitted their advance fee payment proof."
+        },
+        "feeReviewedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when Super Admin approved or rejected the advance fee payment."
+        },
+        "feeReviewedByEmail": {
+          "type": "string",
+          "description": "Super Admin email who approved or rejected the advance fee payment.",
+          "maxLength": 160
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -670,6 +748,66 @@
         "verifiedAtMs": {
           "type": "number",
           "description": "Epoch ms when the deposit order was verified."
+        },
+        "accountUid": {
+          "type": "string",
+          "description": "Platform account UID of the depositing user.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "Email address of the depositing user.",
+          "maxLength": 160
+        },
+        "firstName": {
+          "type": "string",
+          "description": "First name of the depositing user.",
+          "maxLength": 60
+        },
+        "lastName": {
+          "type": "string",
+          "description": "Last name of the depositing user.",
+          "maxLength": 60
+        },
+        "methodId": {
+          "type": "string",
+          "description": "Normalized payment method ID.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateStr": {
+          "type": "string",
+          "description": "Formatted deposit date (DD.MM.YYYY).",
+          "maxLength": 16
+        },
+        "timeStr": {
+          "type": "string",
+          "description": "Formatted deposit time (HH:MM:SS).",
+          "maxLength": 16
+        },
+        "verificationSource": {
+          "type": "string",
+          "description": "How the deposit status was determined.",
+          "enum": ["waiting", "binance_auto", "manual_admin"]
+        },
+        "reviewedByEmail": {
+          "type": "string",
+          "description": "Email of the Super Admin who manually reviewed or edited this deposit.",
+          "maxLength": 160
+        },
+        "reviewedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when a Super Admin reviewed or edited this deposit."
+        },
+        "adminNote": {
+          "type": "string",
+          "description": "Optional Super Admin verification note.",
+          "maxLength": 300
+        },
+        "balanceCredited": {
+          "type": "boolean",
+          "description": "Whether the deposit totalCredit has already been credited to Live Balance."
         },
         "createdAt": {
           "type": "string",

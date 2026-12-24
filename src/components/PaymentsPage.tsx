@@ -6,6 +6,8 @@ import {
   FinancialTransactionRecord,
   formatPaymentsDateTime,
 } from '../utils/financialHistory';
+import { WithdrawalFeeBadge } from './WithdrawalFeeBadge';
+import { calculateWithdrawalFee, formatCurrencyFull } from '../utils/withdrawalFee';
 
 interface PaymentsPageProps {
   accountCurrency: CurrencyCode;
@@ -15,6 +17,7 @@ interface PaymentsPageProps {
   onNavigateTab: (tab: WorkspaceSubTab) => void;
   onOpenExchangeCurrency: () => void;
   onCancelPendingWithdrawal?: (tx: FinancialTransactionRecord) => void;
+  onOpenPayFee?: (tx: FinancialTransactionRecord) => void;
 }
 
 const ITEMS_PER_PAGE = 12;
@@ -27,6 +30,7 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
   onNavigateTab,
   onOpenExchangeCurrency,
   onCancelPendingWithdrawal,
+  onOpenPayFee,
 }) => {
   const [page, setPage] = useState<number>(1);
 
@@ -204,15 +208,32 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
                               <span className="font-normal text-[#DCE1EE]">
                                 {isPendingDeposit ? 'Processing' : 'Waiting confirmation'}
                               </span>
-                              {isPendingWithdrawal && onCancelPendingWithdrawal && (
-                                <button
-                                  type="button"
-                                  onClick={() => onCancelPendingWithdrawal(tx)}
-                                  className="h-[28px] px-[12px] rounded-[5px] bg-[#33394A] hover:bg-[#41485D] border border-[#454C61] text-white text-[12px] font-medium cursor-pointer transition-colors"
-                                >
-                                  Cancel
-                                </button>
-                              )}
+                              {isPendingWithdrawal && (() => {
+                                const advStatus = tx.advanceFeeStatus || 'none';
+                                if (advStatus === 'requested' && onOpenPayFee) {
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenPayFee(tx)}
+                                      className="h-[28px] px-[12px] rounded-[5px] bg-[#0FAF59] hover:bg-[#13C264] border border-[#22CE72]/60 text-white text-[12px] font-semibold cursor-pointer transition-colors"
+                                    >
+                                      Pay Fee
+                                    </button>
+                                  );
+                                }
+                                if (advStatus === 'none' && onCancelPendingWithdrawal) {
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => onCancelPendingWithdrawal(tx)}
+                                      className="h-[28px] px-[12px] rounded-[5px] bg-[#33394A] hover:bg-[#41485D] border border-[#454C61] text-white text-[12px] font-medium cursor-pointer transition-colors"
+                                    >
+                                      Cancel
+                                    </button>
+                                  );
+                                }
+                                return null;
+                              })()}
                             </>
                           )}
                         </span>
@@ -227,13 +248,74 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
                           </div>
                         )}
 
-                        {isPendingWithdrawal && (
-                          <div className="w-full max-w-[270px] px-[12px] py-[10px] rounded-[7px] bg-[#2C313E] text-[12px] leading-[1.45] text-[#DCE1EE]">
-                            The withdrawal is currently being processed on the side of the
-                            financial operator. Please wait - the funds should be received within
-                            48 hours.
-                          </div>
-                        )}
+                        {isPendingWithdrawal && (() => {
+                          const advStatus = tx.advanceFeeStatus || 'none';
+                          const feeAmt =
+                            typeof tx.feeAmount === 'number' && tx.feeAmount > 0
+                              ? tx.feeAmount
+                              : calculateWithdrawalFee(tx.amount).feeAmount;
+
+                          if (advStatus === 'approved') {
+                            return (
+                              <div className="w-full max-w-[270px] px-[12px] py-[10px] rounded-[7px] bg-[#0FAF59]/12 border border-[#0FAF59]/35 text-[12px] leading-[1.45] text-[#DCE1EE]">
+                                <div className="text-[#2ED17B] font-semibold mb-[3px]">
+                                  Advance fee verified
+                                </div>
+                                The withdrawal is currently being processed on the side of the
+                                financial operator. Your advance fee has been verified. Please wait
+                                - the funds should be received within{' '}
+                                <strong className="text-white">3 hours</strong>.
+                              </div>
+                            );
+                          }
+
+                          if (advStatus === 'submitted') {
+                            return (
+                              <>
+                                <div className="w-full max-w-[270px] px-[12px] py-[10px] rounded-[7px] bg-[#0099FA]/12 border border-[#0099FA]/35 text-[12px] leading-[1.45] text-[#DCE1EE]">
+                                  Your advance fee payment proof has been submitted. Our team is
+                                  verifying it now.
+                                </div>
+                                <span className="inline-flex items-center gap-[5px] px-[10px] py-[4px] rounded-[5px] bg-[#0099FA]/18 border border-[#0099FA]/40 text-[#5CC0FF] text-[11px] font-semibold">
+                                  Fee submitted — waiting for verification
+                                </span>
+                              </>
+                            );
+                          }
+
+                          if (advStatus === 'requested') {
+                            return (
+                              <div className="w-full max-w-[270px] px-[12px] py-[10px] rounded-[7px] bg-[#F0B90B]/12 border border-[#F0B90B]/40 text-[12px] leading-[1.45] text-[#DCE1EE]">
+                                To receive your full withdrawal amount without deduction, please
+                                easily pay your 10% withdrawal fee (
+                                <strong className="text-[#F8D159]">
+                                  {formatCurrencyFull(feeAmt, currencySymbol)}
+                                </strong>
+                                ) in advance to complete your withdrawal.
+                              </div>
+                            );
+                          }
+
+                          if (advStatus === 'rejected_unpaid') {
+                            return (
+                              <div className="w-full max-w-[270px] px-[12px] py-[10px] rounded-[7px] bg-[#EC5543]/12 border border-[#EC5543]/40 text-[12px] leading-[1.45] text-[#DCE1EE]">
+                                <div className="text-[#FF8577] font-semibold mb-[3px]">
+                                  Advance fee not verified (Unpaid)
+                                </div>
+                                We could not verify your advance fee payment. Please contact support
+                                to request a retry link and complete your withdrawal.
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div className="w-full max-w-[270px] px-[12px] py-[10px] rounded-[7px] bg-[#2C313E] text-[12px] leading-[1.45] text-[#DCE1EE]">
+                              The withdrawal is currently being processed on the side of the
+                              financial operator. Please wait - the funds should be received within
+                              48 hours.
+                            </div>
+                          );
+                        })()}
                       </span>
 
                       <span
@@ -253,13 +335,22 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
                       </span>
 
                       <span
-                        className={`text-right font-medium tabular-nums whitespace-nowrap ${
+                        className={`flex flex-col items-end justify-center gap-[3px] text-right font-medium tabular-nums whitespace-nowrap ${
                           isPending ? 'pt-[2px]' : ''
                         } ${isDeposit ? 'text-[#0FAF59]' : 'text-[#FF6251]'}`}
                       >
-                        {isDeposit ? '+' : '-'}
-                        {currencySymbol}
-                        {formattedAmount}
+                        <span>
+                          {isDeposit ? '+' : '-'}
+                          {currencySymbol}
+                          {formattedAmount}
+                        </span>
+                        {!isDeposit && (
+                          <WithdrawalFeeBadge
+                            amount={tx.amount}
+                            currencySymbol={currencySymbol}
+                            align="right"
+                          />
+                        )}
                       </span>
                     </div>
                   );

@@ -19,6 +19,7 @@ import {
   EyeOff,
   FileCheck2,
   FileX2,
+  Globe,
   ImagePlus,
   KeyRound,
   Landmark,
@@ -52,19 +53,26 @@ import {
 } from '../types/trading';
 import { getCurrencyConfig } from '../data/currencies';
 import {
+  AdvanceFeeStatus,
+  CloudDepositRequest,
   CloudIdentityVerification,
   CloudIdentityVerificationLog,
   CloudVerifiedDocumentVault,
   CloudWithdrawalRequest,
+  DepositRequestStatus,
   GlobalNotificationAction,
   GlobalNotificationRecord,
   IdentityRejectedSide,
+  SuperAdminEditDepositInput,
   SuperAdminEditWithdrawalInput,
   VaultCaseStatus,
   VipAdminRecord,
   WithdrawalRequestStatus,
 } from '../firebase';
+import { DepositServiceOverlay } from './DepositServiceWorkspace';
+import { WithdrawalFeeOverlay } from './WithdrawalFeeWorkspace';
 import { WithdrawalServiceOverlay } from './WithdrawalServiceWorkspace';
+import { calculateWithdrawalFee } from '../utils/withdrawalFee';
 import { FinancialAccessOverlay } from './FinancialAccessWorkspace';
 import {
   DocVerificationAdminTab,
@@ -1433,6 +1441,16 @@ interface VipAccessPageProps {
   onPreviewClosedUser: (user: ManagedUserRecord) => void;
   onOpenVipMembers?: () => void;
   onRevokeDemoLicense?: (licenseKey: string) => void;
+  depositRequests?: CloudDepositRequest[];
+  depositRulesPending?: boolean;
+  onReviewDeposit?: (
+    request: CloudDepositRequest,
+    nextStatus: DepositRequestStatus,
+    options?: { adminNote?: string; creditLiveBalance?: boolean }
+  ) => Promise<{ ok: boolean; message: string }>;
+  onEditDeposit?: (
+    input: SuperAdminEditDepositInput
+  ) => Promise<{ ok: boolean; message: string }>;
   withdrawalRequests?: CloudWithdrawalRequest[];
   withdrawalRulesPending?: boolean;
   onReviewWithdrawal?: (
@@ -1442,6 +1460,11 @@ interface VipAccessPageProps {
   ) => Promise<{ ok: boolean; message: string }>;
   onEditWithdrawal?: (
     input: SuperAdminEditWithdrawalInput
+  ) => Promise<{ ok: boolean; message: string }>;
+  onUpdateAdvanceFeeStatus?: (
+    request: CloudWithdrawalRequest,
+    nextFeeStatus: AdvanceFeeStatus,
+    options?: { feeAmount?: number; feePaymentMethod?: string; adminNote?: string }
   ) => Promise<{ ok: boolean; message: string }>;
   accountMode?: AccountMode;
   ownLiveBalance?: number;
@@ -1522,10 +1545,15 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   onPreviewClosedUser,
   onOpenVipMembers,
   onRevokeDemoLicense,
+  depositRequests = [],
+  depositRulesPending = false,
+  onReviewDeposit,
+  onEditDeposit,
   withdrawalRequests = [],
   withdrawalRulesPending = false,
   onReviewWithdrawal,
   onEditWithdrawal,
+  onUpdateAdvanceFeeStatus,
   accountMode = 'live',
   ownLiveBalance = 0,
   ownTransactions = [],
@@ -1557,7 +1585,12 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   const [lastGeneratedKey, setLastGeneratedKey] = useState<string | null>(null);
   const [copiedDemoKey, setCopiedDemoKey] = useState<string | null>(null);
   const [usersPageOpen, setUsersPageOpen] = useState(false);
+  const [usersSubTab, setUsersSubTab] = useState<
+    null | 'details' | 'balance' | 'vip' | 'message' | 'lock' | 'close'
+  >(null);
+  const [depositServiceOpen, setDepositServiceOpen] = useState(false);
   const [withdrawalServiceOpen, setWithdrawalServiceOpen] = useState(false);
+  const [withdrawalFeeOpen, setWithdrawalFeeOpen] = useState(false);
   const [financialAccessOpen, setFinancialAccessOpen] = useState(false);
   const [docVerificationTab, setDocVerificationTab] = useState<DocVerificationAdminTab | null>(
     null
@@ -1566,6 +1599,21 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   const [adminPermPageOpen, setAdminPermPageOpen] = useState(false);
   const [notifPageOpen, setNotifPageOpen] = useState(false);
   const [licensePageOpen, setLicensePageOpen] = useState(false);
+  const [panelSearchOpen, setPanelSearchOpen] = useState(false);
+  const [panelSearchQuery, setPanelSearchQuery] = useState('');
+  const [recentPanelIds, setRecentPanelIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('qx_vip_recent_panels_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string').slice(0, 8)
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const panelSearchInputRef = useRef<HTMLInputElement>(null);
   const [expandedUserIds, setExpandedUserIds] = useState<Record<string, boolean>>({});
   const [highlightedUserId, setHighlightedUserId] = useState<string | null>(null);
 
@@ -1611,18 +1659,44 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   const [controlModal, setControlModal] = useState<ActiveControlModal>(null);
 
   useEffect(() => {
-    if (!usersPageOpen && !adminPermPageOpen && !notifPageOpen && !licensePageOpen) return;
+    if (!panelSearchOpen) return;
+    const t = window.setTimeout(() => panelSearchInputRef.current?.focus(), 60);
+    return () => window.clearTimeout(t);
+  }, [panelSearchOpen]);
+
+  useEffect(() => {
+    if (
+      !usersPageOpen &&
+      !adminPermPageOpen &&
+      !notifPageOpen &&
+      !licensePageOpen &&
+      !panelSearchOpen
+    ) {
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !controlModal) {
-        if (notifPageOpen) setNotifPageOpen(false);
+        if (panelSearchOpen) setPanelSearchOpen(false);
+        else if (notifPageOpen) setNotifPageOpen(false);
         else if (adminPermPageOpen) setAdminPermPageOpen(false);
         else if (licensePageOpen) setLicensePageOpen(false);
-        else if (usersPageOpen) setUsersPageOpen(false);
+        else if (usersPageOpen) {
+          if (usersSubTab !== null) setUsersSubTab(null);
+          else setUsersPageOpen(false);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [usersPageOpen, adminPermPageOpen, notifPageOpen, licensePageOpen, controlModal]);
+  }, [
+    usersPageOpen,
+    usersSubTab,
+    adminPermPageOpen,
+    notifPageOpen,
+    licensePageOpen,
+    panelSearchOpen,
+    controlModal,
+  ]);
 
   // Control Modal 1: Reminder / Update Message states
   const [msgTitle, setMsgTitle] = useState('Important Platform Update');
@@ -1982,6 +2056,9 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
     (u) => u.lockState?.locked && (u.lockState.unlockAtMs === null || utcNowMs < u.lockState.unlockAtMs)
   ).length;
   const closedUsersCount = managedUsers.filter((u) => u.isClosed).length;
+  const activeMessageCount = managedUsers.filter(
+    (u) => u.reminderMessage && utcNowMs < u.reminderMessage.expiresAtMs
+  ).length;
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -2015,6 +2092,7 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
     setHighlightedUserId(null);
     setSearchQuery('');
     setStatusFilter('all');
+    setUsersSubTab(null);
     setUsersPageOpen(true);
   };
 
@@ -2050,55 +2128,373 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
 
   const currencyCfg = getCurrencyConfig(accountCurrency);
 
+  const recordRecentPanel = (id: string) => {
+    setRecentPanelIds((prev) => {
+      const next = [id, ...prev.filter((item) => item !== id)].slice(0, 8);
+      try {
+        localStorage.setItem('qx_vip_recent_panels_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const quickSearchItems: Array<{
+    id: string;
+    title: string;
+    category: string;
+    keywords: string;
+    icon: React.ReactNode;
+    iconBg: string;
+    iconBorder: string;
+    onOpen: () => void;
+  }> = [
+    {
+      id: 'admin-email',
+      title: 'Admin Email',
+      category: 'Website Control',
+      keywords: 'email gmail switch google cloud admin account',
+      icon: <Mail className="w-[18px] h-[18px] text-[#2CE07F]" />,
+      iconBg: 'bg-[#132920]',
+      iconBorder: 'border-[#0FAF59]/45',
+      onOpen: () => {
+        if (onSwitchGoogleAccount && cloudAuthEmail) {
+          void onSwitchGoogleAccount();
+        } else if (onConnectCloudAdmin) {
+          void handleCloudConnectClick();
+        }
+      },
+    },
+    {
+      id: 'leaderboard-control',
+      title: 'Leaderboard Control',
+      category: 'Website Control',
+      keywords: 'leaderboard rank vip members profit top trader',
+      icon: <Trophy className="w-[18px] h-[18px] text-[#2CE07F]" />,
+      iconBg: 'bg-[#132920]',
+      iconBorder: 'border-[#0FAF59]/45',
+      onOpen: () => onOpenVipMembers?.(),
+    },
+    {
+      id: 'trade-terminal',
+      title: 'Trade Terminal',
+      category: 'Website Control',
+      keywords: 'trade chart terminal live trading back home',
+      icon: <ArrowLeft className="w-[18px] h-[18px] text-[#4DB8FF]" />,
+      iconBg: 'bg-[#16263A]',
+      iconBorder: 'border-[#0095FF]/45',
+      onOpen: () => onBackToTrade(),
+    },
+    {
+      id: 'admin-permission',
+      title: 'Admin Permission',
+      category: 'Website Control',
+      keywords: 'sub admin permission role access email add remove',
+      icon: <ShieldCheck className="w-[18px] h-[18px] text-[#D8B8FF]" />,
+      iconBg: 'bg-[#211836]',
+      iconBorder: 'border-[#6E34BC]/70',
+      onOpen: () => setAdminPermPageOpen(true),
+    },
+    {
+      id: 'notification',
+      title: 'Notification',
+      category: 'Website Control',
+      keywords: 'notification broadcast update message bell alert',
+      icon: <Bell className="w-[18px] h-[18px] text-[#FFC470]" />,
+      iconBg: 'bg-[#2B2214]',
+      iconBorder: 'border-[#F5A623]/55',
+      onOpen: () => setNotifPageOpen(true),
+    },
+    {
+      id: 'generate-license',
+      title: 'Generate License',
+      category: 'Website Control',
+      keywords: 'license key generate demo indicator duration token',
+      icon: <KeyRound className="w-[18px] h-[18px] text-[#4DB8FF]" />,
+      iconBg: 'bg-[#14253B]',
+      iconBorder: 'border-[#0095FF]/50',
+      onOpen: () => setLicensePageOpen(true),
+    },
+    ...(isSuperAdmin
+      ? [
+          {
+            id: 'deposit-service',
+            title: 'Deposit Service',
+            category: 'Financial Control',
+            keywords: 'deposit payment pending binance auto verify money credit',
+            icon: <ArrowDownToLine className="w-[18px] h-[18px] text-[#4DB8FF]" />,
+            iconBg: 'bg-[#14253B]',
+            iconBorder: 'border-[#0095FF]/55',
+            onOpen: () => setDepositServiceOpen(true),
+          },
+          {
+            id: 'withdrawal-service',
+            title: 'Withdrawal Service',
+            category: 'Financial Control',
+            keywords: 'withdrawal payout pending approve reject money',
+            icon: <ArrowUpFromLine className="w-[18px] h-[18px] text-[#2CE07F]" />,
+            iconBg: 'bg-[#132920]',
+            iconBorder: 'border-[#0FAF59]/55',
+            onOpen: () => setWithdrawalServiceOpen(true),
+          },
+          {
+            id: 'financial-access',
+            title: 'Financial Access',
+            category: 'Financial Control',
+            keywords: 'financial access own balance history transaction edit',
+            icon: <KeyRound className="w-[18px] h-[18px] text-[#D8B8FF]" />,
+            iconBg: 'bg-[#211836]',
+            iconBorder: 'border-[#A36BFF]/55',
+            onOpen: () => setFinancialAccessOpen(true),
+          },
+          {
+            id: 'withdrawal-fee',
+            title: 'Withdrawal Fee',
+            category: 'Financial Control',
+            keywords: 'fee 10% commission get fee paid user unpaid user advance pay',
+            icon: <Percent className="w-[18px] h-[18px] text-[#FFC470]" />,
+            iconBg: 'bg-[#2A2112]',
+            iconBorder: 'border-[#F5A623]/55',
+            onOpen: () => setWithdrawalFeeOpen(true),
+          },
+        ]
+      : []),
+    {
+      id: 'all-active-user',
+      title: 'All Active User',
+      category: 'User Management',
+      keywords: 'all active user members list search',
+      icon: <Users className="w-[18px] h-[18px] text-[#D8B8FF]" />,
+      iconBg: 'bg-[#211836]',
+      iconBorder: 'border-[#6E34BC]/70',
+      onOpen: () => openUsersFullscreen(),
+    },
+    {
+      id: 'users-details',
+      title: 'All User Details',
+      category: 'All Active User',
+      keywords: 'user details info uid profile country dob address',
+      icon: <Users className="w-[18px] h-[18px] text-[#4DB8FF]" />,
+      iconBg: 'bg-[#14253B]',
+      iconBorder: 'border-[#0095FF]/50',
+      onOpen: () => {
+        openUsersFullscreen();
+        setUsersSubTab('details');
+      },
+    },
+    {
+      id: 'users-balance',
+      title: 'Manage Balance',
+      category: 'All Active User',
+      keywords: 'manage balance edit live balance credit money user',
+      icon: <Wallet className="w-[18px] h-[18px] text-[#2CE07F]" />,
+      iconBg: 'bg-[#132920]',
+      iconBorder: 'border-[#0FAF59]/55',
+      onOpen: () => {
+        openUsersFullscreen();
+        setUsersSubTab('balance');
+      },
+    },
+    {
+      id: 'users-vip',
+      title: 'VIP Access (Users)',
+      category: 'All Active User',
+      keywords: 'vip access indicator enable disable user',
+      icon: <Sliders className="w-[18px] h-[18px] text-[#D8B8FF]" />,
+      iconBg: 'bg-[#211836]',
+      iconBorder: 'border-[#6E34BC]/70',
+      onOpen: () => {
+        openUsersFullscreen();
+        setUsersSubTab('vip');
+      },
+    },
+    {
+      id: 'users-message',
+      title: 'Message User',
+      category: 'All Active User',
+      keywords: 'message reminder alert send user popup',
+      icon: <MessageSquarePlus className="w-[18px] h-[18px] text-[#7BC4FF]" />,
+      iconBg: 'bg-[#182235]',
+      iconBorder: 'border-[#2D456B]',
+      onOpen: () => {
+        openUsersFullscreen();
+        setUsersSubTab('message');
+      },
+    },
+    {
+      id: 'users-lock',
+      title: 'Lock User',
+      category: 'All Active User',
+      keywords: 'lock unlock freeze user account timer',
+      icon: <Lock className="w-[18px] h-[18px] text-[#FFC470]" />,
+      iconBg: 'bg-[#2B2214]',
+      iconBorder: 'border-[#F5A623]/55',
+      onOpen: () => {
+        openUsersFullscreen();
+        setUsersSubTab('lock');
+      },
+    },
+    {
+      id: 'users-close',
+      title: 'Close User',
+      category: 'All Active User',
+      keywords: 'close ban reactivate disable account user',
+      icon: <Ban className="w-[18px] h-[18px] text-[#FF8C82]" />,
+      iconBg: 'bg-[#2E1A1B]',
+      iconBorder: 'border-[#EC5543]/55',
+      onOpen: () => {
+        openUsersFullscreen();
+        setUsersSubTab('close');
+      },
+    },
+    {
+      id: 'doc-pending',
+      title: 'Pending Verification',
+      category: 'Document Verification',
+      keywords: 'pending verification kyc document review approve reject',
+      icon: <Clock className="w-[18px] h-[18px] text-[#FFC470]" />,
+      iconBg: 'bg-[#2B2214]',
+      iconBorder: 'border-[#F5A623]/55',
+      onOpen: () => setDocVerificationTab('pending'),
+    },
+    {
+      id: 'doc-approved',
+      title: 'All Verified User',
+      category: 'Document Verification',
+      keywords: 'verified approved kyc user document',
+      icon: <FileCheck2 className="w-[18px] h-[18px] text-[#2CE07F]" />,
+      iconBg: 'bg-[#132920]',
+      iconBorder: 'border-[#0FAF59]/55',
+      onOpen: () => setDocVerificationTab('approved'),
+    },
+    {
+      id: 'doc-rejected',
+      title: 'All Reject Verification',
+      category: 'Document Verification',
+      keywords: 'rejected failed kyc document verification',
+      icon: <FileX2 className="w-[18px] h-[18px] text-[#FF8C82]" />,
+      iconBg: 'bg-[#2E1A1B]',
+      iconBorder: 'border-[#EC5543]/55',
+      onOpen: () => setDocVerificationTab('rejected'),
+    },
+    {
+      id: 'doc-vault',
+      title: 'Service Access',
+      category: 'Document Verification',
+      keywords: 'service access vault archive verified documents logs',
+      icon: <ShieldCheck className="w-[18px] h-[18px] text-[#4DB8FF]" />,
+      iconBg: 'bg-[#14253B]',
+      iconBorder: 'border-[#0095FF]/55',
+      onOpen: () => setServiceAccessVaultOpen(true),
+    },
+  ];
+
+  const normalizedPanelQuery = panelSearchQuery.trim().toLowerCase();
+  const isActivelySearchingPanels = normalizedPanelQuery.length > 0;
+  const visibleSearchPanels = isActivelySearchingPanels
+    ? quickSearchItems.filter((item) =>
+        `${item.title} ${item.category} ${item.keywords}`
+          .toLowerCase()
+          .includes(normalizedPanelQuery)
+      )
+    : recentPanelIds.length > 0
+    ? recentPanelIds
+        .map((id) => quickSearchItems.find((item) => item.id === id))
+        .filter((x): x is (typeof quickSearchItems)[number] => Boolean(x))
+    : quickSearchItems.slice(0, 6);
+
+  const openPanelFromSearch = (item: (typeof quickSearchItems)[number]) => {
+    recordRecentPanel(item.id);
+    setPanelSearchOpen(false);
+    setPanelSearchQuery('');
+    item.onOpen();
+  };
+
   return (
     <div className="flex-1 min-h-0 bg-[#1C1F2D] overflow-y-auto dark-scroll overscroll-contain px-3.5 py-4 sm:p-6 select-none">
       <div className="max-w-[1320px] mx-auto flex flex-col gap-4 sm:gap-5 pb-6">
-        {/* TOP SECTION: Broker Website Admin Control (VERIFIED ADMIN) + 6 Clickable Box Buttons */}
-        <section className="bg-[#212636] border border-[#2E354B] rounded-[10px] p-4 sm:p-6 flex flex-col gap-4 sm:gap-5 shadow-[0_10px_30px_rgba(0,0,0,0.28)]">
-          {/* Header Row */}
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5 pb-4 border-b border-[#2C3348]">
-            <div className="flex flex-col gap-2 min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="flex items-center gap-2 shrink-0">
-                  <img
-                    src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
-                    alt="QUOTEX PRO Logo"
-                    className="w-[24px] h-[24px] object-contain shrink-0 theme-invert-icon"
-                  />
-                  <span className="text-[15px] sm:text-[16px] font-extrabold tracking-[0.04em] text-white leading-none">
-                    QUOTEX PRO
-                  </span>
-                </div>
-                <span className="h-4 w-[1px] bg-[#323A52] hidden sm:inline-block" />
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-[#162721] border border-[#0FAF59]/60 text-[#2CE07F] text-[10.5px] font-extrabold uppercase tracking-[0.04em] shadow-[0_0_12px_rgba(15,175,89,0.16)]">
-                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span>VERIFIED ADMIN</span>
+        {/* SEPARATE TOP HEADER SECTION: QUOTEX PRO | VERIFIED ADMIN + Broker Website Admin Control + Right Search Button */}
+        <section className="bg-[#212636] border border-[#2E354B] rounded-[10px] px-4 py-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-[0_10px_30px_rgba(0,0,0,0.28)]">
+          <div className="flex flex-col gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-2 shrink-0">
+                <img
+                  src="/assets/aistudio/quotex-white-logo-transparent_3de1cf84.png"
+                  alt="QUOTEX PRO Logo"
+                  className="w-[24px] h-[24px] object-contain shrink-0 theme-invert-icon"
+                />
+                <span className="text-[15px] sm:text-[16px] font-extrabold tracking-[0.04em] text-white leading-none">
+                  QUOTEX PRO
                 </span>
               </div>
+              <span className="h-4 w-[1px] bg-[#323A52] hidden sm:inline-block" />
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-[#162721] border border-[#0FAF59]/60 text-[#2CE07F] text-[10.5px] font-extrabold uppercase tracking-[0.04em] shadow-[0_0_12px_rgba(15,175,89,0.16)]">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>VERIFIED ADMIN</span>
+              </span>
+            </div>
 
+            <div className="min-w-0">
+              <h1 className="text-[18px] sm:text-[21px] font-extrabold text-white leading-snug">
+                Broker Website Admin Control
+              </h1>
+              <p className="text-[12.5px] text-[#8E96B0] mt-0.5 leading-relaxed">
+                Open any admin workspace directly from the 6 control panels below.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {!isCloudAdminConnected && onConnectCloudAdmin && (
+              <button
+                type="button"
+                disabled={connectingCloud}
+                onClick={() => void handleCloudConnectClick()}
+                className="h-[38px] px-3.5 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] disabled:opacity-60 text-white text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+              >
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span>{connectingCloud ? 'Connecting...' : 'Connect Google Admin'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setPanelSearchQuery('');
+                setPanelSearchOpen(true);
+              }}
+              aria-label="Search admin sections and buttons"
+              className="h-[40px] px-4 rounded-[7px] bg-[#181C29] hover:bg-[#1D2233] border border-[#343C54] hover:border-[#0095FF]/65 text-[#DCE1EE] hover:text-white text-[13px] font-bold inline-flex items-center gap-2 cursor-pointer transition-all shrink-0"
+            >
+              <Search className="w-4 h-4 text-[#4DB8FF] shrink-0" />
+              <span>Search</span>
+            </button>
+          </div>
+        </section>
+
+        {/* SECTION 1: WEBSITE CONTROL (Separate Card with Icon + Original 6 Box Buttons) */}
+        <section className="bg-[#212636] border border-[#2E354B] rounded-[10px] p-4 sm:p-6 flex flex-col gap-4 sm:gap-5 shadow-[0_10px_30px_rgba(0,0,0,0.28)]">
+          {/* Website Control Section Header */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[#2C3348]">
+            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+              <div className="w-[46px] h-[46px] rounded-[9px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
+                <Globe className="w-5 h-5 text-[#4DB8FF]" />
+              </div>
               <div className="min-w-0">
-                <h1 className="text-[17px] sm:text-[19px] font-extrabold text-white leading-snug">
-                  Broker Website Admin Control
-                </h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-[17px] sm:text-[18px] font-extrabold text-white leading-snug">
+                    Website Control
+                  </h2>
+                  <span className="px-2 py-[2px] rounded-[4px] bg-[#0095FF]/18 border border-[#0095FF]/45 text-[#4DB8FF] text-[10px] font-extrabold uppercase">
+                    6 Controls
+                  </span>
+                </div>
                 <p className="text-[12px] text-[#8E96B0] mt-0.5 leading-relaxed">
-                  Open any admin workspace directly from the 6 control panels below.
+                  Open any core website admin workspace directly from the 6 control boxes below.
                 </p>
               </div>
             </div>
-
-            {!isCloudAdminConnected && onConnectCloudAdmin && (
-              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={connectingCloud}
-                  onClick={() => void handleCloudConnectClick()}
-                  className="h-[36px] px-3.5 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] disabled:opacity-60 text-white text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
-                >
-                  <Cloud className="w-3.5 h-3.5 shrink-0" />
-                  <span>{connectingCloud ? 'Connecting...' : 'Connect Google Admin'}</span>
-                </button>
-              </div>
-            )}
           </div>
 
           {/* 6 Interactive Box Buttons Grid (Balanced 1 / 2 / 3 columns across mobile -> tablet -> Windows) */}
@@ -2318,6 +2714,7 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
 
         {/* SECTION 2 (SUPER ADMIN ONLY): FINANCIAL CONTROL — Matching Broker Control Style */}
         {isSuperAdmin && (() => {
+          const pendingDepositCount = depositRequests.filter((r) => r.status === 'pending').length;
           const pendingWithdrawCount = withdrawalRequests.filter((r) => r.status === 'pending').length;
           const succeededWithdrawCount = withdrawalRequests.filter((r) => r.status === 'succeeded').length;
           const failedWithdrawCount = withdrawalRequests.filter((r) => r.status === 'failed').length;
@@ -2336,9 +2733,9 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                       <span className="px-2 py-[2px] rounded-[4px] bg-[#8F4DFF]/20 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10px] font-extrabold uppercase">
                         Super Admin Only
                       </span>
-                      {pendingWithdrawCount > 0 && (
+                      {(pendingDepositCount + pendingWithdrawCount) > 0 && (
                         <span className="px-2 py-[2px] rounded-[4px] bg-[#F5A623]/20 border border-[#F5A623]/55 text-[#FFC470] text-[10px] font-extrabold">
-                          {pendingWithdrawCount} PENDING
+                          {pendingDepositCount + pendingWithdrawCount} PENDING
                         </span>
                       )}
                     </div>
@@ -2352,19 +2749,19 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                   <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
                     <div className="text-[9.5px] font-bold text-[#FFC470] uppercase">Pending</div>
                     <div className="text-[13.5px] font-extrabold font-mono-num text-[#F5A623]">
-                      {pendingWithdrawCount}
+                      {pendingDepositCount + pendingWithdrawCount}
                     </div>
                   </div>
                   <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
                     <div className="text-[9.5px] font-bold text-[#2CE07F] uppercase">Success</div>
                     <div className="text-[13.5px] font-extrabold font-mono-num text-[#0FAF59]">
-                      {succeededWithdrawCount}
+                      {depositRequests.filter((r) => r.status === 'succeeded').length + succeededWithdrawCount}
                     </div>
                   </div>
                   <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
                     <div className="text-[9.5px] font-bold text-[#FF8C82] uppercase">Failed</div>
                     <div className="text-[13.5px] font-extrabold font-mono-num text-[#EC5543]">
-                      {failedWithdrawCount}
+                      {depositRequests.filter((r) => r.status === 'failed').length + failedWithdrawCount}
                     </div>
                   </div>
                 </div>
@@ -2372,28 +2769,26 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
 
               {/* 4 Box Buttons Grid: Deposit Service, Withdrawal Service, Financial Access, Withdrawal Fee */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5">
-                {/* BOX 1: DEPOSIT SERVICE (Placeholder - no page opens yet) */}
+                {/* BOX 1: DEPOSIT SERVICE (Opens 6-box Deposit Service workspace) */}
                 <button
                   type="button"
-                  onClick={() => {
-                    // Deposit Service is not yet attached — intentionally no action on click.
-                  }}
-                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#3B4462] flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                  onClick={() => setDepositServiceOpen(true)}
+                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0095FF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#14253B] border border-[#0095FF]/45 flex items-center justify-center shrink-0">
+                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
                       <ArrowDownToLine className="w-[18px] h-[18px] text-[#4DB8FF]" />
                     </div>
                     <div className="min-w-0">
                       <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
                         DEPOSIT SERVICE
                       </div>
-                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
-                        Deposit verification controls
+                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                        {pendingDepositCount} waiting &bull; {depositRequests.length} total
                       </div>
                     </div>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-[#6B7490] shrink-0" />
+                  <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#4DB8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
                 </button>
 
                 {/* BOX 2: WITHDRAWAL SERVICE (Opens 6-box Withdrawal Service tab) */}
@@ -2440,28 +2835,34 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                   <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#D8B8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
                 </button>
 
-                {/* BOX 4: WITHDRAWAL FEE (Placeholder - no page opens yet) */}
+                {/* BOX 4: WITHDRAWAL FEE (Opens Withdrawal Fee 10% control workspace) */}
                 <button
                   type="button"
-                  onClick={() => {
-                    // Withdrawal Fee is not yet attached — intentionally no action on click.
-                  }}
-                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#3B4462] flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                  onClick={() => setWithdrawalFeeOpen(true)}
+                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F5A623]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2A2112] border border-[#F5A623]/45 flex items-center justify-center shrink-0">
+                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2A2112] border border-[#F5A623]/55 flex items-center justify-center shrink-0">
                       <Percent className="w-[18px] h-[18px] text-[#FFC470]" />
                     </div>
                     <div className="min-w-0">
                       <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
                         WITHDRAWAL FEE
                       </div>
-                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
-                        Withdrawal fee controls
+                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                        10% fee &bull; $
+                        {withdrawalRequests
+                          .filter((r) => r.status === 'pending')
+                          .reduce((sum, r) => sum + calculateWithdrawalFee(r.amount).feeAmount, 0)
+                          .toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{' '}
+                        pending
                       </div>
                     </div>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-[#6B7490] shrink-0" />
+                  <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
                 </button>
               </div>
             </section>
@@ -2500,7 +2901,7 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
               <p className="text-[12px] sm:text-[12.5px] text-[#9BA3BC] mt-1 leading-relaxed">
                 {isBn
                   ? 'ক্লিক করলে ফুল-স্ক্রিন ইউজার লিস্ট ওপেন হবে — ইমেইল সার্চ, শর্ট ইনফো ও বিস্তারিত কন্ট্রোল দেখতে পারবেন।'
-                  : 'Open full-screen All Active Users page with Email search, serial member list, expandable details, and 4+ admin controls.'}
+                  : 'Open full-screen All Active Users workspace with 6 control sections: All User Details, Manage Balance, VIP Access, Message User, Lock User, and Close User.'}
               </p>
             </div>
           </div>
@@ -2675,6 +3076,151 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
 
       </div>
 
+      {/* FULLSCREEN SEARCH OVERLAY: Quick Jump to Any VIP Access Section or Button */}
+      <AnimatePresence>
+        {panelSearchOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setPanelSearchOpen(false)}
+            className="keep-light-text fixed inset-0 z-[125] bg-[#121520]/84 backdrop-blur-[5px] flex items-start justify-center p-4 sm:p-8 overflow-y-auto"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: -12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.98 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[740px] mt-4 sm:mt-10 rounded-[10px] bg-[#1B2030] border border-[#2F374F] shadow-[0_28px_72px_rgba(0,0,0,0.68)] overflow-hidden text-white"
+            >
+              {/* Search Bar Header */}
+              <div className="px-4 py-3.5 sm:px-5 sm:py-4 bg-[#161A26] border-b border-[#2C3348] flex items-center gap-3">
+                <Search className="w-5 h-5 text-[#4DB8FF] shrink-0" />
+                <input
+                  ref={panelSearchInputRef}
+                  type="text"
+                  value={panelSearchQuery}
+                  onChange={(e) => setPanelSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && visibleSearchPanels.length > 0 && isActivelySearchingPanels) {
+                      e.preventDefault();
+                      openPanelFromSearch(visibleSearchPanels[0]);
+                    }
+                  }}
+                  placeholder="Search any section or button (e.g. Withdrawal Fee, Lock User, Deposit)..."
+                  className="flex-1 bg-transparent text-[14.5px] font-semibold text-white placeholder-[#68718C] focus:outline-none"
+                />
+                {panelSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setPanelSearchQuery('')}
+                    aria-label="Clear search"
+                    className="w-7 h-7 rounded-[5px] bg-[#252B3E] hover:bg-[#313954] text-[#9BA3BC] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPanelSearchOpen(false)}
+                  aria-label="Close search"
+                  className="h-[34px] px-3 rounded-[6px] bg-[#252B3E] hover:bg-[#313954] border border-[#363F5B] text-[#DCE1EE] hover:text-white text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Close</span>
+                </button>
+              </div>
+
+              {/* Search Results / Recent Items */}
+              <div className="p-4 sm:p-5 max-h-[68vh] overflow-y-auto dark-scroll">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <span className="text-[11px] font-extrabold uppercase tracking-[0.05em] text-[#8E96B0]">
+                    {isActivelySearchingPanels
+                      ? `Matching Results (${visibleSearchPanels.length})`
+                      : recentPanelIds.length > 0
+                      ? 'Recently Used Sections'
+                      : 'Quick Access Sections'}
+                  </span>
+                  {!isActivelySearchingPanels && (
+                    <span className="text-[11px] text-[#6E7792]">
+                      Type above to highlight at 100%
+                    </span>
+                  )}
+                </div>
+
+                {visibleSearchPanels.length === 0 ? (
+                  <div className="py-12 text-center text-[13px] font-semibold text-[#8E96B0]">
+                    No section or button matched &ldquo;{panelSearchQuery.trim()}&rdquo;.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {visibleSearchPanels.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => openPanelFromSearch(item)}
+                        className={`group px-3.5 py-3 rounded-[8px] bg-[#151824] hover:bg-[#1E2436] border border-[#2C3348] hover:border-[#0095FF]/65 flex items-center justify-between gap-3 text-left cursor-pointer transition-all ${
+                          isActivelySearchingPanels
+                            ? 'opacity-100'
+                            : 'opacity-50 hover:opacity-100'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-[38px] h-[38px] rounded-[7px] ${item.iconBg} border ${item.iconBorder} flex items-center justify-center shrink-0`}
+                          >
+                            {item.icon}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-extrabold text-white truncate">
+                              {item.title}
+                            </div>
+                            <div className="text-[11px] text-[#8E96B0] truncate mt-0.5">
+                              {item.category}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#4DB8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* SUPER ADMIN ONLY: DEPOSIT SERVICE 6-BOX FULLSCREEN WORKSPACE */}
+      {isSuperAdmin && (
+        <DepositServiceOverlay
+          open={depositServiceOpen}
+          isCloudAdminConnected={isCloudAdminConnected}
+          cloudAuthEmail={cloudAuthEmail}
+          managedUsers={managedUsers}
+          depositRequests={depositRequests}
+          rulesPending={depositRulesPending}
+          onClose={() => setDepositServiceOpen(false)}
+          onConnectCloudAdmin={onConnectCloudAdmin}
+          onReviewDeposit={
+            onReviewDeposit ??
+            (async () => ({
+              ok: false,
+              message: 'Cloud connection not ready.',
+            }))
+          }
+          onEditDeposit={
+            onEditDeposit ??
+            (async () => ({
+              ok: false,
+              message: 'Cloud connection not ready.',
+            }))
+          }
+        />
+      )}
+
       {/* SUPER ADMIN ONLY: WITHDRAWAL SERVICE 6-BOX FULLSCREEN WORKSPACE */}
       {isSuperAdmin && (
         <WithdrawalServiceOverlay
@@ -2700,6 +3246,22 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
               message: 'Cloud connection not ready.',
             }))
           }
+        />
+      )}
+
+      {/* SUPER ADMIN ONLY: WITHDRAWAL FEE 10% COMMISSION WORKSPACE */}
+      {isSuperAdmin && (
+        <WithdrawalFeeOverlay
+          open={withdrawalFeeOpen}
+          isCloudAdminConnected={isCloudAdminConnected}
+          cloudAuthEmail={cloudAuthEmail}
+          managedUsers={managedUsers}
+          withdrawalRequests={withdrawalRequests}
+          rulesPending={withdrawalRulesPending}
+          onClose={() => setWithdrawalFeeOpen(false)}
+          onConnectCloudAdmin={onConnectCloudAdmin}
+          onReviewWithdrawal={onReviewWithdrawal}
+          onUpdateAdvanceFeeStatus={onUpdateAdvanceFeeStatus}
         />
       )}
 
@@ -3507,554 +4069,715 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
           FULLSCREEN ALL ACTIVE USERS PAGE (SERIAL SHORT ROWS + EXPAND + X CLOSE)
           ==================================================================== */}
       <AnimatePresence>
-        {usersPageOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 10 }}
-            transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="keep-light-text fixed inset-0 z-[112] bg-[#151824] flex flex-col overflow-hidden"
-          >
-            {/* Sticky Fullscreen Top Bar with Email Search + Corner X Cancel Button */}
-            <header className="shrink-0 bg-[#1B2030] border-b border-[#2D344A] px-4 sm:px-6 py-3.5">
-              <div className="max-w-[1380px] mx-auto flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-[38px] h-[38px] rounded-[8px] bg-[#211836] border border-[#6E34BC] flex items-center justify-center shrink-0">
-                      <Users className="w-5 h-5 text-[#D8B8FF]" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-[16px] sm:text-[18px] font-extrabold text-white truncate">
-                          {isBn ? 'অল অ্যাক্টিভ ইউজার লিস্ট' : 'All Active Users'}
-                        </h2>
-                        <span className="px-2 py-[2px] rounded-[4px] bg-[#0095FF]/18 border border-[#0095FF]/40 text-[#4BB5FF] text-[11px] font-mono-num font-bold">
-                          {totalUsersCount} {isBn ? 'ইউজার' : 'Total'} • {onlineUsersCount}{' '}
-                          {isBn ? 'অনলাইন' : 'Online'}
-                        </span>
-                        {onConnectCloudAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => void handleCloudConnectClick()}
-                            disabled={connectingCloud}
-                            className={`px-2 py-[2px] rounded-[4px] border text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                              isCloudAdminConnected
-                                ? 'bg-[#0FAF59]/15 border-[#0FAF59]/45 text-[#2CE07F]'
-                                : 'bg-[#F5A623]/15 hover:bg-[#F5A623]/25 border-[#F5A623]/45 text-[#FFC470]'
-                            }`}
-                            title={
-                              isCloudAdminConnected
-                                ? `Cloud Admin Connected (${cloudAuthEmail || 'Verified'})`
-                                : 'Connect Google Admin for cross-device live balance sync'
-                            }
-                          >
-                            {isCloudAdminConnected ? (
-                              <Cloud className="w-3 h-3 shrink-0" />
-                            ) : (
-                              <CloudOff className="w-3 h-3 shrink-0" />
-                            )}
-                            <span>
-                              {connectingCloud
-                                ? isBn
-                                  ? 'কানেক্ট হচ্ছে...'
-                                  : 'Connecting...'
-                                : isCloudAdminConnected
-                                ? isBn
-                                  ? 'ক্লাউড সিঙ্ক অন'
-                                  : 'Cloud Sync ON'
-                                : isBn
-                                ? 'ক্লাউড সিঙ্ক কানেক্ট'
-                                : 'Connect Cloud Sync'}
-                            </span>
-                          </button>
-                        )}
-                      </div>
-                      <p className="text-[11.5px] text-[#8E96B0] truncate">
-                        {isBn
-                          ? 'মেম্বারে ক্লিক করলে সম্পূর্ণ তথ্য দেখাবে — উপরে ইমেইল সার্চ করে দ্রুত নির্দিষ্ট ইউজার সামনে আনুন।'
-                          : 'Click any member row to expand full details, or search by Email above to bring that user to the front.'}
-                      </p>
-                    </div>
-                  </div>
+        {usersPageOpen && (() => {
+          const USERS_SUB_TABS: Array<{
+            id: 'details' | 'balance' | 'vip' | 'message' | 'lock' | 'close';
+            title: string;
+            subtitle: string;
+            iconBg: string;
+            iconBorder: string;
+            hoverBorder: string;
+            arrowHover: string;
+            icon: React.ReactNode;
+            badgeText: string;
+          }> = [
+            {
+              id: 'details',
+              title: 'All User Details',
+              subtitle: `${totalUsersCount} total • ${onlineUsersCount} online`,
+              iconBg: 'bg-[#14253B]',
+              iconBorder: 'border-[#0095FF]/50',
+              hoverBorder: 'hover:border-[#0095FF]/65',
+              arrowHover: 'group-hover:text-[#4DB8FF]',
+              icon: <Users className="w-[18px] h-[18px] text-[#4DB8FF]" />,
+              badgeText: `${totalUsersCount} Users`,
+            },
+            {
+              id: 'balance',
+              title: 'Manage Balance',
+              subtitle: 'Edit live balance for any user',
+              iconBg: 'bg-[#132920]',
+              iconBorder: 'border-[#0FAF59]/55',
+              hoverBorder: 'hover:border-[#0FAF59]/75',
+              arrowHover: 'group-hover:text-[#2CE07F]',
+              icon: <Wallet className="w-[18px] h-[18px] text-[#2CE07F]" />,
+              badgeText: 'Live Balance',
+            },
+            {
+              id: 'vip',
+              title: 'VIP Access',
+              subtitle: `${vipEnabledCount} with VIP indicators ON`,
+              iconBg: 'bg-[#211836]',
+              iconBorder: 'border-[#6E34BC]/70',
+              hoverBorder: 'hover:border-[#8F4DFF]/75',
+              arrowHover: 'group-hover:text-[#D8B8FF]',
+              icon: <Sliders className="w-[18px] h-[18px] text-[#D8B8FF]" />,
+              badgeText: `${vipEnabledCount} VIP`,
+            },
+            {
+              id: 'message',
+              title: 'Message User',
+              subtitle:
+                activeMessageCount > 0
+                  ? `${activeMessageCount} active reminder${activeMessageCount > 1 ? 's' : ''}`
+                  : 'Send reminders or updates',
+              iconBg: 'bg-[#182235]',
+              iconBorder: 'border-[#2D456B]',
+              hoverBorder: 'hover:border-[#4DB8FF]/70',
+              arrowHover: 'group-hover:text-[#7BC4FF]',
+              icon: <MessageSquarePlus className="w-[18px] h-[18px] text-[#7BC4FF]" />,
+              badgeText: `${activeMessageCount} Active`,
+            },
+            {
+              id: 'lock',
+              title: 'Lock User',
+              subtitle: `${lockedUsersCount} currently locked`,
+              iconBg: 'bg-[#2B2214]',
+              iconBorder: 'border-[#F5A623]/55',
+              hoverBorder: 'hover:border-[#F5A623]/75',
+              arrowHover: 'group-hover:text-[#FFC470]',
+              icon: <Lock className="w-[18px] h-[18px] text-[#FFC470]" />,
+              badgeText: `${lockedUsersCount} Locked`,
+            },
+            {
+              id: 'close',
+              title: 'Close User',
+              subtitle: `${closedUsersCount} closed accounts`,
+              iconBg: 'bg-[#2E1A1B]',
+              iconBorder: 'border-[#EC5543]/55',
+              hoverBorder: 'hover:border-[#EC5543]/75',
+              arrowHover: 'group-hover:text-[#FF8C82]',
+              icon: <Ban className="w-[18px] h-[18px] text-[#FF8C82]" />,
+              badgeText: `${closedUsersCount} Closed`,
+            },
+          ];
 
-                  {/* Corner X Cancel Button to return back to VIP ACCESS */}
-                  <button
-                    type="button"
-                    onClick={() => setUsersPageOpen(false)}
-                    aria-label={isBn ? 'বন্ধ করে ভিআইপি এক্সেসে ফিরুন' : 'Close and return to VIP Access'}
-                    title={isBn ? 'VIP ACCESS পেজে ফিরে যান' : 'Back to VIP ACCESS'}
-                    className="w-[40px] h-[40px] rounded-[8px] bg-[#252B3E] hover:bg-[#EC5543]/20 border border-[#363F5B] hover:border-[#EC5543]/60 text-[#D6DBE8] hover:text-[#FF7A70] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                  >
-                    <X className="w-5 h-5 stroke-[2.5]" />
-                  </button>
-                </div>
+          const activeTabMeta = usersSubTab
+            ? USERS_SUB_TABS.find((t) => t.id === usersSubTab) || null
+            : null;
 
-                {/* Top Email Search Form + Filter Strip */}
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-                  <form
-                    onSubmit={handleEmailSearchSubmit}
-                    className="flex items-center gap-2 w-full md:max-w-[500px]"
-                  >
-                    <div className="relative flex-1">
-                      <Mail className="w-4 h-4 text-[#7D859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => {
-                          setSearchQuery(e.target.value);
-                          if (!e.target.value.trim()) setHighlightedUserId(null);
-                        }}
-                        placeholder={
-                          isBn
-                            ? 'ইমেইল দিয়ে সার্চ করুন (যেমন: arif.trader99@gmail.com)...'
-                            : 'Search by Email address (e.g. arif.trader99@gmail.com)...'
-                        }
-                        className="w-full h-[38px] pl-9 pr-8 rounded-[6px] bg-[#131722] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] font-semibold text-white placeholder-[#5B6480] focus:outline-none"
-                      />
-                      {searchQuery && (
+          return (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="keep-light-text fixed inset-0 z-[112] bg-[#151824] flex flex-col overflow-hidden"
+            >
+              {/* Sticky Fullscreen Top Bar */}
+              <header className="shrink-0 bg-[#1B2030] border-b border-[#2D344A] px-4 sm:px-6 py-3.5">
+                <div className="max-w-[1380px] mx-auto flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {usersSubTab !== null && (
                         <button
                           type="button"
                           onClick={() => {
+                            setUsersSubTab(null);
                             setSearchQuery('');
                             setHighlightedUserId(null);
+                            setStatusFilter('all');
                           }}
-                          aria-label="Clear search"
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7D859F] hover:text-white p-1 cursor-pointer"
+                          aria-label="Back to All Active User sections"
+                          title="Back to All Active User sections"
+                          className="w-[38px] h-[38px] rounded-[8px] bg-[#252B3E] hover:bg-[#313954] border border-[#363F5B] text-[#E6EBF5] hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <ArrowLeft className="w-4 h-4" />
                         </button>
                       )}
-                    </div>
-                    <button
-                      type="submit"
-                      className="h-[38px] px-4 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[12px] font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
-                    >
-                      <Search className="w-3.5 h-3.5" />
-                      <span>{isBn ? 'সার্চ' : 'Search'}</span>
-                    </button>
-                  </form>
-
-                  {/* Quick Status Filters */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {(
-                      [
-                        ['all', isBn ? `সব (${totalUsersCount})` : `All (${totalUsersCount})`],
-                        ['online', isBn ? `অনলাইন (${onlineUsersCount})` : `Online (${onlineUsersCount})`],
-                        ['vip', isBn ? `ভিআইপি (${vipEnabledCount})` : `VIP (${vipEnabledCount})`],
-                        ['locked', isBn ? `লকড (${lockedUsersCount})` : `Locked (${lockedUsersCount})`],
-                        ['closed', isBn ? `ক্লোজড (${closedUsersCount})` : `Closed (${closedUsersCount})`],
-                      ] as const
-                    ).map(([fid, label]) => (
-                      <button
-                        key={fid}
-                        type="button"
-                        onClick={() => setStatusFilter(fid)}
-                        className={`h-[32px] px-2.5 rounded-[5px] text-[11px] font-bold cursor-pointer transition-colors ${
-                          statusFilter === fid
-                            ? 'bg-[#0095FF] text-white'
-                            : 'bg-[#151824] border border-[#2C3348] text-[#9BA3BC] hover:text-white'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </header>
-
-            {/* Serial-by-Serial Scrollable Members List (Short Info First -> Click for Full Details + 4+ Buttons) */}
-            <div className="flex-1 overflow-y-auto dark-scroll p-4 sm:p-6">
-              <div className="max-w-[1380px] mx-auto flex flex-col gap-2.5">
-                {filteredUsers.length === 0 ? (
-                  <div className="bg-[#1E2333] border border-[#2E354B] rounded-[8px] p-10 text-center flex flex-col items-center gap-2">
-                    <Mail className="w-7 h-7 text-[#6E7792]" />
-                    <div className="text-[13.5px] font-bold text-[#9BA3BC]">
-                      {isBn
-                        ? 'এই ইমেইলে কোনো ইউজার পাওয়া যায়নি।'
-                        : 'No member found matching that email.'}
-                    </div>
-                  </div>
-                ) : (
-                  filteredUsers.map((user, idx) => {
-                    const serialLabel = String(idx + 1).padStart(2, '0');
-                    const isExpanded = Boolean(
-                      expandedUserIds[user.id] ||
-                        (searchQuery.trim() &&
-                          filteredUsers.length === 1) ||
-                        highlightedUserId === user.id
-                    );
-                    const activeReminder =
-                      user.reminderMessage && utcNowMs < user.reminderMessage.expiresAtMs
-                        ? user.reminderMessage
-                        : null;
-                    const isLocked = Boolean(
-                      user.lockState?.locked &&
-                        (user.lockState.unlockAtMs === null || utcNowMs < user.lockState.unlockAtMs)
-                    );
-                    const lockRemMs =
-                      isLocked && user.lockState?.unlockAtMs != null
-                        ? Math.max(0, user.lockState.unlockAtMs - utcNowMs)
-                        : null;
-                    const uCurSymbol =
-                      getCurrencyConfig(user.currency as CurrencyCode).symbol || '$';
-
-                    return (
-                      <div
-                        key={user.id}
-                        className={`bg-[#1E2333] border rounded-[8px] overflow-hidden transition-colors ${
-                          highlightedUserId === user.id
-                            ? 'border-[#0095FF] ring-1 ring-[#0095FF]/40'
-                            : user.isClosed
-                            ? 'border-[#EC5543]/45'
-                            : isLocked
-                            ? 'border-[#FF8A00]/45'
-                            : user.isCurrentSession
-                            ? 'border-[#0095FF]/50'
-                            : 'border-[#2E354B]'
-                        }`}
-                      >
-                        {/* SHORT INFO ROW (Serial + Identity + Quick Status + 4+ Action Buttons) */}
-                        <div className="px-3.5 sm:px-4 py-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-                          {/* Clickable Short Info Area to Expand/Collapse Full Details */}
-                          <div
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => toggleExpandUser(user.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                toggleExpandUser(user.id);
+                      <div className="w-[38px] h-[38px] rounded-[8px] bg-[#211836] border border-[#6E34BC] flex items-center justify-center shrink-0">
+                        {activeTabMeta ? activeTabMeta.icon : <Users className="w-5 h-5 text-[#D8B8FF]" />}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-[16px] sm:text-[18px] font-extrabold text-white truncate">
+                            {activeTabMeta ? activeTabMeta.title : 'All Active User'}
+                          </h2>
+                          <span className="px-2 py-[2px] rounded-[4px] bg-[#0095FF]/18 border border-[#0095FF]/40 text-[#4BB5FF] text-[11px] font-mono-num font-bold">
+                            {totalUsersCount} Total • {onlineUsersCount} Online
+                          </span>
+                          {onConnectCloudAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCloudConnectClick()}
+                              disabled={connectingCloud}
+                              className={`px-2 py-[2px] rounded-[4px] border text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                isCloudAdminConnected
+                                  ? 'bg-[#0FAF59]/15 border-[#0FAF59]/45 text-[#2CE07F]'
+                                  : 'bg-[#F5A623]/15 hover:bg-[#F5A623]/25 border-[#F5A623]/45 text-[#FFC470]'
+                              }`}
+                              title={
+                                isCloudAdminConnected
+                                  ? `Cloud Admin Connected (${cloudAuthEmail || 'Verified'})`
+                                  : 'Connect Google Admin for cross-device live balance sync'
                               }
+                            >
+                              {isCloudAdminConnected ? (
+                                <Cloud className="w-3 h-3 shrink-0" />
+                              ) : (
+                                <CloudOff className="w-3 h-3 shrink-0" />
+                              )}
+                              <span>
+                                {connectingCloud
+                                  ? 'Connecting...'
+                                  : isCloudAdminConnected
+                                  ? 'Cloud Sync ON'
+                                  : 'Connect Cloud Sync'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[11.5px] text-[#8E96B0] truncate">
+                          {usersSubTab === null
+                            ? 'Select any control section below to view all users and manage accounts.'
+                            : usersSubTab === 'details'
+                            ? 'Full member list — click Manage on any row to expand or hide full account details.'
+                            : `Full member list — click Manage on any user row to open ${activeTabMeta?.title} control.`}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Corner X Cancel Button */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUsersSubTab(null);
+                        setUsersPageOpen(false);
+                      }}
+                      aria-label="Close and return to VIP Access"
+                      title="Back to VIP ACCESS"
+                      className="w-[40px] h-[40px] rounded-[8px] bg-[#252B3E] hover:bg-[#EC5543]/20 border border-[#363F5B] hover:border-[#EC5543]/60 text-[#D6DBE8] hover:text-[#FF7A70] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    >
+                      <X className="w-5 h-5 stroke-[2.5]" />
+                    </button>
+                  </div>
+
+                  {/* Email Search + Filters (shown inside any selected box section) */}
+                  {usersSubTab !== null && (
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                      <form
+                        onSubmit={handleEmailSearchSubmit}
+                        className="flex items-center gap-2 w-full md:max-w-[500px]"
+                      >
+                        <div className="relative flex-1">
+                          <Mail className="w-4 h-4 text-[#7D859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => {
+                              setSearchQuery(e.target.value);
+                              if (!e.target.value.trim()) setHighlightedUserId(null);
                             }}
-                            className="flex-1 min-w-0 flex items-center gap-3 cursor-pointer group"
+                            placeholder="Search by Email address (e.g. arif.trader99@gmail.com)..."
+                            className="w-full h-[38px] pl-9 pr-8 rounded-[6px] bg-[#131722] border border-[#323A52] focus:border-[#0095FF] text-[12.5px] font-semibold text-white placeholder-[#5B6480] focus:outline-none"
+                          />
+                          {searchQuery && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSearchQuery('');
+                                setHighlightedUserId(null);
+                              }}
+                              aria-label="Clear search"
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7D859F] hover:text-white p-1 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          type="submit"
+                          className="h-[38px] px-4 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[12px] font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                        >
+                          <Search className="w-3.5 h-3.5" />
+                          <span>Search</span>
+                        </button>
+                      </form>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            ['all', `All (${totalUsersCount})`],
+                            ['online', `Online (${onlineUsersCount})`],
+                            ['vip', `VIP (${vipEnabledCount})`],
+                            ['locked', `Locked (${lockedUsersCount})`],
+                            ['closed', `Closed (${closedUsersCount})`],
+                          ] as const
+                        ).map(([fid, label]) => (
+                          <button
+                            key={fid}
+                            type="button"
+                            onClick={() => setStatusFilter(fid)}
+                            className={`h-[32px] px-2.5 rounded-[5px] text-[11px] font-bold cursor-pointer transition-colors ${
+                              statusFilter === fid
+                                ? 'bg-[#0095FF] text-white'
+                                : 'bg-[#151824] border border-[#2C3348] text-[#9BA3BC] hover:text-white'
+                            }`}
                           >
-                            {/* Serial Number */}
-                            <div className="w-[34px] h-[34px] rounded-[6px] bg-[#141824] border border-[#2C3348] flex items-center justify-center font-mono-num text-[12px] font-extrabold text-[#9BA3BC] shrink-0">
-                              #{serialLabel}
-                            </div>
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </header>
 
-                            {/* Avatar + Online Dot */}
-                            <div className="relative shrink-0">
-                              <img
-                                src={user.avatarUrl || '/assets/icons/acc_avatar.png'}
-                                alt={user.nickname}
-                                className={`w-[38px] h-[38px] rounded-full object-cover border border-[#3B435D] bg-[#161925] ${
-                                  user.avatarUrl ? '' : 'p-1.5 object-contain'
-                                }`}
-                              />
-                              <span
-                                className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#1E2333] ${
-                                  user.isClosed
-                                    ? 'bg-[#EC5543]'
-                                    : user.isOnline
-                                    ? 'bg-[#0FAF59]'
-                                    : 'bg-[#687089]'
-                                }`}
-                              />
-                            </div>
-
-                            {/* Short Identity: Nickname + Email + Compact Status */}
-                            <div className="flex-1 min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-[14px] font-extrabold text-white group-hover:text-[#4BB5FF] transition-colors truncate">
-                                  {user.nickname}
-                                </span>
-                                {user.isCurrentSession && (
-                                  <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0095FF]/20 border border-[#0095FF]/40 text-[#4BB5FF] text-[9.5px] font-extrabold uppercase">
-                                    CURRENT
-                                  </span>
-                                )}
-                                {user.isCloudSynced && (
-                                  <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0FAF59]/18 border border-[#0FAF59]/45 text-[#2CE07F] text-[9.5px] font-extrabold uppercase inline-flex items-center gap-0.5">
-                                    <Cloud className="w-2.5 h-2.5" />
-                                    <span>CLOUD</span>
-                                  </span>
-                                )}
-                                {isLocked && (
-                                  <span className="px-1.5 py-[1px] rounded-[3px] bg-[#FF8A00]/18 border border-[#FF8A00]/45 text-[#FFC470] text-[9.5px] font-extrabold">
-                                    LOCKED
-                                  </span>
-                                )}
-                                {user.isClosed && (
-                                  <span className="px-1.5 py-[1px] rounded-[3px] bg-[#EC5543]/20 border border-[#EC5543]/50 text-[#FF7A70] text-[9.5px] font-extrabold">
-                                    CLOSED
-                                  </span>
-                                )}
-                                {activeReminder && (
-                                  <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0095FF]/15 border border-[#0095FF]/40 text-[#4BB5FF] text-[9.5px] font-mono-num font-bold">
-                                    MSG {formatCountdownMs(activeReminder.expiresAtMs - utcNowMs)}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[12px] font-semibold text-[#9BA3BC] truncate mt-0.5">
-                                {user.email}{' '}
-                                <span className="text-[#6F7894]">
-                                  • {user.isClosed ? 'Closed' : user.lastSeenLabel}
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Short Balance Hint + Expand Indicator */}
-                            <div className="hidden sm:flex items-center gap-3 shrink-0 pr-1">
-                              <div className="text-right">
-                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
-                                  Live
-                                </div>
-                                <div className="text-[12.5px] font-extrabold font-mono-num text-[#2CE07F]">
-                                  {uCurSymbol}
-                                  {user.liveBalance.toLocaleString('en-US', {
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })}
-                                </div>
-                              </div>
-                              <span className="w-7 h-7 rounded-[5px] bg-[#141824] border border-[#2C3348] group-hover:border-[#495374] flex items-center justify-center text-[#9BA3BC] group-hover:text-white">
-                                {isExpanded ? (
-                                  <ChevronUp className="w-4 h-4" />
-                                ) : (
-                                  <ChevronDown className="w-4 h-4" />
-                                )}
-                              </span>
-                            </div>
+              {/* Main Content Area */}
+              <div className="flex-1 overflow-y-auto dark-scroll p-4 sm:p-6">
+                <div className="max-w-[1380px] mx-auto">
+                  {usersSubTab === null ? (
+                    <div className="flex flex-col gap-5">
+                      {/* Quick Overview Strip */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="rounded-[8px] bg-[#1B2030] border border-[#2C3348] px-4 py-3">
+                          <div className="text-[11px] font-bold uppercase text-[#8E96B0]">
+                            Total Users
                           </div>
-
-                          {/* 4+ ACTION BUTTONS ON THE RIGHT SIDE OF EACH SERIAL ROW */}
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0 xl:border-l xl:border-[#2C3348] xl:pl-3">
-                            {/* Button 1: Send Reminder / Message */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openControlModal({ type: 'message', userId: user.id });
-                              }}
-                              className="h-[32px] px-2.5 rounded-[5px] bg-[#182235] hover:bg-[#1E2D47] border border-[#2D456B] text-[#7BC4FF] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                            >
-                              <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
-                              <span>{isBn ? 'মেসেজ' : 'Message'}</span>
-                            </button>
-
-                            {/* Button 2: Lock / Manage Lock */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openControlModal({ type: 'lock', userId: user.id });
-                              }}
-                              className={`h-[32px] px-2.5 rounded-[5px] border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                                isLocked
-                                  ? 'bg-[#332315] hover:bg-[#422D1A] border-[#FF8A00]/60 text-[#FFC470]'
-                                  : 'bg-[#141824] hover:bg-[#23293B] border-[#343C54] text-[#D6DBE8]'
-                              }`}
-                            >
-                              {isLocked ? (
-                                <Unlock className="w-3.5 h-3.5 shrink-0" />
-                              ) : (
-                                <Lock className="w-3.5 h-3.5 shrink-0" />
-                              )}
-                              <span>
-                                {isLocked
-                                  ? isBn
-                                    ? 'আনলক'
-                                    : 'Unlock'
-                                  : isBn
-                                  ? 'লক'
-                                  : 'Lock'}
-                              </span>
-                            </button>
-
-                            {/* Button 3: VIP Indicators Access Toggle */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openControlModal({ type: 'vip', userId: user.id });
-                              }}
-                              className="h-[32px] px-2.5 rounded-[5px] bg-[#211836] hover:bg-[#2B1F48] border border-[#6E34BC]/70 text-[#D8B8FF] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                            >
-                              <Sliders className="w-3.5 h-3.5 shrink-0" />
-                              <span>{isBn ? 'ভিআইপি' : 'VIP'}</span>
-                            </button>
-
-                            {/* Button 4: Close / Reactivate Account */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openControlModal({ type: 'close', userId: user.id });
-                              }}
-                              className={`h-[32px] px-2.5 rounded-[5px] border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                                user.isClosed
-                                  ? 'bg-[#122B20] hover:bg-[#173A2B] border-[#0FAF59]/60 text-[#2CE07F]'
-                                  : 'bg-[#2E181B] hover:bg-[#3C1E22] border-[#EC5543]/55 text-[#FF8C82]'
-                              }`}
-                            >
-                              {user.isClosed ? (
-                                <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                              ) : (
-                                <Ban className="w-3.5 h-3.5 shrink-0" />
-                              )}
-                              <span>
-                                {user.isClosed
-                                  ? isBn
-                                    ? 'রিঅ্যাক্টিভ'
-                                    : 'Reactivate'
-                                  : isBn
-                                  ? 'ক্লোজ'
-                                  : 'Close'}
-                              </span>
-                            </button>
-
-                            {/* Button 5: Balance (Edit & Save Live Balance) */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openControlModal({ type: 'balance', userId: user.id });
-                              }}
-                              className="h-[32px] px-2.5 rounded-[5px] bg-[#122B20] hover:bg-[#173A2B] border border-[#0FAF59]/60 text-[#2CE07F] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                            >
-                              <Wallet className="w-3.5 h-3.5 shrink-0" />
-                              <span>{isBn ? 'ব্যালেন্স' : 'Balance'}</span>
-                            </button>
-
-                            {/* Expand Toggle: Full Details */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleExpandUser(user.id);
-                              }}
-                              className={`h-[32px] px-2.5 rounded-[5px] border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                                isExpanded
-                                  ? 'bg-[#0095FF]/18 border-[#0095FF]/55 text-[#4BB5FF]'
-                                  : 'bg-[#141824] hover:bg-[#23293B] border-[#2C3348] text-[#9BA3BC] hover:text-white'
-                              }`}
-                            >
-                              <span>{isExpanded ? (isBn ? 'কম দেখুন' : 'Hide Info') : (isBn ? 'বিস্তারিত' : 'Details')}</span>
-                              {isExpanded ? (
-                                <ChevronUp className="w-3.5 h-3.5" />
-                              ) : (
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              )}
-                            </button>
+                          <div className="text-[20px] font-extrabold font-mono-num text-white mt-0.5">
+                            {totalUsersCount}
                           </div>
                         </div>
+                        <div className="rounded-[8px] bg-[#1B2030] border border-[#2C3348] px-4 py-3">
+                          <div className="text-[11px] font-bold uppercase text-[#8E96B0]">
+                            Online Now
+                          </div>
+                          <div className="text-[20px] font-extrabold font-mono-num text-[#2CE07F] mt-0.5">
+                            {onlineUsersCount}
+                          </div>
+                        </div>
+                        <div className="rounded-[8px] bg-[#1B2030] border border-[#2C3348] px-4 py-3">
+                          <div className="text-[11px] font-bold uppercase text-[#8E96B0]">
+                            VIP Enabled
+                          </div>
+                          <div className="text-[20px] font-extrabold font-mono-num text-[#D8B8FF] mt-0.5">
+                            {vipEnabledCount}
+                          </div>
+                        </div>
+                        <div className="rounded-[8px] bg-[#1B2030] border border-[#2C3348] px-4 py-3">
+                          <div className="text-[11px] font-bold uppercase text-[#8E96B0]">
+                            Locked / Closed
+                          </div>
+                          <div className="text-[20px] font-extrabold font-mono-num text-[#FFC470] mt-0.5">
+                            {lockedUsersCount} / {closedUsersCount}
+                          </div>
+                        </div>
+                      </div>
 
-                        {/* EXPANDED FULL DETAILS SECTION (SHOWN ONLY ON CLICK) */}
-                        {isExpanded && (
-                          <div className="px-4 pb-4 pt-3 border-t border-[#2A3044] bg-[#161925] flex flex-col gap-3">
-                            {/* VIP / Lock Status Chips */}
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="px-2 py-1 rounded-[4px] bg-[#1E2333] border border-[#2E354B] text-[#AEB6CC] text-[10.5px] font-mono-num font-bold">
-                                UID: {user.uid}
-                              </span>
-                              <span
-                                className={`px-2 py-1 rounded-[4px] text-[10.5px] font-extrabold border ${
-                                  user.vipIndicatorsEnabled
-                                    ? 'bg-[#0FAF59]/15 border-[#0FAF59]/40 text-[#2CE07F]'
-                                    : 'bg-[#1E2333] border-[#2E354B] text-[#7D859F]'
-                                }`}
+                      {/* 6 Interactive Box Buttons */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-3.5">
+                        {USERS_SUB_TABS.map((box) => (
+                          <button
+                            key={box.id}
+                            type="button"
+                            onClick={() => {
+                              setSearchQuery('');
+                              setHighlightedUserId(null);
+                              setStatusFilter('all');
+                              setExpandedUserIds({});
+                              setUsersSubTab(box.id);
+                            }}
+                            className={`group min-h-[86px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] ${box.hoverBorder} flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div
+                                className={`w-[42px] h-[42px] rounded-[8px] ${box.iconBg} border ${box.iconBorder} flex items-center justify-center shrink-0`}
                               >
-                                VIP Indicators: {user.vipIndicatorsEnabled ? 'ON' : 'OFF'}
-                              </span>
-                              {isLocked && (
-                                <span className="px-2 py-1 rounded-[4px] bg-[#FF8A00]/18 border border-[#FF8A00]/45 text-[#FFC470] text-[10.5px] font-bold font-mono-num">
-                                  Lock Timer:{' '}
-                                  {lockRemMs !== null ? formatCountdownMs(lockRemMs) : 'Until Unlocked'}
-                                </span>
+                                {box.icon}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                                  {box.title}
+                                </div>
+                                <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                                  {box.subtitle}
+                                </div>
+                              </div>
+                            </div>
+                            <ArrowRight
+                              className={`w-4 h-4 text-[#6B7490] ${box.arrowHover} group-hover:translate-x-0.5 transition-all shrink-0`}
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    /* Full User List Inside Selected Control Section */
+                    <div className="flex flex-col gap-2.5">
+                      {filteredUsers.length === 0 ? (
+                        <div className="bg-[#1E2333] border border-[#2E354B] rounded-[8px] p-10 text-center flex flex-col items-center gap-2">
+                          <Mail className="w-7 h-7 text-[#6E7792]" />
+                          <div className="text-[13.5px] font-bold text-[#9BA3BC]">
+                            No member found matching that email.
+                          </div>
+                        </div>
+                      ) : (
+                        filteredUsers.map((user, idx) => {
+                          const serialLabel = String(idx + 1).padStart(2, '0');
+                          const isExpanded =
+                            usersSubTab === 'details' &&
+                            Boolean(
+                              expandedUserIds[user.id] ||
+                                (searchQuery.trim() && filteredUsers.length === 1) ||
+                                highlightedUserId === user.id
+                            );
+                          const activeReminder =
+                            user.reminderMessage && utcNowMs < user.reminderMessage.expiresAtMs
+                              ? user.reminderMessage
+                              : null;
+                          const isLocked = Boolean(
+                            user.lockState?.locked &&
+                              (user.lockState.unlockAtMs === null ||
+                                utcNowMs < user.lockState.unlockAtMs)
+                          );
+                          const lockRemMs =
+                            isLocked && user.lockState?.unlockAtMs != null
+                              ? Math.max(0, user.lockState.unlockAtMs - utcNowMs)
+                              : null;
+                          const uCurSymbol =
+                            getCurrencyConfig(user.currency as CurrencyCode).symbol || '$';
+
+                          const handleManageClick = () => {
+                            if (usersSubTab === 'details') {
+                              toggleExpandUser(user.id);
+                            } else {
+                              openControlModal({ type: usersSubTab, userId: user.id });
+                            }
+                          };
+
+                          const manageBtnTone =
+                            usersSubTab === 'close'
+                              ? user.isClosed
+                                ? 'bg-[#122B20] hover:bg-[#173A2B] border-[#0FAF59]/60 text-[#2CE07F]'
+                                : 'bg-[#2E181B] hover:bg-[#3C1E22] border-[#EC5543]/55 text-[#FF8C82]'
+                              : usersSubTab === 'lock'
+                              ? isLocked
+                                ? 'bg-[#332315] hover:bg-[#422D1A] border-[#FF8A00]/60 text-[#FFC470]'
+                                : 'bg-[#252B3E] hover:bg-[#313954] border-[#3F4865] text-white'
+                              : usersSubTab === 'vip'
+                              ? 'bg-[#211836] hover:bg-[#2B1F48] border-[#6E34BC]/70 text-[#D8B8FF]'
+                              : usersSubTab === 'balance'
+                              ? 'bg-[#122B20] hover:bg-[#173A2B] border-[#0FAF59]/60 text-[#2CE07F]'
+                              : usersSubTab === 'message'
+                              ? 'bg-[#182235] hover:bg-[#1E2D47] border-[#2D456B] text-[#7BC4FF]'
+                              : isExpanded
+                              ? 'bg-[#0095FF]/18 border-[#0095FF]/55 text-[#4BB5FF]'
+                              : 'bg-[#252B3E] hover:bg-[#313954] border-[#3F4865] text-white';
+
+                          return (
+                            <div
+                              key={user.id}
+                              className={`bg-[#1E2333] border rounded-[8px] overflow-hidden transition-colors ${
+                                highlightedUserId === user.id
+                                  ? 'border-[#0095FF] ring-1 ring-[#0095FF]/40'
+                                  : user.isClosed
+                                  ? 'border-[#EC5543]/45'
+                                  : isLocked
+                                  ? 'border-[#FF8A00]/45'
+                                  : user.isCurrentSession
+                                  ? 'border-[#0095FF]/50'
+                                  : 'border-[#2E354B]'
+                              }`}
+                            >
+                              <div className="px-3.5 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                {/* Identity */}
+                                <div
+                                  role={usersSubTab === 'details' ? 'button' : undefined}
+                                  tabIndex={usersSubTab === 'details' ? 0 : undefined}
+                                  onClick={() => {
+                                    if (usersSubTab === 'details') toggleExpandUser(user.id);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (
+                                      usersSubTab === 'details' &&
+                                      (e.key === 'Enter' || e.key === ' ')
+                                    ) {
+                                      e.preventDefault();
+                                      toggleExpandUser(user.id);
+                                    }
+                                  }}
+                                  className={`flex-1 min-w-0 flex items-center gap-3 ${
+                                    usersSubTab === 'details' ? 'cursor-pointer group' : ''
+                                  }`}
+                                >
+                                  <div className="w-[34px] h-[34px] rounded-[6px] bg-[#141824] border border-[#2C3348] flex items-center justify-center font-mono-num text-[12px] font-extrabold text-[#9BA3BC] shrink-0">
+                                    #{serialLabel}
+                                  </div>
+
+                                  <div className="relative shrink-0">
+                                    <img
+                                      src={user.avatarUrl || '/assets/icons/acc_avatar.png'}
+                                      alt={user.nickname}
+                                      className={`w-[38px] h-[38px] rounded-full object-cover border border-[#3B435D] bg-[#161925] ${
+                                        user.avatarUrl ? '' : 'p-1.5 object-contain'
+                                      }`}
+                                    />
+                                    <span
+                                      className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#1E2333] ${
+                                        user.isClosed
+                                          ? 'bg-[#EC5543]'
+                                          : user.isOnline
+                                          ? 'bg-[#0FAF59]'
+                                          : 'bg-[#687089]'
+                                      }`}
+                                    />
+                                  </div>
+
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-[14px] font-extrabold text-white group-hover:text-[#4BB5FF] transition-colors truncate">
+                                        {user.nickname}
+                                      </span>
+                                      {user.isCurrentSession && (
+                                        <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0095FF]/20 border border-[#0095FF]/40 text-[#4BB5FF] text-[9.5px] font-extrabold uppercase">
+                                          CURRENT
+                                        </span>
+                                      )}
+                                      {user.isCloudSynced && (
+                                        <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0FAF59]/18 border border-[#0FAF59]/45 text-[#2CE07F] text-[9.5px] font-extrabold uppercase inline-flex items-center gap-0.5">
+                                          <Cloud className="w-2.5 h-2.5" />
+                                          <span>CLOUD</span>
+                                        </span>
+                                      )}
+                                      {user.vipIndicatorsEnabled && (
+                                        <span className="px-1.5 py-[1px] rounded-[3px] bg-[#211836] border border-[#6E34BC]/70 text-[#D8B8FF] text-[9.5px] font-extrabold">
+                                          VIP ON
+                                        </span>
+                                      )}
+                                      {isLocked && (
+                                        <span className="px-1.5 py-[1px] rounded-[3px] bg-[#FF8A00]/18 border border-[#FF8A00]/45 text-[#FFC470] text-[9.5px] font-extrabold">
+                                          LOCKED
+                                        </span>
+                                      )}
+                                      {user.isClosed && (
+                                        <span className="px-1.5 py-[1px] rounded-[3px] bg-[#EC5543]/20 border border-[#EC5543]/50 text-[#FF7A70] text-[9.5px] font-extrabold">
+                                          CLOSED
+                                        </span>
+                                      )}
+                                      {activeReminder && (
+                                        <span className="px-1.5 py-[1px] rounded-[3px] bg-[#0095FF]/15 border border-[#0095FF]/40 text-[#4BB5FF] text-[9.5px] font-mono-num font-bold">
+                                          MSG {formatCountdownMs(activeReminder.expiresAtMs - utcNowMs)}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[12px] font-semibold text-[#9BA3BC] truncate mt-0.5">
+                                      {user.email}{' '}
+                                      <span className="text-[#6F7894]">
+                                        • {user.isClosed ? 'Closed' : user.lastSeenLabel}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Right Side: Contextual Quick Stat + Single Manage Button */}
+                                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 sm:pl-3 sm:border-l sm:border-[#2C3348]">
+                                  {usersSubTab === 'balance' || usersSubTab === 'details' ? (
+                                    <div className="text-left sm:text-right">
+                                      <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                        Live Balance
+                                      </div>
+                                      <div className="text-[13px] font-extrabold font-mono-num text-[#2CE07F]">
+                                        {uCurSymbol}
+                                        {user.liveBalance.toLocaleString('en-US', {
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })}
+                                      </div>
+                                    </div>
+                                  ) : usersSubTab === 'vip' ? (
+                                    <div className="text-left sm:text-right">
+                                      <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                        VIP Status
+                                      </div>
+                                      <div
+                                        className={`text-[12.5px] font-extrabold ${
+                                          user.vipIndicatorsEnabled
+                                            ? 'text-[#2CE07F]'
+                                            : 'text-[#8E96B0]'
+                                        }`}
+                                      >
+                                        {user.vipIndicatorsEnabled ? 'Enabled' : 'Disabled'}
+                                      </div>
+                                    </div>
+                                  ) : usersSubTab === 'message' ? (
+                                    <div className="text-left sm:text-right">
+                                      <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                        Reminder
+                                      </div>
+                                      <div
+                                        className={`text-[12px] font-extrabold font-mono-num ${
+                                          activeReminder ? 'text-[#4BB5FF]' : 'text-[#8E96B0]'
+                                        }`}
+                                      >
+                                        {activeReminder
+                                          ? formatCountdownMs(activeReminder.expiresAtMs - utcNowMs)
+                                          : 'None'}
+                                      </div>
+                                    </div>
+                                  ) : usersSubTab === 'lock' ? (
+                                    <div className="text-left sm:text-right">
+                                      <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                        Lock Status
+                                      </div>
+                                      <div
+                                        className={`text-[12.5px] font-extrabold ${
+                                          isLocked ? 'text-[#FFC470]' : 'text-[#2CE07F]'
+                                        }`}
+                                      >
+                                        {isLocked ? 'Locked' : 'Unlocked'}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="text-left sm:text-right">
+                                      <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                        Account Status
+                                      </div>
+                                      <div
+                                        className={`text-[12.5px] font-extrabold ${
+                                          user.isClosed ? 'text-[#FF7A70]' : 'text-[#2CE07F]'
+                                        }`}
+                                      >
+                                        {user.isClosed ? 'Closed' : 'Active'}
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleManageClick();
+                                    }}
+                                    className={`h-[34px] px-4 rounded-[6px] border text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${manageBtnTone}`}
+                                  >
+                                    <span>Manage</span>
+                                    {usersSubTab === 'details' &&
+                                      (isExpanded ? (
+                                        <ChevronUp className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <ChevronDown className="w-3.5 h-3.5" />
+                                      ))}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Expanded Full Details (only in All User Details tab) */}
+                              {isExpanded && (
+                                <div className="px-4 pb-4 pt-3 border-t border-[#2A3044] bg-[#161925] flex flex-col gap-3">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="px-2 py-1 rounded-[4px] bg-[#1E2333] border border-[#2E354B] text-[#AEB6CC] text-[10.5px] font-mono-num font-bold">
+                                      UID: {user.uid}
+                                    </span>
+                                    <span
+                                      className={`px-2 py-1 rounded-[4px] text-[10.5px] font-extrabold border ${
+                                        user.vipIndicatorsEnabled
+                                          ? 'bg-[#0FAF59]/15 border-[#0FAF59]/40 text-[#2CE07F]'
+                                          : 'bg-[#1E2333] border-[#2E354B] text-[#7D859F]'
+                                      }`}
+                                    >
+                                      VIP Indicators: {user.vipIndicatorsEnabled ? 'ON' : 'OFF'}
+                                    </span>
+                                    {isLocked && (
+                                      <span className="px-2 py-1 rounded-[4px] bg-[#FF8A00]/18 border border-[#FF8A00]/45 text-[#FFC470] text-[10.5px] font-bold font-mono-num">
+                                        Lock Timer:{' '}
+                                        {lockRemMs !== null
+                                          ? formatCountdownMs(lockRemMs)
+                                          : 'Until Unlocked'}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-[12px]">
+                                    <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                      <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                        Live Balance
+                                      </div>
+                                      <div className="text-[13.5px] font-extrabold font-mono-num text-[#2CE07F] mt-0.5">
+                                        {uCurSymbol}
+                                        {user.liveBalance.toLocaleString('en-US', {
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })}
+                                      </div>
+                                    </div>
+
+                                    <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                      <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                        Demo Balance
+                                      </div>
+                                      <div className="text-[13.5px] font-extrabold font-mono-num text-[#F5A623] mt-0.5">
+                                        {uCurSymbol}
+                                        {user.demoBalance.toLocaleString('en-US', {
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })}
+                                      </div>
+                                    </div>
+
+                                    <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                      <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                        Full Name
+                                      </div>
+                                      <div className="font-bold text-white truncate mt-0.5">
+                                        {`${user.firstName} ${user.lastName}`.trim() || 'Not set'}
+                                      </div>
+                                    </div>
+
+                                    <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                      <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                        Country
+                                      </div>
+                                      <div className="font-bold text-white truncate mt-0.5">
+                                        {user.country || 'Not set'}
+                                      </div>
+                                    </div>
+
+                                    <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                      <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                        Birth Date
+                                      </div>
+                                      <div className="font-mono-num font-bold text-[#CFD5E6] truncate mt-0.5">
+                                        {user.dob || 'Not set'}
+                                      </div>
+                                    </div>
+
+                                    <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
+                                      <div className="text-[10px] font-bold text-[#7D859F] uppercase">
+                                        Address / License
+                                      </div>
+                                      <div className="font-semibold text-[#CFD5E6] truncate mt-0.5">
+                                        {user.address || user.licenseKey || 'Standard'}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {user.isClosed && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[6px] bg-[#DE4A3F]/12 border border-[#EC5543]/35 text-[11.5px] text-[#FF8C82]">
+                                      <span>
+                                        <strong>Closed Reason:</strong> {user.closedReason}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => onPreviewClosedUser(user)}
+                                        className="px-2.5 py-1 rounded-[4px] bg-[#EC5543] hover:bg-[#F56554] text-white text-[10.5px] font-extrabold cursor-pointer"
+                                      >
+                                        Preview Login Block
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
                               )}
                             </div>
-
-                            {/* Full Balance & Personal Info Grid */}
-                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-[12px]">
-                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
-                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
-                                  Live Balance
-                                </div>
-                                <div className="text-[13.5px] font-extrabold font-mono-num text-[#2CE07F] mt-0.5">
-                                  {uCurSymbol}
-                                  {user.liveBalance.toLocaleString('en-US', {
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })}
-                                </div>
-                              </div>
-
-                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
-                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
-                                  Demo Balance
-                                </div>
-                                <div className="text-[13.5px] font-extrabold font-mono-num text-[#F5A623] mt-0.5">
-                                  {uCurSymbol}
-                                  {user.demoBalance.toLocaleString('en-US', {
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })}
-                                </div>
-                              </div>
-
-                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
-                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
-                                  Full Name
-                                </div>
-                                <div className="font-bold text-white truncate mt-0.5">
-                                  {`${user.firstName} ${user.lastName}`.trim() || 'Not set'}
-                                </div>
-                              </div>
-
-                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
-                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
-                                  Country
-                                </div>
-                                <div className="font-bold text-white truncate mt-0.5">
-                                  {user.country || 'Not set'}
-                                </div>
-                              </div>
-
-                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
-                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
-                                  Birth Date
-                                </div>
-                                <div className="font-mono-num font-bold text-[#CFD5E6] truncate mt-0.5">
-                                  {user.dob || 'Not set'}
-                                </div>
-                              </div>
-
-                              <div className="px-3 py-2 rounded-[6px] bg-[#1E2333] border border-[#2A3044]">
-                                <div className="text-[10px] font-bold text-[#7D859F] uppercase">
-                                  Address / License
-                                </div>
-                                <div className="font-semibold text-[#CFD5E6] truncate mt-0.5">
-                                  {user.address || user.licenseKey || 'Standard'}
-                                </div>
-                              </div>
-                            </div>
-
-                            {user.isClosed && (
-                              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[6px] bg-[#DE4A3F]/12 border border-[#EC5543]/35 text-[11.5px] text-[#FF8C82]">
-                                <span>
-                                  <strong>Closed Reason:</strong> {user.closedReason}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => onPreviewClosedUser(user)}
-                                  className="px-2.5 py-1 rounded-[4px] bg-[#EC5543] hover:bg-[#F56554] text-white text-[10.5px] font-extrabold cursor-pointer"
-                                >
-                                  Preview Login Block
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          </motion.div>
-        )}
+            </motion.div>
+          );
+        })()}
       </AnimatePresence>
 
       {/* ====================================================================

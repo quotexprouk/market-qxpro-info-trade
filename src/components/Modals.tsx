@@ -55,6 +55,12 @@ interface ModalsProps {
   liveBalance: number;
   lastDepositInfo?: { amount: number; dateMs: number };
   accountCurrency: CurrencyCode;
+  depositUserMeta?: {
+    accountUid?: string;
+    userEmail?: string;
+    firstName?: string;
+    lastName?: string;
+  };
   dailyLossLimit: number | null;
   dailyNetLoss: number;
   alerts: Array<{ id: string; symbol: string; price: number }>;
@@ -75,6 +81,7 @@ interface ModalsProps {
   onSetDailyLimit: (limit: number | null) => void;
   onClearNotifications: () => void;
   onConfirmLogout?: () => void;
+  pairPickerTutorialHint?: string;
 }
 
 export const Modals: React.FC<ModalsProps> = ({
@@ -88,6 +95,7 @@ export const Modals: React.FC<ModalsProps> = ({
   liveBalance,
   lastDepositInfo,
   accountCurrency,
+  depositUserMeta,
   dailyLossLimit,
   dailyNetLoss,
   alerts,
@@ -98,6 +106,7 @@ export const Modals: React.FC<ModalsProps> = ({
   onToggleFavorite,
   onDeposit,
   onCreatePendingDeposit,
+  pairPickerTutorialHint,
   onWithdraw,
   onExchangeCurrency,
   onSetDailyLimit,
@@ -149,6 +158,7 @@ export const Modals: React.FC<ModalsProps> = ({
     return (
       <DepositModal
         accountCurrency={accountCurrency}
+        depositUserMeta={depositUserMeta}
         onClose={closeAndReset}
         onDeposit={onDeposit}
         onCreatePendingDeposit={onCreatePendingDeposit}
@@ -208,6 +218,7 @@ export const Modals: React.FC<ModalsProps> = ({
             }}
             onClose={closeAndReset}
             mobileModal
+            tutorialHint={pairPickerTutorialHint}
           />
         )}
 

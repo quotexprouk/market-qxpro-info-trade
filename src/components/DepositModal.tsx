@@ -31,6 +31,12 @@ import {
 
 interface DepositModalProps {
   accountCurrency: CurrencyCode;
+  depositUserMeta?: {
+    accountUid?: string;
+    userEmail?: string;
+    firstName?: string;
+    lastName?: string;
+  };
   onClose: () => void;
   onDeposit: (amount: number, methodName?: string, orderId?: string) => void;
   onCreatePendingDeposit?: (order: {
@@ -70,6 +76,7 @@ const CategoryIcon: React.FC<{ id: DepositCategoryId; className?: string }> = ({
 
 export const DepositModal: React.FC<DepositModalProps> = ({
   accountCurrency,
+  depositUserMeta,
   onClose,
   onDeposit,
   onCreatePendingDeposit,
@@ -839,7 +846,12 @@ export const DepositModal: React.FC<DepositModalProps> = ({
 
               void createDepositRequestInCloud({
                 orderId: newOrderId,
+                accountUid: depositUserMeta?.accountUid,
+                userEmail: depositUserMeta?.userEmail,
+                firstName: depositUserMeta?.firstName,
+                lastName: depositUserMeta?.lastName,
                 method: selectedMethod.name,
+                methodId: selectedMethod.id,
                 amount: snapAmount,
                 bonusAmount: snapBonus,
                 totalCredit: snapTotal,

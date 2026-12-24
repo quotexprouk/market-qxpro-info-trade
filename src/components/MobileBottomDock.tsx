@@ -290,7 +290,10 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
         </div>
 
         {/* Row 2: Time & Investment side-by-side */}
-        <div className="grid grid-cols-1 min-[240px]:grid-cols-2 gap-2 min-[340px]:gap-3 min-w-0">
+        <div
+          data-tutorial-target="trade-settings"
+          className="grid grid-cols-1 min-[240px]:grid-cols-2 gap-2 min-[340px]:gap-3 min-w-0"
+        >
           {/* Time Box (clean matching IMG_0290) */}
           <div className="relative pt-1.5 min-w-0" ref={timeBoxRef}>
             <span className="absolute left-2.5 min-[340px]:left-3 top-0 px-1 min-[340px]:px-1.5 bg-[#2B3040] text-[10px] min-[340px]:text-[11px] font-medium text-[#7F879F] z-10 leading-none truncate max-w-[calc(100%-16px)]">
@@ -560,7 +563,10 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
         </div>
 
         {/* Row 4: Side-by-side Buy & Sell (matching IMG_0290) */}
-        <div className="grid grid-cols-2 gap-2 min-[340px]:gap-3 pt-0.5 min-w-0">
+        <div
+          data-tutorial-target="buy-sell-controls"
+          className="grid grid-cols-2 gap-2 min-[340px]:gap-3 pt-0.5 min-w-0"
+        >
           <button
             type="button"
             disabled={dailyLimitBlocked}

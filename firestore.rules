@@ -53,6 +53,11 @@ service cloud.firestore {
       );
     }
 
+    function isIdentityApproved(ownerUid) {
+      return exists(/databases/$(database)/documents/identityVerifications/$(ownerUid))
+        && get(/databases/$(database)/documents/identityVerifications/$(ownerUid)).data.verificationStatus == 'approved';
+    }
+
     function isValidVipAdmin(data, adminEmail) {
       return data.keys().hasAll([
         'email',
@@ -217,6 +222,13 @@ service cloud.firestore {
         'currency',
         'myAccountOnboardingCompleted',
         'myAccountOnboardingCompletedAtMs',
+        'hasCompletedTradingTutorial',
+        'hasCompletedTradingTutorialAtMs',
+        'firstName',
+        'lastName',
+        'dob',
+        'address',
+        'personalInfoLocked',
         'updatedAt'
       ]) &&
       isValidId(data.ownerUid) &&
@@ -238,6 +250,13 @@ service cloud.firestore {
       data.currency.matches('^[A-Z]{2,8}$') &&
       (!('myAccountOnboardingCompleted' in data) || data.myAccountOnboardingCompleted is bool) &&
       (!('myAccountOnboardingCompletedAtMs' in data) || ((data.myAccountOnboardingCompletedAtMs is int || data.myAccountOnboardingCompletedAtMs is float) && data.myAccountOnboardingCompletedAtMs >= 0)) &&
+      (!('hasCompletedTradingTutorial' in data) || data.hasCompletedTradingTutorial is bool) &&
+      (!('hasCompletedTradingTutorialAtMs' in data) || ((data.hasCompletedTradingTutorialAtMs is int || data.hasCompletedTradingTutorialAtMs is float) && data.hasCompletedTradingTutorialAtMs >= 0)) &&
+      (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 60)) &&
+      (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 60)) &&
+      (!('dob' in data) || (data.dob is string && data.dob.size() <= 16)) &&
+      (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+      (!('personalInfoLocked' in data) || data.personalInfoLocked is bool) &&
       data.updatedAt is timestamp;
     }
 
@@ -432,6 +451,16 @@ service cloud.firestore {
         'reviewedAtMs',
         'adminNote',
         'refunded',
+        'advanceFeeStatus',
+        'feeAmount',
+        'feePaymentMethod',
+        'feeOrderId',
+        'feeTrxId',
+        'feePayerUid',
+        'feeRequestedAtMs',
+        'feeSubmittedAtMs',
+        'feeReviewedAtMs',
+        'feeReviewedByEmail',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -481,6 +510,16 @@ service cloud.firestore {
       (!('reviewedAtMs' in data) || ((data.reviewedAtMs is int || data.reviewedAtMs is float) && data.reviewedAtMs >= 0)) &&
       (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
       (!('refunded' in data) || data.refunded is bool) &&
+      (!('advanceFeeStatus' in data) || (data.advanceFeeStatus is string && data.advanceFeeStatus in ['none', 'requested', 'submitted', 'approved', 'rejected_unpaid'])) &&
+      (!('feeAmount' in data) || ((data.feeAmount is int || data.feeAmount is float) && data.feeAmount >= 0 && data.feeAmount <= 100000000)) &&
+      (!('feePaymentMethod' in data) || (data.feePaymentMethod is string && data.feePaymentMethod.size() <= 48)) &&
+      (!('feeOrderId' in data) || (data.feeOrderId is string && data.feeOrderId.size() <= 128)) &&
+      (!('feeTrxId' in data) || (data.feeTrxId is string && data.feeTrxId.size() <= 128)) &&
+      (!('feePayerUid' in data) || (data.feePayerUid is string && data.feePayerUid.size() <= 128)) &&
+      (!('feeRequestedAtMs' in data) || ((data.feeRequestedAtMs is int || data.feeRequestedAtMs is float) && data.feeRequestedAtMs >= 0)) &&
+      (!('feeSubmittedAtMs' in data) || ((data.feeSubmittedAtMs is int || data.feeSubmittedAtMs is float) && data.feeSubmittedAtMs >= 0)) &&
+      (!('feeReviewedAtMs' in data) || ((data.feeReviewedAtMs is int || data.feeReviewedAtMs is float) && data.feeReviewedAtMs >= 0)) &&
+      (!('feeReviewedByEmail' in data) || (data.feeReviewedByEmail is string && data.feeReviewedByEmail.size() <= 160)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -580,6 +619,18 @@ service cloud.firestore {
         'matchedTxId',
         'createdAtMs',
         'verifiedAtMs',
+        'accountUid',
+        'userEmail',
+        'firstName',
+        'lastName',
+        'methodId',
+        'dateStr',
+        'timeStr',
+        'verificationSource',
+        'reviewedByEmail',
+        'reviewedAtMs',
+        'adminNote',
+        'balanceCredited',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -613,6 +664,18 @@ service cloud.firestore {
       data.createdAtMs >= 0 &&
       (data.verifiedAtMs is int || data.verifiedAtMs is float) &&
       data.verifiedAtMs >= 0 &&
+      (!('accountUid' in data) || isValidId(data.accountUid)) &&
+      (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 160)) &&
+      (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 60)) &&
+      (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 60)) &&
+      (!('methodId' in data) || (data.methodId is string && data.methodId.size() <= 64 && data.methodId.matches('^[a-zA-Z0-9_\\-]+$'))) &&
+      (!('dateStr' in data) || (data.dateStr is string && data.dateStr.size() <= 16)) &&
+      (!('timeStr' in data) || (data.timeStr is string && data.timeStr.size() <= 16)) &&
+      (!('verificationSource' in data) || (data.verificationSource is string && data.verificationSource in ['waiting', 'binance_auto', 'manual_admin'])) &&
+      (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail.size() <= 160)) &&
+      (!('reviewedAtMs' in data) || ((data.reviewedAtMs is int || data.reviewedAtMs is float) && data.reviewedAtMs >= 0)) &&
+      (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+      (!('balanceCredited' in data) || data.balanceCredited is bool) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -1055,6 +1118,17 @@ service cloud.firestore {
         && isValidId(ownerUid)
         && ownerUid == request.auth.uid
         && isValidUserProfile(incoming(), ownerUid)
+        && (!('personalInfoLocked' in incoming()) || incoming().personalInfoLocked == false || isAdmin())
+        && (
+          !isIdentityApproved(ownerUid)
+          || isAdmin()
+          || (
+            !('firstName' in incoming())
+            && !('lastName' in incoming())
+            && !('dob' in incoming())
+            && !('address' in incoming())
+          )
+        )
         && incoming().updatedAt == request.time;
 
       allow update: if isVerifiedUser()
@@ -1070,6 +1144,33 @@ service cloud.firestore {
           || existing().myAccountOnboardingCompleted != true
           || (('myAccountOnboardingCompleted' in incoming()) && incoming().myAccountOnboardingCompleted == true)
         )
+        && (
+          !('hasCompletedTradingTutorial' in existing())
+          || existing().hasCompletedTradingTutorial != true
+          || (('hasCompletedTradingTutorial' in incoming()) && incoming().hasCompletedTradingTutorial == true)
+        )
+        && (
+          !('personalInfoLocked' in existing())
+          || existing().personalInfoLocked != true
+          || (('personalInfoLocked' in incoming()) && incoming().personalInfoLocked == true)
+        )
+        && (
+          !incoming().diff(existing()).affectedKeys().hasAny(['personalInfoLocked'])
+          || isAdmin()
+        )
+        && (
+          (
+            !isIdentityApproved(ownerUid)
+            && (!('personalInfoLocked' in existing()) || existing().personalInfoLocked != true)
+          )
+          || isAdmin()
+          || !incoming().diff(existing()).affectedKeys().hasAny([
+            'firstName',
+            'lastName',
+            'dob',
+            'address'
+          ])
+        )
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'accountUid',
           'email',
@@ -1078,12 +1179,19 @@ service cloud.firestore {
           'currency',
           'myAccountOnboardingCompleted',
           'myAccountOnboardingCompletedAtMs',
+          'hasCompletedTradingTutorial',
+          'hasCompletedTradingTutorialAtMs',
+          'firstName',
+          'lastName',
+          'dob',
+          'address',
+          'personalInfoLocked',
           'updatedAt'
         ]);
 
       allow delete: if isVerifiedUser()
         && isValidId(ownerUid)
-        && (ownerUid == request.auth.uid || isAdmin());
+        && (isAdmin() || (ownerUid == request.auth.uid && !isIdentityApproved(ownerUid)));
     }
 
     match /userTradeStates/{ownerUid} {
@@ -1210,10 +1318,18 @@ service cloud.firestore {
         && (!('reviewedAtMs' in incoming()) || incoming().reviewedAtMs == 0)
         && (!('adminNote' in incoming()) || incoming().adminNote == '')
         && (!('refunded' in incoming()) || incoming().refunded == false)
+        && (!('advanceFeeStatus' in incoming()) || incoming().advanceFeeStatus == 'none')
+        && (!('feeOrderId' in incoming()) || incoming().feeOrderId == '')
+        && (!('feeTrxId' in incoming()) || incoming().feeTrxId == '')
+        && (!('feePayerUid' in incoming()) || incoming().feePayerUid == '')
+        && (!('feeRequestedAtMs' in incoming()) || incoming().feeRequestedAtMs == 0)
+        && (!('feeSubmittedAtMs' in incoming()) || incoming().feeSubmittedAtMs == 0)
+        && (!('feeReviewedAtMs' in incoming()) || incoming().feeReviewedAtMs == 0)
+        && (!('feeReviewedByEmail' in incoming()) || incoming().feeReviewedByEmail == '')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isSuperAdmin()
+      allow update: if isVerifiedUser()
         && isValidId(requestId)
         && isValidWithdrawalRequest(incoming(), requestId)
         && incoming().requestId == existing().requestId
@@ -1222,22 +1338,57 @@ service cloud.firestore {
         && incoming().currency == existing().currency
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'method',
-          'methodId',
-          'receiveType',
-          'accountDetails',
-          'amount',
-          'dateStr',
-          'timeStr',
-          'createdAtMs',
-          'status',
-          'reviewedByEmail',
-          'reviewedAtMs',
-          'adminNote',
-          'refunded',
-          'updatedAt'
-        ]);
+        && (
+          (isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'method',
+              'methodId',
+              'receiveType',
+              'accountDetails',
+              'amount',
+              'dateStr',
+              'timeStr',
+              'createdAtMs',
+              'status',
+              'reviewedByEmail',
+              'reviewedAtMs',
+              'adminNote',
+              'refunded',
+              'advanceFeeStatus',
+              'feeAmount',
+              'feePaymentMethod',
+              'feeOrderId',
+              'feeTrxId',
+              'feePayerUid',
+              'feeRequestedAtMs',
+              'feeSubmittedAtMs',
+              'feeReviewedAtMs',
+              'feeReviewedByEmail',
+              'updatedAt'
+            ]))
+          || (
+            existing().ownerUid == request.auth.uid
+            && existing().status == 'pending'
+            && ('advanceFeeStatus' in existing())
+            && existing().advanceFeeStatus == 'requested'
+            && incoming().advanceFeeStatus == 'submitted'
+            && incoming().amount == existing().amount
+            && incoming().status == existing().status
+            && (
+              (('feeOrderId' in incoming()) && incoming().feeOrderId.size() >= 1) ||
+              (('feeTrxId' in incoming()) && incoming().feeTrxId.size() >= 1)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'advanceFeeStatus',
+              'feePaymentMethod',
+              'feeOrderId',
+              'feeTrxId',
+              'feePayerUid',
+              'feeSubmittedAtMs',
+              'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if isSuperAdmin() && isValidId(requestId);
     }
@@ -1276,10 +1427,10 @@ service cloud.firestore {
     match /depositRequests/{orderId} {
       allow get: if isVerifiedUser()
         && isValidId(orderId)
-        && (existing().ownerUid == request.auth.uid || isAdmin());
+        && (existing().ownerUid == request.auth.uid || isSuperAdmin());
 
       allow list: if isVerifiedUser()
-        && (existing().ownerUid == request.auth.uid || isAdmin());
+        && (existing().ownerUid == request.auth.uid || isSuperAdmin());
 
       allow create: if isVerifiedUser()
         && isValidId(orderId)
@@ -1288,6 +1439,11 @@ service cloud.firestore {
         && incoming().status == 'pending'
         && incoming().matchedTxId == ''
         && incoming().verifiedAtMs == 0
+        && (!('verificationSource' in incoming()) || incoming().verificationSource == 'waiting')
+        && (!('reviewedByEmail' in incoming()) || incoming().reviewedByEmail == '')
+        && (!('reviewedAtMs' in incoming()) || incoming().reviewedAtMs == 0)
+        && (!('adminNote' in incoming()) || incoming().adminNote == '')
+        && (!('balanceCredited' in incoming()) || incoming().balanceCredited == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -1296,32 +1452,59 @@ service cloud.firestore {
         && isValidDepositRequest(incoming(), orderId)
         && incoming().orderId == existing().orderId
         && incoming().ownerUid == existing().ownerUid
-        && incoming().method == existing().method
-        && incoming().amount == existing().amount
-        && incoming().bonusAmount == existing().bonusAmount
-        && incoming().totalCredit == existing().totalCredit
-        && incoming().promoCode == existing().promoCode
-        && incoming().currency == existing().currency
-        && incoming().createdAtMs == existing().createdAtMs
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status',
-          'matchedTxId',
-          'verifiedAtMs',
-          'updatedAt'
-        ])
         && (
-          isAdmin() || (
-            existing().ownerUid == request.auth.uid &&
-            existing().status == 'pending' &&
-            incoming().status == 'succeeded' &&
-            incoming().matchedTxId.size() >= 6 &&
-            incoming().verifiedAtMs > 0
+          (
+            isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'method',
+              'methodId',
+              'amount',
+              'bonusAmount',
+              'totalCredit',
+              'promoCode',
+              'currency',
+              'status',
+              'matchedTxId',
+              'dateStr',
+              'timeStr',
+              'createdAtMs',
+              'verifiedAtMs',
+              'verificationSource',
+              'reviewedByEmail',
+              'reviewedAtMs',
+              'adminNote',
+              'balanceCredited',
+              'updatedAt'
+            ])
+          ) || (
+            existing().ownerUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'succeeded'
+            && incoming().matchedTxId.size() >= 6
+            && incoming().verifiedAtMs > 0
+            && (!('verificationSource' in incoming()) || incoming().verificationSource == 'binance_auto')
+            && (!('balanceCredited' in incoming()) || incoming().balanceCredited == true)
+            && incoming().method == existing().method
+            && incoming().amount == existing().amount
+            && incoming().bonusAmount == existing().bonusAmount
+            && incoming().totalCredit == existing().totalCredit
+            && incoming().promoCode == existing().promoCode
+            && incoming().currency == existing().currency
+            && incoming().createdAtMs == existing().createdAtMs
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'matchedTxId',
+              'verifiedAtMs',
+              'verificationSource',
+              'balanceCredited',
+              'updatedAt'
+            ])
           )
         );
 
-      allow delete: if isAdmin() && isValidId(orderId);
+      allow delete: if isSuperAdmin() && isValidId(orderId);
     }
 
     match /identityVerifications/{ownerUid} {

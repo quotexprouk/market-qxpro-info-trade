@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Lock } from 'lucide-react';
 
 export interface DobParts {
   day: string;
@@ -133,6 +134,7 @@ interface SegmentedDobInputProps {
   onChange: (nextValue: string) => void;
   hasError?: boolean;
   disabled?: boolean;
+  locked?: boolean;
 }
 
 export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
@@ -140,7 +142,9 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
   onChange,
   hasError = false,
   disabled = false,
+  locked = false,
 }) => {
+  const isBlocked = disabled || locked;
   const [parts, setParts] = useState<DobParts>(() => parseDobToParts(value));
   const [activeSegment, setActiveSegment] = useState<SegmentKey | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -237,7 +241,10 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
   };
 
   const handleKeyDown = (seg: SegmentKey, e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (disabled) return;
+    if (isBlocked) {
+      e.preventDefault();
+      return;
+    }
     const key = e.key;
 
     if (key === 'Tab' || key === 'Escape') {
@@ -327,6 +334,10 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    if (isBlocked) {
+      e.preventDefault();
+      return;
+    }
     const pasted = e.clipboardData.getData('text').trim();
     if (!pasted) return;
     const parsed = parseDobToParts(pasted);
@@ -352,7 +363,7 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
   };
 
   const handleSegmentChange = (seg: SegmentKey, rawNext: string) => {
-    if (disabled) return;
+    if (isBlocked) return;
     const digitsOnly = rawNext.replace(/\D/g, '');
     const prev = parts[seg];
     if (digitsOnly.length < prev.length) {
@@ -388,7 +399,7 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
   };
 
   const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (disabled) return;
+    if (isBlocked) return;
     const target = e.target as HTMLElement;
     if (target.tagName === 'INPUT') return;
     if (!parts.day || parts.day.length < 2) {
@@ -400,11 +411,13 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
     }
   };
 
-  const isFocused = activeSegment !== null;
+  const isFocused = !locked && activeSegment !== null;
 
   const segmentClass = (seg: SegmentKey, widthClass: string) =>
     `${widthClass} h-[28px] md:h-[24px] text-center bg-transparent rounded-[3px] text-[15px] md:text-[13px] font-medium tabular-nums outline-none transition-colors caret-transparent select-none ${
-      activeSegment === seg
+      locked
+        ? 'text-[#8E96B0] placeholder-[#565E78] pointer-events-none'
+        : activeSegment === seg
         ? 'bg-[#0088F0] text-white placeholder-white/85'
         : 'text-white placeholder-[#565E78]'
     }`;
@@ -417,13 +430,18 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
 
       <div
         onClick={handleContainerClick}
-        className={`w-full h-[52px] md:h-[40px] px-3.5 md:px-3 rounded-[6px] md:rounded-[5px] border bg-transparent flex items-center gap-1 transition-colors cursor-text ${
-          hasError
-            ? 'border-[#EE5253]'
+        aria-readonly={locked || undefined}
+        className={`relative w-full h-[52px] md:h-[40px] px-3.5 md:px-3 ${
+          locked ? 'pr-9 md:pr-8' : ''
+        } rounded-[6px] md:rounded-[5px] border flex items-center gap-1 transition-colors ${
+          locked
+            ? 'border-[#2B3144] bg-[#1B1F2C]/65 pointer-events-none select-none cursor-not-allowed'
+            : hasError
+            ? 'border-[#EE5253] bg-transparent cursor-text'
             : isFocused
-            ? 'border-[#0095FF]'
-            : 'border-[#434A61] md:border-[#32384D]'
-        } ${disabled ? 'opacity-65 cursor-not-allowed' : ''}`}
+            ? 'border-[#0095FF] bg-transparent cursor-text'
+            : 'border-[#434A61] md:border-[#32384D] bg-transparent cursor-text'
+        } ${disabled && !locked ? 'opacity-65 cursor-not-allowed' : ''}`}
       >
         <input
           ref={dayRef}
@@ -432,11 +450,15 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
           pattern="[0-9]*"
           autoComplete="off"
           aria-label="Day"
-          disabled={disabled}
+          aria-readonly={locked || undefined}
+          readOnly={locked}
+          tabIndex={locked ? -1 : undefined}
+          disabled={isBlocked}
           value={parts.day}
           placeholder="DD"
           onChange={(e) => handleSegmentChange('day', e.target.value)}
           onFocus={() => {
+            if (isBlocked) return;
             setActiveSegment('day');
             freshOverwriteRef.current = parts.day.length === 2 ? 'day' : null;
           }}
@@ -448,7 +470,9 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
 
         <span
           aria-hidden="true"
-          className="text-[15px] md:text-[13px] font-medium text-[#7D859F] select-none px-[2px] pointer-events-none"
+          className={`text-[15px] md:text-[13px] font-medium select-none px-[2px] pointer-events-none ${
+            locked ? 'text-[#5F6882]' : 'text-[#7D859F]'
+          }`}
         >
           -
         </span>
@@ -460,11 +484,15 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
           pattern="[0-9]*"
           autoComplete="off"
           aria-label="Month"
-          disabled={disabled}
+          aria-readonly={locked || undefined}
+          readOnly={locked}
+          tabIndex={locked ? -1 : undefined}
+          disabled={isBlocked}
           value={parts.month}
           placeholder="MM"
           onChange={(e) => handleSegmentChange('month', e.target.value)}
           onFocus={() => {
+            if (isBlocked) return;
             setActiveSegment('month');
             freshOverwriteRef.current = parts.month.length === 2 ? 'month' : null;
           }}
@@ -476,7 +504,9 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
 
         <span
           aria-hidden="true"
-          className="text-[15px] md:text-[13px] font-medium text-[#7D859F] select-none px-[2px] pointer-events-none"
+          className={`text-[15px] md:text-[13px] font-medium select-none px-[2px] pointer-events-none ${
+            locked ? 'text-[#5F6882]' : 'text-[#7D859F]'
+          }`}
         >
           -
         </span>
@@ -488,11 +518,15 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
           pattern="[0-9]*"
           autoComplete="off"
           aria-label="Year"
-          disabled={disabled}
+          aria-readonly={locked || undefined}
+          readOnly={locked}
+          tabIndex={locked ? -1 : undefined}
+          disabled={isBlocked}
           value={parts.year}
           placeholder="YYYY"
           onChange={(e) => handleSegmentChange('year', e.target.value)}
           onFocus={() => {
+            if (isBlocked) return;
             setActiveSegment('year');
             freshOverwriteRef.current = parts.year.length === 4 ? 'year' : null;
           }}
@@ -501,6 +535,13 @@ export const SegmentedDobInput: React.FC<SegmentedDobInputProps> = ({
           onPaste={handlePaste}
           className={segmentClass('year', 'w-[48px] md:w-[42px]')}
         />
+
+        {locked && (
+          <Lock
+            aria-label="Locked after verification"
+            className="w-3.5 h-3.5 text-[#6D7691] ml-auto shrink-0 pointer-events-none"
+          />
+        )}
       </div>
 
       {/* Reference-video-matched helper tooltip shown while editing Date of birth */}

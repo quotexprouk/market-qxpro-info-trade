@@ -262,6 +262,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   const savedToastTimerRef = useRef<number | null>(null);
 
   const isServerApproved = isServerVerifiedIdentity(verificationRecord);
+  const isPersonalInfoLocked = isServerApproved;
+  const lockedFirstName = verificationRecord?.firstName?.trim() || profile.firstName;
+  const lockedLastName = verificationRecord?.lastName?.trim() || profile.lastName;
+  const lockedDob = verificationRecord?.dob?.trim() || profile.dob;
+  const lockedAddress = verificationRecord?.address?.trim() || profile.address;
   const prevServerApprovedRef = useRef<boolean>(isServerApproved);
   const prevStatusForBadgeRef = useRef<string | null>(
     verificationRecord?.verificationStatus ?? null
@@ -376,6 +381,35 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     e.preventDefault();
     if (isSaving) return;
 
+    // After identity verification approval, allow independent Nickname (and Country) updates
+    // while keeping First Name, Last Name, Date of Birth, and Address permanently locked.
+    if (isPersonalInfoLocked) {
+      setDobError(null);
+      setStep2Hint(null);
+      setIsSaving(true);
+      const nextLockedProfile: AccountProfileState = {
+        ...profile,
+        nickname: draft.nickname.trim() || `#${accountId}`,
+        country: draft.country,
+        firstName: lockedFirstName,
+        lastName: lockedLastName,
+        dob: lockedDob,
+        address: lockedAddress,
+        uploadedDocName: profile.uploadedDocName,
+      };
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
+        setDraft(nextLockedProfile);
+        onSaveProfile(nextLockedProfile);
+        setIsSaving(false);
+        setSavedToast(true);
+        if (savedToastTimerRef.current) window.clearTimeout(savedToastTimerRef.current);
+        savedToastTimerRef.current = window.setTimeout(() => setSavedToast(false), 2600);
+      }, 320);
+      return;
+    }
+
     // Validate required personal fields & calendar date before saving
     if (!draft.firstName.trim() || !draft.lastName.trim() || !draft.address.trim()) {
       setDobError(null);
@@ -397,6 +431,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     const normalizedNext: AccountProfileState = {
       ...profile,
       ...draft,
+      nickname: draft.nickname.trim() || `#${accountId}`,
       firstName: draft.firstName.trim(),
       lastName: draft.lastName.trim(),
       address: draft.address.trim(),
@@ -673,7 +708,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     setTutorialStep(1);
                   }}
                   onNext={() => {
-                    if (!isIdentitySaved && isDraftIdentityComplete) {
+                    if (!isPersonalInfoLocked && !isIdentitySaved && isDraftIdentityComplete) {
                       onSaveProfile(draft);
                     }
                     setStep2Hint(null);
@@ -708,14 +743,31 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 </span>
                 <input
                   type="text"
-                  value={draft.firstName}
+                  value={isPersonalInfoLocked ? lockedFirstName : draft.firstName}
+                  readOnly={isPersonalInfoLocked}
+                  disabled={isPersonalInfoLocked}
+                  tabIndex={isPersonalInfoLocked ? -1 : undefined}
+                  aria-readonly={isPersonalInfoLocked || undefined}
                   onChange={(e) => {
+                    if (isPersonalInfoLocked) return;
                     setStep2Hint(null);
                     setDraft({ ...draft, firstName: e.target.value });
                   }}
                   placeholder="Empty"
-                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
+                  className={`w-full h-[52px] md:h-[40px] px-4 md:px-3 ${
+                    isPersonalInfoLocked ? 'pr-9 md:pr-8' : ''
+                  } rounded-[6px] md:rounded-[5px] border text-[15px] md:text-[13px] placeholder-[#565E78] focus:outline-none ${
+                    isPersonalInfoLocked
+                      ? 'border-[#2B3144] bg-[#1B1F2C]/65 text-[#8E96B0] pointer-events-none select-none cursor-not-allowed'
+                      : 'border-[#434A61] md:border-[#32384D] bg-transparent text-white focus:border-[#0095FF]'
+                  }`}
                 />
+                {isPersonalInfoLocked && (
+                  <Lock
+                    aria-label="Locked after verification"
+                    className="w-3.5 h-3.5 text-[#6D7691] absolute right-3.5 md:right-3 top-1/2 translate-y-[-25%] pointer-events-none"
+                  />
+                )}
               </div>
 
               {/* Last Name */}
@@ -725,28 +777,47 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 </span>
                 <input
                   type="text"
-                  value={draft.lastName}
+                  value={isPersonalInfoLocked ? lockedLastName : draft.lastName}
+                  readOnly={isPersonalInfoLocked}
+                  disabled={isPersonalInfoLocked}
+                  tabIndex={isPersonalInfoLocked ? -1 : undefined}
+                  aria-readonly={isPersonalInfoLocked || undefined}
                   onChange={(e) => {
+                    if (isPersonalInfoLocked) return;
                     setStep2Hint(null);
                     setDraft({ ...draft, lastName: e.target.value });
                   }}
                   placeholder="Empty"
-                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
+                  className={`w-full h-[52px] md:h-[40px] px-4 md:px-3 ${
+                    isPersonalInfoLocked ? 'pr-9 md:pr-8' : ''
+                  } rounded-[6px] md:rounded-[5px] border text-[15px] md:text-[13px] placeholder-[#565E78] focus:outline-none ${
+                    isPersonalInfoLocked
+                      ? 'border-[#2B3144] bg-[#1B1F2C]/65 text-[#8E96B0] pointer-events-none select-none cursor-not-allowed'
+                      : 'border-[#434A61] md:border-[#32384D] bg-transparent text-white focus:border-[#0095FF]'
+                  }`}
                 />
+                {isPersonalInfoLocked && (
+                  <Lock
+                    aria-label="Locked after verification"
+                    className="w-3.5 h-3.5 text-[#6D7691] absolute right-3.5 md:right-3 top-1/2 translate-y-[-25%] pointer-events-none"
+                  />
+                )}
               </div>
 
               {/* Date of birth (DD-MM-YYYY segmented input matching reference video) */}
               <SegmentedDobInput
-                value={draft.dob}
-                hasError={Boolean(dobError)}
-                disabled={isSaving}
+                value={isPersonalInfoLocked ? lockedDob : draft.dob}
+                hasError={!isPersonalInfoLocked && Boolean(dobError)}
+                disabled={isSaving || isPersonalInfoLocked}
+                locked={isPersonalInfoLocked}
                 onChange={(nextDob) => {
+                  if (isPersonalInfoLocked) return;
                   setStep2Hint(null);
                   setDobError(null);
                   setDraft((prev) => ({ ...prev, dob: nextDob }));
                 }}
               />
-              {dobError && (
+              {!isPersonalInfoLocked && dobError && (
                 <div className="text-[11.5px] font-medium text-[#FF7A6B] -mt-2">{dobError}</div>
               )}
 
@@ -796,17 +867,34 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 </span>
                 <input
                   type="text"
-                  value={draft.address}
+                  value={isPersonalInfoLocked ? lockedAddress : draft.address}
+                  readOnly={isPersonalInfoLocked}
+                  disabled={isPersonalInfoLocked}
+                  tabIndex={isPersonalInfoLocked ? -1 : undefined}
+                  aria-readonly={isPersonalInfoLocked || undefined}
                   onChange={(e) => {
+                    if (isPersonalInfoLocked) return;
                     setStep2Hint(null);
                     setDraft({ ...draft, address: e.target.value });
                   }}
                   placeholder="Empty"
-                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
+                  className={`w-full h-[52px] md:h-[40px] px-4 md:px-3 ${
+                    isPersonalInfoLocked ? 'pr-9 md:pr-8' : ''
+                  } rounded-[6px] md:rounded-[5px] border text-[15px] md:text-[13px] placeholder-[#565E78] focus:outline-none ${
+                    isPersonalInfoLocked
+                      ? 'border-[#2B3144] bg-[#1B1F2C]/65 text-[#8E96B0] pointer-events-none select-none cursor-not-allowed'
+                      : 'border-[#434A61] md:border-[#32384D] bg-transparent text-white focus:border-[#0095FF]'
+                  }`}
                 />
+                {isPersonalInfoLocked && (
+                  <Lock
+                    aria-label="Locked after verification"
+                    className="w-3.5 h-3.5 text-[#6D7691] absolute right-3.5 md:right-3 top-1/2 translate-y-[-25%] pointer-events-none"
+                  />
+                )}
               </div>
 
-              {step2Hint && (
+              {!isPersonalInfoLocked && step2Hint && (
                 <div className="text-[11.5px] font-medium text-[#FF7A6B] -mt-1">{step2Hint}</div>
               )}
 

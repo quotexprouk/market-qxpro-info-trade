@@ -82,12 +82,13 @@ interface WithdrawalOtpNotificationBannerProps {
   timeLabel?: string;
   createdAtMs?: number;
   onOpenDetails?: () => void;
+  onCopyFromBanner?: () => void;
   onDismissAfterCopy: () => void;
 }
 
 export const WithdrawalOtpNotificationBanner: React.FC<
   WithdrawalOtpNotificationBannerProps
-> = ({ visible, code, timeLabel, createdAtMs, onOpenDetails, onDismissAfterCopy }) => {
+> = ({ visible, code, timeLabel, createdAtMs, onOpenDetails, onCopyFromBanner, onDismissAfterCopy }) => {
   const [copied, setCopied] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const dismissTimerRef = useRef<number | null>(null);
@@ -122,6 +123,7 @@ export const WithdrawalOtpNotificationBanner: React.FC<
   const handleCopyClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!code) return;
+    onCopyFromBanner?.();
     copyTextSafe(code);
     setCopied(true);
     if (dismissTimerRef.current !== null) {
@@ -238,6 +240,7 @@ interface WithdrawalOtpEmailDetailsPageProps {
   code: string | null;
   recipientEmail: string;
   createdAtMs: number;
+  autoCloseSeconds?: number;
   onClose: () => void;
 }
 
@@ -246,6 +249,7 @@ export const WithdrawalOtpEmailDetailsPage: React.FC<WithdrawalOtpEmailDetailsPa
   code,
   recipientEmail,
   createdAtMs,
+  autoCloseSeconds = 30,
   onClose,
 }) => {
   const [copiedCard, setCopiedCard] = useState(false);
@@ -254,8 +258,11 @@ export const WithdrawalOtpEmailDetailsPage: React.FC<WithdrawalOtpEmailDetailsPa
   const [senderInfoOpen, setSenderInfoOpen] = useState(false);
   const [feedbackVote, setFeedbackVote] = useState<'up' | 'down' | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [secondsLeft, setSecondsLeft] = useState<number>(autoCloseSeconds);
   const copyTimerRef = useRef<number | null>(null);
   const bodyCopyTimerRef = useRef<number | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -263,18 +270,37 @@ export const WithdrawalOtpEmailDetailsPage: React.FC<WithdrawalOtpEmailDetailsPa
     setCopiedBody(false);
     setSenderInfoOpen(false);
     setNowMs(Date.now());
+    setSecondsLeft(autoCloseSeconds);
+
     const interval = window.setInterval(() => {
       setNowMs(Date.now());
     }, 15000);
+
+    const countdownInterval = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(countdownInterval);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    const autoCloseTimeout = window.setTimeout(() => {
+      onCloseRef.current();
+    }, autoCloseSeconds * 1000);
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.clearInterval(interval);
+      window.clearInterval(countdownInterval);
+      window.clearTimeout(autoCloseTimeout);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, code, onClose]);
+  }, [open, code, autoCloseSeconds]);
 
   useEffect(() => {
     return () => {
@@ -316,20 +342,31 @@ export const WithdrawalOtpEmailDetailsPage: React.FC<WithdrawalOtpEmailDetailsPa
       {open && code && (
         <motion.div
           key="otp-email-details-overlay"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.22, ease: 'easeOut' }}
-          className="fixed inset-0 z-[185] bg-white text-[#1F1F1F] overflow-y-auto dark-scroll flex flex-col font-['Roboto',Arial,Helvetica,sans-serif]"
+          initial={{ opacity: 0, y: -56, scale: 0.985 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.45, ease: 'easeInOut' } }}
+          transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed inset-0 z-[185] bg-white text-[#1F1F1F] overflow-y-auto dark-scroll flex flex-col font-['Roboto',Arial,Helvetica,sans-serif] origin-top"
           role="dialog"
           aria-modal="true"
           aria-label="Authentication pincode email details"
         >
+          {/* Subtle top auto-close progress bar (30s → 0s) */}
+          <div className="sticky top-0 left-0 right-0 h-[3px] bg-[#E8EEF6] z-20 overflow-hidden shrink-0">
+            <motion.div
+              key={`otp-bar-${code}`}
+              initial={{ scaleX: 1 }}
+              animate={{ scaleX: 0 }}
+              transition={{ duration: autoCloseSeconds, ease: 'linear' }}
+              className="h-full w-full bg-[#005B8E] origin-left"
+            />
+          </div>
+
           <motion.div
-            initial={{ opacity: 0, y: 14 }}
+            initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 10 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
+            exit={{ opacity: 0, transition: { duration: 0.35, ease: 'easeOut' } }}
+            transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
             className="w-full min-h-full flex flex-col bg-white"
           >
             {/* Top Subject Header + Code Card Container */}
@@ -360,12 +397,18 @@ export const WithdrawalOtpEmailDetailsPage: React.FC<WithdrawalOtpEmailDetailsPa
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-1 sm:gap-2 shrink-0 text-[#444746]">
+                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 text-[#444746]">
+                    <span
+                      className="px-2.5 py-1 rounded-full bg-[#EFF4FA] text-[#005B8E] text-[11.5px] font-semibold tabular-nums shrink-0"
+                      title={`Closes automatically in ${secondsLeft}s`}
+                    >
+                      {secondsLeft}s
+                    </span>
                     <button
                       type="button"
                       onClick={() => window.print()}
                       aria-label="Print email"
-                      className="w-[34px] h-[34px] rounded-full flex items-center justify-center hover:bg-[#F1F3F4] transition-colors cursor-pointer"
+                      className="hidden sm:flex w-[34px] h-[34px] rounded-full items-center justify-center hover:bg-[#F1F3F4] transition-colors cursor-pointer"
                     >
                       <Printer className="w-[18px] h-[18px] stroke-[1.8]" />
                     </button>
@@ -373,9 +416,10 @@ export const WithdrawalOtpEmailDetailsPage: React.FC<WithdrawalOtpEmailDetailsPa
                       type="button"
                       onClick={onClose}
                       aria-label="Close email details"
-                      className="w-[34px] h-[34px] rounded-full flex items-center justify-center hover:bg-[#F1F3F4] text-[#444746] transition-colors cursor-pointer"
+                      className="h-[34px] px-2.5 sm:px-3 rounded-full flex items-center gap-1 bg-[#F1F3F4] hover:bg-[#E2E5E8] text-[#1F1F1F] text-[12.5px] font-medium transition-colors cursor-pointer"
                     >
-                      <X className="w-[20px] h-[20px] stroke-[2]" />
+                      <X className="w-[16px] h-[16px] stroke-[2.2]" />
+                      <span>Cancel</span>
                     </button>
                   </div>
                 </div>
@@ -398,7 +442,7 @@ export const WithdrawalOtpEmailDetailsPage: React.FC<WithdrawalOtpEmailDetailsPa
                       ))}
                     </div>
 
-                    <div className="mt-5">
+                    <div className="mt-5 flex items-center gap-2.5 flex-wrap">
                       <button
                         type="button"
                         onClick={handleCopyCard}
@@ -417,6 +461,17 @@ export const WithdrawalOtpEmailDetailsPage: React.FC<WithdrawalOtpEmailDetailsPa
                           <span>Copy code</span>
                         )}
                       </button>
+
+                      {copiedCard && (
+                        <button
+                          type="button"
+                          onClick={onClose}
+                          className="h-[38px] px-[18px] rounded-full bg-white hover:bg-[#E8EEF6] border border-[#C6D2E1] text-[#005B8E] text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer"
+                        >
+                          <ArrowLeft className="w-[15px] h-[15px]" />
+                          <span>Back to Verify</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 

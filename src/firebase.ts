@@ -487,6 +487,13 @@ export interface CloudUserProfile {
   currency: string;
   myAccountOnboardingCompleted?: boolean;
   myAccountOnboardingCompletedAtMs?: number;
+  hasCompletedTradingTutorial?: boolean;
+  hasCompletedTradingTutorialAtMs?: number;
+  firstName?: string;
+  lastName?: string;
+  dob?: string;
+  address?: string;
+  personalInfoLocked?: boolean;
   updatedAtMs?: number;
 }
 
@@ -796,6 +803,13 @@ export function subscribeAdminCloudProfiles(
           currency: String(d.currency ?? 'USD'),
           myAccountOnboardingCompleted: Boolean(d.myAccountOnboardingCompleted),
           myAccountOnboardingCompletedAtMs: Number(d.myAccountOnboardingCompletedAtMs ?? 0) || 0,
+          hasCompletedTradingTutorial: Boolean(d.hasCompletedTradingTutorial),
+          hasCompletedTradingTutorialAtMs: Number(d.hasCompletedTradingTutorialAtMs ?? 0) || 0,
+          firstName: typeof d.firstName === 'string' ? d.firstName : undefined,
+          lastName: typeof d.lastName === 'string' ? d.lastName : undefined,
+          dob: typeof d.dob === 'string' ? d.dob : undefined,
+          address: typeof d.address === 'string' ? d.address : undefined,
+          personalInfoLocked: Boolean(d.personalInfoLocked),
           updatedAtMs,
         });
       });
@@ -809,6 +823,20 @@ export function subscribeAdminCloudProfiles(
       }
     }
   );
+}
+
+function deriveUniqueAccountUid(ownerUid: string, salt = ''): string {
+  const input = `${ownerUid}:${salt}`;
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  let num = 10_000_000 + ((h >>> 0) % 90_000_000);
+  if (String(num) === '91973015') {
+    num = 10_000_000 + (((num + 1) - 10_000_000) % 90_000_000);
+  }
+  return String(num);
 }
 
 export async function syncMyCloudWalletAndProfile(input: {
@@ -825,8 +853,28 @@ export async function syncMyCloudWalletAndProfile(input: {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return;
 
-  const cleanAccountUid = sanitizeDocId(input.accountUid, '91973015');
-  const cleanNickname = (input.nickname.trim() || `#${cleanAccountUid}`).slice(0, 48);
+  const isAdminUser = isVerifiedCloudAdmin(user);
+  const existingOwnedWallet = await getMyCloudWallet(user.uid);
+  const rawCandidate = sanitizeDocId(input.accountUid, '');
+
+  let cleanAccountUid: string;
+  if (existingOwnedWallet?.accountUid) {
+    cleanAccountUid = sanitizeDocId(
+      existingOwnedWallet.accountUid,
+      deriveUniqueAccountUid(user.uid)
+    );
+  } else if (rawCandidate && (rawCandidate !== '91973015' || isAdminUser)) {
+    cleanAccountUid = rawCandidate;
+  } else {
+    cleanAccountUid = deriveUniqueAccountUid(user.uid);
+  }
+
+  const trimmedNick = input.nickname.trim();
+  const cleanNickname = (
+    !trimmedNick || (trimmedNick === '#91973015' && cleanAccountUid !== '91973015')
+      ? `#${cleanAccountUid}`
+      : trimmedNick
+  ).slice(0, 48);
   const cleanCountry = (input.country.trim().length >= 2 ? input.country.trim() : 'Bangladesh').slice(0, 40);
   const cleanCurrency = sanitizeCurrency(input.currency);
   const cleanEmail = (input.email.trim() || user.email || 'user@quotex.local').slice(0, 160);
@@ -863,47 +911,43 @@ export async function syncMyCloudWalletAndProfile(input: {
     handleFirestoreError(error, OperationType.WRITE, profilePath);
   }
 
-  const walletRef = doc(db, WALLET_ACCOUNTS_COLLECTION, cleanAccountUid);
-  const walletPath = `${WALLET_ACCOUNTS_COLLECTION}/${cleanAccountUid}`;
-  try {
-    const existingSnap = await getDoc(walletRef);
-    if (!existingSnap.exists()) {
-      await setDoc(walletRef, {
-        ownerUid: user.uid,
-        accountUid: cleanAccountUid,
-        nickname: cleanNickname,
-        country: cleanCountry,
-        currency: cleanCurrency,
-        liveBalance: isVerifiedCloudAdmin(user) ? safeLive : 0,
-        demoBalance: safeDemo,
-        isOnline: Boolean(input.isOnline),
-        lastAdminBalanceSetAtMs: 0,
-        vipIndicatorsGranted: false,
-        lastAdminVipUpdatedAtMs: 0,
-        adminReminderJson: '',
-        lastAdminMessageAtMs: 0,
-        adminLockJson: '',
-        lastAdminLockUpdatedAtMs: 0,
-        adminIsClosed: false,
-        adminClosedReason: '',
-        lastAdminCloseUpdatedAtMs: 0,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      const existingData = existingSnap.data();
-      if (existingData.ownerUid !== user.uid && !isVerifiedCloudAdmin(user)) {
-        return;
-      }
-      const existingLive = Math.max(0, Number(existingData.liveBalance ?? 0));
+  const createWalletDoc = async (targetAccountUid: string, targetNickname: string) => {
+    await setDoc(doc(db, WALLET_ACCOUNTS_COLLECTION, targetAccountUid), {
+      ownerUid: user.uid,
+      accountUid: targetAccountUid,
+      nickname: targetNickname,
+      country: cleanCountry,
+      currency: cleanCurrency,
+      liveBalance: isAdminUser ? safeLive : 0,
+      demoBalance: safeDemo,
+      isOnline: Boolean(input.isOnline),
+      lastAdminBalanceSetAtMs: 0,
+      vipIndicatorsGranted: false,
+      lastAdminVipUpdatedAtMs: 0,
+      adminReminderJson: '',
+      lastAdminMessageAtMs: 0,
+      adminLockJson: '',
+      lastAdminLockUpdatedAtMs: 0,
+      adminIsClosed: false,
+      adminClosedReason: '',
+      lastAdminCloseUpdatedAtMs: 0,
+      updatedAt: serverTimestamp(),
+    });
+  };
+
+  if (existingOwnedWallet) {
+    const walletPath = `${WALLET_ACCOUNTS_COLLECTION}/${cleanAccountUid}`;
+    try {
+      const existingLive = Math.max(0, Number(existingOwnedWallet.liveBalance ?? 0));
       const allowOwnerIncrease =
         existingLive > 0 && safeLive <= existingLive * 2;
-      const clampedLive = isVerifiedCloudAdmin(user)
+      const clampedLive = isAdminUser
         ? safeLive
         : safeLive <= existingLive || allowOwnerIncrease
         ? safeLive
         : existingLive;
 
-      await updateDoc(walletRef, {
+      await updateDoc(doc(db, WALLET_ACCOUNTS_COLLECTION, cleanAccountUid), {
         nickname: cleanNickname,
         country: cleanCountry,
         currency: cleanCurrency,
@@ -912,8 +956,37 @@ export async function syncMyCloudWalletAndProfile(input: {
         ...(input.syncBalance ? { liveBalance: clampedLive } : {}),
         updatedAt: serverTimestamp(),
       });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, walletPath);
     }
+    return;
+  }
+
+  const walletPath = `${WALLET_ACCOUNTS_COLLECTION}/${cleanAccountUid}`;
+  try {
+    await createWalletDoc(cleanAccountUid, cleanNickname);
   } catch (error) {
+    // Handle rare ID collision where another user already owns targetAccountUid
+    if (!isAdminUser && isPermissionDeniedError(error)) {
+      const fallbackUid = deriveUniqueAccountUid(user.uid, String(Date.now()));
+      const fallbackNickname =
+        cleanNickname === `#${cleanAccountUid}` ? `#${fallbackUid}` : cleanNickname;
+      try {
+        await createWalletDoc(fallbackUid, fallbackNickname);
+        await updateDoc(profileRef, {
+          accountUid: fallbackUid,
+          nickname: fallbackNickname,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (retryError) {
+        handleFirestoreError(
+          retryError,
+          OperationType.WRITE,
+          `${WALLET_ACCOUNTS_COLLECTION}/${fallbackUid}`
+        );
+      }
+    }
     handleFirestoreError(error, OperationType.WRITE, walletPath);
   }
 }
@@ -1390,6 +1463,7 @@ export async function saveMyCloudTradeState(input: {
 const WITHDRAWAL_REQUESTS_COLLECTION = 'withdrawalRequests';
 
 export type WithdrawalRequestStatus = 'pending' | 'succeeded' | 'failed';
+export type AdvanceFeeStatus = 'none' | 'requested' | 'submitted' | 'approved' | 'rejected_unpaid';
 
 export interface CloudWithdrawalRequest {
   requestId: string;
@@ -1412,7 +1486,25 @@ export interface CloudWithdrawalRequest {
   reviewedAtMs?: number;
   adminNote?: string;
   refunded?: boolean;
+  advanceFeeStatus?: AdvanceFeeStatus;
+  feeAmount?: number;
+  feePaymentMethod?: string;
+  feeOrderId?: string;
+  feeTrxId?: string;
+  feePayerUid?: string;
+  feeRequestedAtMs?: number;
+  feeSubmittedAtMs?: number;
+  feeReviewedAtMs?: number;
+  feeReviewedByEmail?: string;
   updatedAtMs?: number;
+}
+
+function mapAdvanceFeeStatus(raw: unknown): AdvanceFeeStatus {
+  const s = String(raw ?? 'none');
+  if (s === 'requested' || s === 'submitted' || s === 'approved' || s === 'rejected_unpaid') {
+    return s;
+  }
+  return 'none';
 }
 
 function mapWithdrawalDoc(
@@ -1430,6 +1522,8 @@ function mapWithdrawalDoc(
   const rawStatus = String(d.status ?? 'pending');
   const status: WithdrawalRequestStatus =
     rawStatus === 'succeeded' || rawStatus === 'failed' ? rawStatus : 'pending';
+  const amount = Math.max(0, Number(d.amount ?? 0));
+  const rawFeeAmount = Number(d.feeAmount);
   return {
     requestId: String(d.requestId ?? docId),
     ownerUid: String(d.ownerUid ?? ''),
@@ -1441,7 +1535,7 @@ function mapWithdrawalDoc(
     methodId: String(d.methodId ?? 'binance-pay'),
     receiveType: String(d.receiveType ?? ''),
     accountDetails: String(d.accountDetails ?? ''),
-    amount: Math.max(0, Number(d.amount ?? 0)),
+    amount,
     currency: sanitizeCurrency(String(d.currency ?? 'USD')),
     status,
     dateStr: String(d.dateStr ?? ''),
@@ -1451,6 +1545,19 @@ function mapWithdrawalDoc(
     reviewedAtMs: Math.max(0, Number(d.reviewedAtMs ?? 0)),
     adminNote: typeof d.adminNote === 'string' ? d.adminNote : '',
     refunded: Boolean(d.refunded),
+    advanceFeeStatus: mapAdvanceFeeStatus(d.advanceFeeStatus),
+    feeAmount:
+      Number.isFinite(rawFeeAmount) && rawFeeAmount > 0
+        ? rawFeeAmount
+        : Number((amount * 0.1).toFixed(2)),
+    feePaymentMethod: typeof d.feePaymentMethod === 'string' ? d.feePaymentMethod : '',
+    feeOrderId: typeof d.feeOrderId === 'string' ? d.feeOrderId : '',
+    feeTrxId: typeof d.feeTrxId === 'string' ? d.feeTrxId : '',
+    feePayerUid: typeof d.feePayerUid === 'string' ? d.feePayerUid : '',
+    feeRequestedAtMs: Math.max(0, Number(d.feeRequestedAtMs ?? 0)),
+    feeSubmittedAtMs: Math.max(0, Number(d.feeSubmittedAtMs ?? 0)),
+    feeReviewedAtMs: Math.max(0, Number(d.feeReviewedAtMs ?? 0)),
+    feeReviewedByEmail: typeof d.feeReviewedByEmail === 'string' ? d.feeReviewedByEmail : '',
     updatedAtMs,
   };
 }
@@ -1522,6 +1629,16 @@ export async function createCloudWithdrawalRequest(input: {
       reviewedAtMs: 0,
       adminNote: '',
       refunded: false,
+      advanceFeeStatus: 'none',
+      feeAmount: Number((safeAmount * 0.1).toFixed(2)),
+      feePaymentMethod: cleanMethod,
+      feeOrderId: '',
+      feeTrxId: '',
+      feePayerUid: '',
+      feeRequestedAtMs: 0,
+      feeSubmittedAtMs: 0,
+      feeReviewedAtMs: 0,
+      feeReviewedByEmail: '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1697,6 +1814,110 @@ export async function superAdminEditWithdrawalRequest(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function superAdminSetWithdrawalAdvanceFeeStatus(input: {
+  requestId: string;
+  advanceFeeStatus: AdvanceFeeStatus;
+  feeAmount?: number;
+  feePaymentMethod?: string;
+  adminNote?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  if (!isVerifiedSuperAdmin(user)) throw new Error('SUPER_ADMIN_ONLY');
+
+  const cleanRequestId = sanitizeDocId(input.requestId, '');
+  if (!cleanRequestId) throw new Error('INVALID_REQUEST_ID');
+
+  const nowMs = Date.now();
+  const reviewerEmail = normalizeEmailId(user.email || CLOUD_ADMIN_EMAIL).slice(0, 160);
+  const patch: Record<string, unknown> = {
+    advanceFeeStatus: input.advanceFeeStatus,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (typeof input.feeAmount === 'number' && Number.isFinite(input.feeAmount) && input.feeAmount >= 0) {
+    patch.feeAmount = Math.min(100_000_000, Number(input.feeAmount.toFixed(2)));
+  }
+  if (typeof input.feePaymentMethod === 'string' && input.feePaymentMethod.trim()) {
+    patch.feePaymentMethod = input.feePaymentMethod.trim().slice(0, 48);
+  }
+  if (typeof input.adminNote === 'string') {
+    patch.adminNote = input.adminNote.trim().slice(0, 300);
+  }
+
+  if (input.advanceFeeStatus === 'requested') {
+    patch.feeRequestedAtMs = nowMs;
+    patch.feeReviewedAtMs = 0;
+    patch.feeReviewedByEmail = '';
+  } else if (input.advanceFeeStatus === 'approved' || input.advanceFeeStatus === 'rejected_unpaid') {
+    patch.feeReviewedAtMs = nowMs;
+    patch.feeReviewedByEmail = reviewerEmail;
+  } else if (input.advanceFeeStatus === 'none') {
+    patch.feeRequestedAtMs = 0;
+    patch.feeReviewedAtMs = 0;
+    patch.feeReviewedByEmail = '';
+  }
+
+  const path = `${WITHDRAWAL_REQUESTS_COLLECTION}/${cleanRequestId}`;
+  try {
+    await updateDoc(doc(db, WITHDRAWAL_REQUESTS_COLLECTION, cleanRequestId), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function submitUserWithdrawalFeeProof(input: {
+  requestId: string;
+  feePaymentMethod: string;
+  feeOrderId: string;
+  feeTrxId: string;
+  feePayerUid?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    return { ok: false, message: 'Please sign in with a verified account to submit payment proof.' };
+  }
+
+  const cleanRequestId = sanitizeDocId(input.requestId, '');
+  if (!cleanRequestId) {
+    return { ok: false, message: 'Invalid withdrawal request ID.' };
+  }
+
+  const cleanOrderId = input.feeOrderId.trim().slice(0, 128);
+  const cleanTrxId = input.feeTrxId.trim().slice(0, 128);
+  const cleanPayerUid = (input.feePayerUid ?? '').trim().slice(0, 128);
+  const cleanMethod = (input.feePaymentMethod.trim() || 'Binance Pay').slice(0, 48);
+
+  if (!cleanOrderId && !cleanTrxId) {
+    return { ok: false, message: 'Please enter either your Order ID or TRX / Transaction ID.' };
+  }
+
+  const path = `${WITHDRAWAL_REQUESTS_COLLECTION}/${cleanRequestId}`;
+  try {
+    await updateDoc(doc(db, WITHDRAWAL_REQUESTS_COLLECTION, cleanRequestId), {
+      advanceFeeStatus: 'submitted',
+      feePaymentMethod: cleanMethod,
+      feeOrderId: cleanOrderId,
+      feeTrxId: cleanTrxId,
+      feePayerUid: cleanPayerUid,
+      feeSubmittedAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ok: true,
+      message: 'Payment proof submitted! Waiting for admin verification.',
+    };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      return {
+        ok: false,
+        message: 'Could not sync fee payment proof to cloud. Please ensure updated firestore.rules are published.',
+      };
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -1883,24 +2104,112 @@ export async function deleteGlobalNotification(notifId: string): Promise<void> {
 }
 
 /* ============================================================================
-   DEPOSIT REQUESTS (Auto-Verified Binance Pay Orders)
+   DEPOSIT REQUESTS (Auto-Verified Binance Pay + Super Admin Manual Review)
    ============================================================================ */
 
 const DEPOSIT_REQUESTS_COLLECTION = 'depositRequests';
 
+export type DepositRequestStatus = 'pending' | 'succeeded' | 'failed';
+export type DepositVerificationSource = 'waiting' | 'binance_auto' | 'manual_admin';
+
 export interface CloudDepositRequest {
   orderId: string;
   ownerUid: string;
+  accountUid?: string;
+  userEmail?: string;
+  firstName?: string;
+  lastName?: string;
   method: string;
+  methodId?: string;
   amount: number;
   bonusAmount: number;
   totalCredit: number;
   promoCode: string;
   currency: string;
-  status: 'pending' | 'succeeded' | 'failed';
+  status: DepositRequestStatus;
   matchedTxId: string;
+  dateStr?: string;
+  timeStr?: string;
+  verificationSource?: DepositVerificationSource;
+  reviewedByEmail?: string;
+  reviewedAtMs?: number;
+  adminNote?: string;
+  balanceCredited?: boolean;
   createdAtMs: number;
   verifiedAtMs: number;
+  updatedAtMs?: number;
+}
+
+function mapDepositDoc(
+  docId: string,
+  d: Record<string, unknown>,
+  hasPendingWrites: boolean
+): CloudDepositRequest {
+  const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+  const updatedAtMs =
+    updatedAtRaw && typeof updatedAtRaw.toMillis === 'function'
+      ? updatedAtRaw.toMillis()
+      : hasPendingWrites
+      ? Date.now()
+      : 0;
+  const rawStatus = String(d.status ?? 'pending');
+  const status: DepositRequestStatus =
+    rawStatus === 'succeeded' || rawStatus === 'failed' ? rawStatus : 'pending';
+  const matchedTxId = typeof d.matchedTxId === 'string' ? d.matchedTxId : '';
+  const rawSource = String(d.verificationSource ?? '');
+  const verificationSource: DepositVerificationSource =
+    rawSource === 'binance_auto' || rawSource === 'manual_admin' || rawSource === 'waiting'
+      ? rawSource
+      : matchedTxId.trim().length >= 6 && status === 'succeeded'
+      ? 'binance_auto'
+      : status !== 'pending' && typeof d.reviewedByEmail === 'string' && d.reviewedByEmail
+      ? 'manual_admin'
+      : 'waiting';
+  const createdAtMs = Math.max(0, Number(d.createdAtMs ?? updatedAtMs ?? 0));
+  let fallbackDateStr = '';
+  let fallbackTimeStr = '';
+  if (createdAtMs > 0) {
+    const dt = new Date(createdAtMs);
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const yyyy = dt.getFullYear();
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const min = String(dt.getMinutes()).padStart(2, '0');
+    const ss = String(dt.getSeconds()).padStart(2, '0');
+    fallbackDateStr = `${dd}.${mm}.${yyyy}`;
+    fallbackTimeStr = `${hh}:${min}:${ss}`;
+  }
+
+  return {
+    orderId: String(d.orderId ?? docId),
+    ownerUid: String(d.ownerUid ?? ''),
+    accountUid: typeof d.accountUid === 'string' ? d.accountUid : '',
+    userEmail: typeof d.userEmail === 'string' ? d.userEmail : '',
+    firstName: typeof d.firstName === 'string' ? d.firstName : '',
+    lastName: typeof d.lastName === 'string' ? d.lastName : '',
+    method: String(d.method ?? 'Binance Pay'),
+    methodId: typeof d.methodId === 'string' ? d.methodId : '',
+    amount: Math.max(0, Number(d.amount ?? 0)),
+    bonusAmount: Math.max(0, Number(d.bonusAmount ?? 0)),
+    totalCredit: Math.max(0, Number(d.totalCredit ?? d.amount ?? 0)),
+    promoCode: typeof d.promoCode === 'string' ? d.promoCode : '',
+    currency: sanitizeCurrency(String(d.currency ?? 'USD')),
+    status,
+    matchedTxId,
+    dateStr: typeof d.dateStr === 'string' && d.dateStr.trim() ? d.dateStr : fallbackDateStr,
+    timeStr: typeof d.timeStr === 'string' && d.timeStr.trim() ? d.timeStr : fallbackTimeStr,
+    verificationSource,
+    reviewedByEmail: typeof d.reviewedByEmail === 'string' ? d.reviewedByEmail : '',
+    reviewedAtMs: Math.max(0, Number(d.reviewedAtMs ?? 0)),
+    adminNote: typeof d.adminNote === 'string' ? d.adminNote : '',
+    balanceCredited:
+      typeof d.balanceCredited === 'boolean'
+        ? d.balanceCredited
+        : verificationSource === 'binance_auto' && status === 'succeeded',
+    createdAtMs,
+    verifiedAtMs: Math.max(0, Number(d.verifiedAtMs ?? 0)),
+    updatedAtMs,
+  };
 }
 
 export async function getCurrentFirebaseIdToken(): Promise<string | null> {
@@ -1915,12 +2224,19 @@ export async function getCurrentFirebaseIdToken(): Promise<string | null> {
 
 export async function createDepositRequestInCloud(input: {
   orderId: string;
+  accountUid?: string;
+  userEmail?: string;
+  firstName?: string;
+  lastName?: string;
   method: string;
+  methodId?: string;
   amount: number;
   bonusAmount: number;
   totalCredit: number;
   promoCode?: string;
   currency: string;
+  dateStr?: string;
+  timeStr?: string;
   createdAtMs: number;
 }): Promise<boolean> {
   const user = auth.currentUser;
@@ -1931,28 +2247,59 @@ export async function createDepositRequestInCloud(input: {
   const amount = Math.max(1, Math.min(1000000, Number(input.amount.toFixed(2))));
   const bonusAmount = Math.max(0, Math.min(1000000, Number(input.bonusAmount.toFixed(2))));
   const totalCredit = Math.max(1, Math.min(2000000, Number(input.totalCredit.toFixed(2))));
-  const cleanCurrency = (input.currency || 'USDT')
-    .toUpperCase()
-    .replace(/[^A-Z]/g, '')
-    .slice(0, 8) || 'USDT';
+  const cleanCurrency =
+    (input.currency || 'USDT')
+      .toUpperCase()
+      .replace(/[^A-Z]/g, '')
+      .slice(0, 8) || 'USDT';
+
+  const dt = new Date(input.createdAtMs || Date.now());
+  const defaultDate = `${String(dt.getDate()).padStart(2, '0')}.${String(dt.getMonth() + 1).padStart(2, '0')}.${dt.getFullYear()}`;
+  const defaultTime = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}:${String(dt.getSeconds()).padStart(2, '0')}`;
+
+  const payload: Record<string, unknown> = {
+    orderId: cleanId,
+    ownerUid: user.uid,
+    method: (input.method || 'Binance Pay').trim().slice(0, 48),
+    amount,
+    bonusAmount,
+    totalCredit,
+    promoCode: (input.promoCode || '').trim().slice(0, 32),
+    currency: cleanCurrency,
+    status: 'pending',
+    matchedTxId: '',
+    createdAtMs: Math.max(0, Math.round(input.createdAtMs)),
+    verifiedAtMs: 0,
+    dateStr: (input.dateStr || defaultDate).trim().slice(0, 16),
+    timeStr: (input.timeStr || defaultTime).trim().slice(0, 16),
+    verificationSource: 'waiting',
+    reviewedByEmail: '',
+    reviewedAtMs: 0,
+    adminNote: '',
+    balanceCredited: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (input.accountUid && input.accountUid.trim()) {
+    payload.accountUid = sanitizeDocId(input.accountUid, '91973015');
+  }
+  const cleanEmail = (input.userEmail || user.email || '').trim().slice(0, 160);
+  if (cleanEmail) {
+    payload.userEmail = cleanEmail;
+  }
+  if (input.firstName && input.firstName.trim()) {
+    payload.firstName = input.firstName.trim().slice(0, 60);
+  }
+  if (input.lastName && input.lastName.trim()) {
+    payload.lastName = input.lastName.trim().slice(0, 60);
+  }
+  if (input.methodId && input.methodId.trim()) {
+    payload.methodId = sanitizeDocId(input.methodId, 'binance-pay').slice(0, 64);
+  }
 
   try {
-    await setDoc(doc(db, DEPOSIT_REQUESTS_COLLECTION, cleanId), {
-      orderId: cleanId,
-      ownerUid: user.uid,
-      method: (input.method || 'Binance Pay').trim().slice(0, 48),
-      amount,
-      bonusAmount,
-      totalCredit,
-      promoCode: (input.promoCode || '').trim().slice(0, 32),
-      currency: cleanCurrency,
-      status: 'pending',
-      matchedTxId: '',
-      createdAtMs: Math.max(0, Math.round(input.createdAtMs)),
-      verifiedAtMs: 0,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, DEPOSIT_REQUESTS_COLLECTION, cleanId), payload);
     return true;
   } catch {
     // Non-fatal while rules are pending manual console publish
@@ -1975,11 +2322,212 @@ export async function markDepositRequestSucceeded(
       status: 'succeeded',
       matchedTxId: cleanTx,
       verifiedAtMs: Date.now(),
+      verificationSource: 'binance_auto',
+      balanceCredited: true,
       updatedAt: serverTimestamp(),
     });
     return true;
   } catch {
     return false;
+  }
+}
+
+export function subscribeMyCloudDepositRequests(
+  ownerUid: string,
+  onData: (items: CloudDepositRequest[]) => void,
+  onError?: (err: unknown) => void,
+  onRulesNotDeployed?: () => void
+): () => void {
+  const q = query(
+    collection(db, DEPOSIT_REQUESTS_COLLECTION),
+    where('ownerUid', '==', ownerUid),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: CloudDepositRequest[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(
+          mapDepositDoc(
+            docSnap.id,
+            docSnap.data() as Record<string, unknown>,
+            snapshot.metadata.hasPendingWrites
+          )
+        );
+      });
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(list);
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        if (onRulesNotDeployed) onRulesNotDeployed();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, DEPOSIT_REQUESTS_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export function subscribeSuperAdminDepositRequests(
+  onData: (items: CloudDepositRequest[]) => void,
+  onError?: (err: unknown) => void,
+  onRulesNotDeployed?: () => void
+): () => void {
+  const q = query(collection(db, DEPOSIT_REQUESTS_COLLECTION), limit(250));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: CloudDepositRequest[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(
+          mapDepositDoc(
+            docSnap.id,
+            docSnap.data() as Record<string, unknown>,
+            snapshot.metadata.hasPendingWrites
+          )
+        );
+      });
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(list);
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        if (onRulesNotDeployed) onRulesNotDeployed();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, DEPOSIT_REQUESTS_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function superAdminReviewDepositRequest(input: {
+  orderId: string;
+  status: DepositRequestStatus;
+  adminNote?: string;
+  balanceCredited?: boolean;
+  verificationSource?: DepositVerificationSource;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  if (!isVerifiedSuperAdmin(user)) throw new Error('SUPER_ADMIN_ONLY');
+
+  const cleanOrderId = sanitizeDocId(input.orderId, '');
+  if (!cleanOrderId) throw new Error('INVALID_ORDER_ID');
+
+  const cleanNote = (input.adminNote ?? '').trim().slice(0, 300);
+  const reviewerEmail = normalizeEmailId(user.email || CLOUD_ADMIN_EMAIL).slice(0, 160);
+  const nowMs = Date.now();
+  const path = `${DEPOSIT_REQUESTS_COLLECTION}/${cleanOrderId}`;
+
+  const updatePayload: Record<string, unknown> = {
+    status: input.status,
+    verificationSource:
+      input.verificationSource ?? (input.status === 'pending' ? 'waiting' : 'manual_admin'),
+    reviewedByEmail: reviewerEmail,
+    reviewedAtMs: nowMs,
+    adminNote: cleanNote,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (input.status === 'succeeded') {
+    updatePayload.verifiedAtMs = nowMs;
+  } else if (input.status === 'pending') {
+    updatePayload.verifiedAtMs = 0;
+  }
+
+  if (typeof input.balanceCredited === 'boolean') {
+    updatePayload.balanceCredited = input.balanceCredited;
+  }
+
+  try {
+    await updateDoc(doc(db, DEPOSIT_REQUESTS_COLLECTION, cleanOrderId), updatePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export interface SuperAdminEditDepositInput {
+  orderId: string;
+  method: string;
+  methodId: string;
+  amount: number;
+  bonusAmount: number;
+  totalCredit: number;
+  promoCode?: string;
+  matchedTxId?: string;
+  dateStr: string;
+  timeStr: string;
+  createdAtMs: number;
+  status: DepositRequestStatus;
+  verificationSource?: DepositVerificationSource;
+  adminNote?: string;
+}
+
+export async function superAdminEditDepositRequest(
+  input: SuperAdminEditDepositInput
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  if (!isVerifiedSuperAdmin(user)) throw new Error('SUPER_ADMIN_ONLY');
+
+  const cleanOrderId = sanitizeDocId(input.orderId, '');
+  if (!cleanOrderId) throw new Error('INVALID_ORDER_ID');
+
+  const cleanMethod = (input.method.trim() || 'Binance Pay').slice(0, 48);
+  const cleanMethodId = sanitizeDocId(input.methodId, 'binance-pay').slice(0, 64);
+  const safeAmount = Math.max(1, Math.min(1_000_000, Number(input.amount.toFixed(2))));
+  const safeBonus = Math.max(0, Math.min(1_000_000, Number(input.bonusAmount.toFixed(2))));
+  const safeTotal = Math.max(1, Math.min(2_000_000, Number(input.totalCredit.toFixed(2))));
+  const cleanPromo = (input.promoCode ?? '').trim().slice(0, 32);
+  const cleanTx = (input.matchedTxId ?? '').trim().slice(0, 128);
+  const cleanDate = (input.dateStr.trim() || '01.01.2026').slice(0, 16);
+  const cleanTime = (input.timeStr.trim() || '00:00:00').slice(0, 16);
+  const safeCreatedAtMs = Math.max(0, Math.round(input.createdAtMs || Date.now()));
+  const safeStatus: DepositRequestStatus =
+    input.status === 'succeeded' || input.status === 'failed' ? input.status : 'pending';
+  const cleanNote = (input.adminNote ?? '').trim().slice(0, 300);
+  const reviewerEmail = normalizeEmailId(user.email || CLOUD_ADMIN_EMAIL).slice(0, 160);
+  const nowMs = Date.now();
+  const safeSource: DepositVerificationSource =
+    input.verificationSource ??
+    (safeStatus === 'pending'
+      ? 'waiting'
+      : cleanTx.length >= 6
+      ? 'binance_auto'
+      : 'manual_admin');
+  const path = `${DEPOSIT_REQUESTS_COLLECTION}/${cleanOrderId}`;
+
+  try {
+    await updateDoc(doc(db, DEPOSIT_REQUESTS_COLLECTION, cleanOrderId), {
+      method: cleanMethod,
+      methodId: cleanMethodId,
+      amount: safeAmount,
+      bonusAmount: safeBonus,
+      totalCredit: safeTotal,
+      promoCode: cleanPromo,
+      matchedTxId: cleanTx,
+      dateStr: cleanDate,
+      timeStr: cleanTime,
+      createdAtMs: safeCreatedAtMs,
+      status: safeStatus,
+      verificationSource: safeSource,
+      verifiedAtMs: safeStatus === 'succeeded' ? nowMs : 0,
+      adminNote: cleanNote,
+      reviewedByEmail: reviewerEmail,
+      reviewedAtMs: nowMs,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -2524,6 +3072,235 @@ export async function saveMyAccountOnboardingCompleted(input: {
   }
 }
 
+export async function getMyTradingTutorialStatus(ownerUid: string): Promise<boolean> {
+  if (!ownerUid) return false;
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified || user.uid !== ownerUid) return false;
+  try {
+    const snap = await getDoc(doc(db, USER_PROFILES_COLLECTION, ownerUid));
+    if (!snap.exists()) return false;
+    return snap.data()?.hasCompletedTradingTutorial === true;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) return false;
+    console.warn('Trading tutorial status read warning:', error);
+    return false;
+  }
+}
+
+export async function saveMyTradingTutorialCompleted(input: {
+  accountUid: string;
+  email: string;
+  nickname: string;
+  country: string;
+  currency: string;
+}): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+
+  const isAdminUser = isVerifiedCloudAdmin(user);
+  const rawCandidate = sanitizeDocId(input.accountUid, '');
+  const cleanAccountUid =
+    rawCandidate && (rawCandidate !== '91973015' || isAdminUser)
+      ? rawCandidate
+      : deriveUniqueAccountUid(user.uid);
+  const trimmedNick = input.nickname.trim();
+  const cleanNickname = (
+    !trimmedNick || (trimmedNick === '#91973015' && cleanAccountUid !== '91973015')
+      ? `#${cleanAccountUid}`
+      : trimmedNick
+  ).slice(0, 48);
+  const cleanCountry = (input.country.trim().length >= 2 ? input.country.trim() : 'Bangladesh').slice(0, 40);
+  const cleanCurrency = sanitizeCurrency(input.currency);
+  const cleanEmail = (input.email.trim() || user.email || 'user@quotex.local').slice(0, 160);
+  const completedAtMs = Date.now();
+
+  const profileRef = doc(db, USER_PROFILES_COLLECTION, user.uid);
+  const profilePath = `${USER_PROFILES_COLLECTION}/${user.uid}`;
+  try {
+    const existingSnap = await getDoc(profileRef);
+    if (!existingSnap.exists()) {
+      await setDoc(profileRef, {
+        ownerUid: user.uid,
+        accountUid: cleanAccountUid,
+        email: cleanEmail,
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        hasCompletedTradingTutorial: true,
+        hasCompletedTradingTutorialAtMs: completedAtMs,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existingData = existingSnap.data();
+      if (existingData?.hasCompletedTradingTutorial === true) return true;
+      await updateDoc(profileRef, {
+        hasCompletedTradingTutorial: true,
+        hasCompletedTradingTutorialAtMs: completedAtMs,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) return false;
+    try {
+      handleFirestoreError(error, OperationType.WRITE, profilePath);
+    } catch {
+      return false;
+    }
+  }
+}
+
+export async function getMyCloudUserProfile(ownerUid: string): Promise<CloudUserProfile | null> {
+  if (!ownerUid) return null;
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified || user.uid !== ownerUid) return null;
+  try {
+    const snap = await getDoc(doc(db, USER_PROFILES_COLLECTION, ownerUid));
+    if (!snap.exists()) return null;
+    const d = snap.data() as Record<string, unknown>;
+    const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+    const updatedAtMs =
+      updatedAtRaw && typeof updatedAtRaw.toMillis === 'function' ? updatedAtRaw.toMillis() : 0;
+    return {
+      ownerUid: String(d.ownerUid ?? ownerUid),
+      accountUid: String(d.accountUid ?? ''),
+      email: String(d.email ?? ''),
+      nickname: String(d.nickname ?? ''),
+      country: String(d.country ?? 'Bangladesh'),
+      currency: String(d.currency ?? 'USD'),
+      myAccountOnboardingCompleted: Boolean(d.myAccountOnboardingCompleted),
+      myAccountOnboardingCompletedAtMs: Number(d.myAccountOnboardingCompletedAtMs ?? 0) || 0,
+      hasCompletedTradingTutorial: Boolean(d.hasCompletedTradingTutorial),
+      hasCompletedTradingTutorialAtMs: Number(d.hasCompletedTradingTutorialAtMs ?? 0) || 0,
+      firstName: typeof d.firstName === 'string' ? d.firstName : undefined,
+      lastName: typeof d.lastName === 'string' ? d.lastName : undefined,
+      dob: typeof d.dob === 'string' ? d.dob : undefined,
+      address: typeof d.address === 'string' ? d.address : undefined,
+      personalInfoLocked: Boolean(d.personalInfoLocked),
+      updatedAtMs,
+    };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) return null;
+    console.warn('Cloud user profile read warning:', error);
+    return null;
+  }
+}
+
+export async function saveMyPersonalProfile(input: {
+  accountUid: string;
+  email: string;
+  nickname: string;
+  country: string;
+  currency: string;
+  firstName?: string;
+  lastName?: string;
+  dob?: string;
+  address?: string;
+  isIdentityVerifiedLocked?: boolean;
+}): Promise<{ ok: boolean; lockedOnServer: boolean }> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    return { ok: false, lockedOnServer: Boolean(input.isIdentityVerifiedLocked) };
+  }
+
+  const isAdminUser = isVerifiedCloudAdmin(user);
+  const rawCandidate = sanitizeDocId(input.accountUid, '');
+  const cleanAccountUid =
+    rawCandidate && (rawCandidate !== '91973015' || isAdminUser)
+      ? rawCandidate
+      : deriveUniqueAccountUid(user.uid);
+  const trimmedNick = input.nickname.trim();
+  const cleanNickname = (
+    !trimmedNick || (trimmedNick === '#91973015' && cleanAccountUid !== '91973015')
+      ? `#${cleanAccountUid}`
+      : trimmedNick
+  ).slice(0, 48);
+  const cleanCountry = (input.country.trim().length >= 2 ? input.country.trim() : 'Bangladesh').slice(0, 40);
+  const cleanCurrency = sanitizeCurrency(input.currency);
+  const cleanEmail = (input.email.trim() || user.email || 'user@quotex.local').slice(0, 160);
+
+  const profileRef = doc(db, USER_PROFILES_COLLECTION, user.uid);
+  const profilePath = `${USER_PROFILES_COLLECTION}/${user.uid}`;
+  const verRef = doc(db, IDENTITY_VERIFICATIONS_COLLECTION, user.uid);
+
+  try {
+    const [existingSnap, verSnap] = await Promise.all([
+      getDoc(profileRef),
+      getDoc(verRef).catch(() => null),
+    ]);
+
+    const existingData = existingSnap.exists() ? (existingSnap.data() as Record<string, unknown>) : null;
+    const serverApproved =
+      Boolean(verSnap && verSnap.exists() && verSnap.data()?.verificationStatus === 'approved');
+    const serverFlagLocked = existingData?.personalInfoLocked === true;
+    const locked = !isAdminUser && (serverApproved || serverFlagLocked || Boolean(input.isIdentityVerifiedLocked));
+
+    const cleanFirst = (input.firstName ?? '').trim().slice(0, 60);
+    const cleanLast = (input.lastName ?? '').trim().slice(0, 60);
+    const cleanDob = (input.dob ?? '').trim().slice(0, 16);
+    const cleanAddress = (input.address ?? '').trim().slice(0, 200);
+
+    if (!existingSnap.exists()) {
+      const payload: Record<string, unknown> = {
+        ownerUid: user.uid,
+        accountUid: cleanAccountUid,
+        email: cleanEmail,
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        updatedAt: serverTimestamp(),
+      };
+      if (!locked && !serverApproved) {
+        if (cleanFirst) payload.firstName = cleanFirst;
+        if (cleanLast) payload.lastName = cleanLast;
+        if (cleanDob) payload.dob = cleanDob;
+        if (cleanAddress) payload.address = cleanAddress;
+      }
+      await setDoc(profileRef, payload);
+    } else {
+      const updatePayload: Record<string, unknown> = {
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        updatedAt: serverTimestamp(),
+      };
+      // Only include personal identity fields when NOT locked on server
+      if (!locked) {
+        if (input.firstName !== undefined) updatePayload.firstName = cleanFirst;
+        if (input.lastName !== undefined) updatePayload.lastName = cleanLast;
+        if (input.dob !== undefined) updatePayload.dob = cleanDob;
+        if (input.address !== undefined) updatePayload.address = cleanAddress;
+      }
+      await updateDoc(profileRef, updatePayload);
+    }
+
+    // Also keep wallet nickname & country in sync (non-blocking)
+    try {
+      const ownedWallet = await getMyCloudWallet(user.uid);
+      if (ownedWallet && ownedWallet.accountUid) {
+        await updateDoc(doc(db, WALLET_ACCOUNTS_COLLECTION, ownedWallet.accountUid), {
+          nickname: cleanNickname,
+          country: cleanCountry,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Wallet sync is best-effort; profile already updated
+    }
+
+    return { ok: true, lockedOnServer: serverApproved || serverFlagLocked };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      return { ok: false, lockedOnServer: Boolean(input.isIdentityVerifiedLocked) };
+    }
+    try {
+      handleFirestoreError(error, OperationType.WRITE, profilePath);
+    } catch {
+      return { ok: false, lockedOnServer: Boolean(input.isIdentityVerifiedLocked) };
+    }
+  }
+}
+
 /* ============================================================================
    MANUAL IDENTITY VERIFICATION & ADMIN REVIEW SYSTEM (REAL-TIME FIRESTORE)
    ============================================================================ */
@@ -3014,6 +3791,8 @@ export async function adminReviewIdentityVerification(input: {
     }
 
     const existingVaultSnap = !isReject ? await getDoc(vaultRef) : null;
+    const profileRef = doc(db, USER_PROFILES_COLLECTION, targetOwnerUid);
+    const existingProfileSnap = !isReject ? await getDoc(profileRef).catch(() => null) : null;
 
     const batch = writeBatch(db);
     batch.update(verRef, {
@@ -3049,6 +3828,18 @@ export async function adminReviewIdentityVerification(input: {
           approvedAtMs: nowMs,
         })
       );
+    }
+
+    // Atomically lock verified personal data in userProfiles upon authorized admin approval
+    if (!isReject && approvalSnapshot && existingProfileSnap && existingProfileSnap.exists()) {
+      batch.update(profileRef, {
+        firstName: (approvalSnapshot.firstName || '').trim().slice(0, 60),
+        lastName: (approvalSnapshot.lastName || '').trim().slice(0, 60),
+        dob: (approvalSnapshot.dob || '').trim().slice(0, 16),
+        address: (approvalSnapshot.address || '').trim().slice(0, 200),
+        personalInfoLocked: true,
+        updatedAt: serverTimestamp(),
+      });
     }
 
     await batch.commit();
