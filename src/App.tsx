@@ -5,6 +5,11 @@ import {
   getDeterministicLiveSnapshot,
   getDeterministicVipSignals,
 } from './utils/deterministicMarket';
+import {
+  getSyncedUtcNow,
+  onServerClockSync,
+  syncServerUtcClock,
+} from './utils/serverClock';
 import { getCurrencyConfig, getExchangeRate } from './data/currencies';
 import {
   AccountMode,
@@ -89,15 +94,19 @@ import { SupportPage, DemoSupportRequest } from './components/SupportPage';
 import { AnalyticsPage } from './components/AnalyticsPage';
 import { WithdrawalPage } from './components/WithdrawalPage';
 import { PaymentsPage } from './components/PaymentsPage';
+import { TradesPage } from './components/TradesPage';
 import {
   FinancialTransactionRecord,
   PENDING_NAV_TAB_KEY,
+  RawWithdrawalStorageItem,
   formatDateParts,
   generateUniqueTransactionId,
+  loadDeletedHistoryIds,
   loadDepositHistory,
   loadLocalWithdrawals,
   mergeFinancialHistory,
   parseTransactionTimestamp,
+  saveDeletedHistoryIds,
   saveDepositHistory,
   saveLocalWithdrawals,
 } from './utils/financialHistory';
@@ -133,6 +142,10 @@ import {
   publishGlobalLeaderboardRefreshSignal,
   publishGlobalNotification,
   removeVipAdminEmail,
+  sanitizeChartDrawingsList,
+  sanitizeChartIndicatorsList,
+  saveMyCloudChartState,
+  saveMyCloudFinancialState,
   saveMyCloudTradeState,
   savePublicLeaderboardOverride,
   signInWithGooglePopup,
@@ -141,6 +154,8 @@ import {
   subscribeAdminCloudWallets,
   subscribeAuthUser,
   subscribeGlobalNotifications,
+  subscribeMyCloudChartState,
+  subscribeMyCloudFinancialState,
   subscribeMyCloudTradeState,
   subscribeMyCloudWallet,
   subscribeMyCloudWithdrawalRequests,
@@ -148,17 +163,73 @@ import {
   subscribePublicLeaderboardOverrides,
   subscribeSuperAdminWithdrawalRequests,
   subscribeVipAdminsList,
+  superAdminDeleteWithdrawalRequest,
   superAdminEditWithdrawalRequest,
   superAdminReviewWithdrawalRequest,
   SuperAdminEditWithdrawalInput,
   syncMyCloudWalletAndProfile,
+  VALID_CHART_STYLES,
+  VALID_CHART_TIMEFRAMES,
   VipAdminRecord,
   WithdrawalRequestStatus,
 } from './firebase';
 
-// Real official UTC clock anchored directly to Date.now()
-const getOfficialUtcNow = () => Date.now();
+// Authoritative server-synced UTC clock (prevents local device clock drift across countries/devices)
+const getOfficialUtcNow = () => getSyncedUtcNow();
 const INITIAL_BOOT_UTC_MS = getOfficialUtcNow();
+
+const CHART_STATE_STORAGE_KEY = 'qx_chart_state_v1';
+
+interface LocalChartState {
+  timeframe: TimeframeKey;
+  chartStyle: ChartStyle;
+  drawings: ChartDrawing[];
+  indicators: ChartIndicator[];
+}
+
+function loadLocalChartState(): LocalChartState {
+  try {
+    const raw = localStorage.getItem(CHART_STATE_STORAGE_KEY);
+    if (!raw) {
+      return { timeframe: '1m', chartStyle: 'candles', drawings: [], indicators: [] };
+    }
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const tf =
+      typeof parsed.timeframe === 'string' && VALID_CHART_TIMEFRAMES.has(parsed.timeframe)
+        ? (parsed.timeframe as TimeframeKey)
+        : '1m';
+    const style =
+      typeof parsed.chartStyle === 'string' && VALID_CHART_STYLES.has(parsed.chartStyle)
+        ? (parsed.chartStyle as ChartStyle)
+        : 'candles';
+    return {
+      timeframe: tf,
+      chartStyle: style,
+      drawings: sanitizeChartDrawingsList(parsed.drawings) as ChartDrawing[],
+      indicators: sanitizeChartIndicatorsList(parsed.indicators) as ChartIndicator[],
+    };
+  } catch {
+    return { timeframe: '1m', chartStyle: 'candles', drawings: [], indicators: [] };
+  }
+}
+
+function buildChartSyncSignature(
+  timeframe: string,
+  chartStyle: string,
+  drawings: unknown[],
+  indicators: unknown[]
+): string {
+  try {
+    return JSON.stringify({
+      timeframe,
+      chartStyle,
+      drawings: sanitizeChartDrawingsList(drawings),
+      indicators: sanitizeChartIndicatorsList(indicators),
+    });
+  } catch {
+    return `${timeframe}|${chartStyle}|${drawings.length}|${indicators.length}`;
+  }
+}
 
 const DEFAULT_VIP_INDICATOR_CONFIG: VipIndicatorConfig = {
   enabled: false,
@@ -1271,6 +1342,14 @@ function AppWorkspace() {
   const didHydrateTradesUidRef = useRef<string | null>(null);
   const lastCloudTradeStateSigRef = useRef<string>('');
   const [cloudTradesHydratedForUid, setCloudTradesHydratedForUid] = useState<string | null>(null);
+  const didHydrateChartUidRef = useRef<string | null>(null);
+  const lastCloudChartStateSigRef = useRef<string>('');
+  const [cloudChartHydratedForUid, setCloudChartHydratedForUid] = useState<string | null>(null);
+  const didHydrateFinancialUidRef = useRef<string | null>(null);
+  const lastCloudFinancialSigRef = useRef<string>('');
+  const [cloudFinancialHydratedForUid, setCloudFinancialHydratedForUid] = useState<string | null>(
+    null
+  );
   const [cloudWalletHydratedForUid, setCloudWalletHydratedForUid] = useState<string | null>(null);
   const accountCurrencyRef = useRef<CurrencyCode>(accountCurrency);
   accountCurrencyRef.current = accountCurrency;
@@ -1473,11 +1552,21 @@ function AppWorkspace() {
 
   const activeAccountEmail = currentActiveUser?.email ?? 'quotexpro@support.mail';
   const activeAccountId = currentActiveUser?.uid ?? '91973015';
+  const activeAccountIdRef = useRef<string>(activeAccountId);
+  activeAccountIdRef.current = activeAccountId;
   const [depositHistory, setDepositHistory] = useState<FinancialTransactionRecord[]>(() =>
     loadDepositHistory(activeAccountId)
   );
+  const depositHistoryRef = useRef<FinancialTransactionRecord[]>(depositHistory);
+  depositHistoryRef.current = depositHistory;
+  const [deletedHistoryIds, setDeletedHistoryIds] = useState<string[]>(() =>
+    loadDeletedHistoryIds(activeAccountId)
+  );
+  const deletedHistoryIdsRef = useRef<string[]>(deletedHistoryIds);
+  deletedHistoryIdsRef.current = deletedHistoryIds;
   useEffect(() => {
     setDepositHistory(loadDepositHistory(activeAccountId));
+    setDeletedHistoryIds(loadDeletedHistoryIds(activeAccountId));
   }, [activeAccountId]);
   const [paymentsListTick, setPaymentsListTick] = useState(0);
   const allFinancialTransactions = useMemo(
@@ -1486,8 +1575,9 @@ function AppWorkspace() {
         deposits: depositHistory,
         localWithdrawals: loadLocalWithdrawals(activeAccountId),
         cloudWithdrawals: myCloudWithdrawals,
+        deletedIds: deletedHistoryIds,
       }),
-    [depositHistory, activeAccountId, myCloudWithdrawals, paymentsListTick]
+    [depositHistory, activeAccountId, myCloudWithdrawals, deletedHistoryIds, paymentsListTick]
   );
   const hasActiveManualVipLicense = Boolean(
     vipIndicatorsSession &&
@@ -1956,9 +2046,15 @@ function AppWorkspace() {
         didInitialWalletSyncUidRef.current = null;
         didHydrateWalletUidRef.current = null;
         didHydrateTradesUidRef.current = null;
+        didHydrateChartUidRef.current = null;
+        didHydrateFinancialUidRef.current = null;
         lastSyncedWalletKeyRef.current = '';
         lastCloudTradeStateSigRef.current = '';
+        lastCloudChartStateSigRef.current = '';
+        lastCloudFinancialSigRef.current = '';
         setCloudTradesHydratedForUid(null);
+        setCloudChartHydratedForUid(null);
+        setCloudFinancialHydratedForUid(null);
         setCloudWalletHydratedForUid(null);
         return;
       }
@@ -3097,12 +3193,23 @@ function AppWorkspace() {
     };
   }, [effectiveGlobalRefreshNonce]);
 
-  const [timeframe, setTimeframe] = useState<TimeframeKey>('1m');
-  const [chartStyle, setChartStyle] = useState<ChartStyle>('candles');
+  const [initialChartState] = useState<LocalChartState>(() => loadLocalChartState());
+  const [timeframe, setTimeframe] = useState<TimeframeKey>(initialChartState.timeframe);
+  const [chartStyle, setChartStyle] = useState<ChartStyle>(initialChartState.chartStyle);
   const [hoveredTradeDirection, setHoveredTradeDirection] = useState<'buy' | 'sell' | null>(null);
   const [drawingTool, setDrawingTool] = useState<DrawingTool>('none');
-  const [drawings, setDrawings] = useState<ChartDrawing[]>([]);
-  const [indicatorsList, setIndicatorsList] = useState<ChartIndicator[]>([]);
+  const [drawings, setDrawings] = useState<ChartDrawing[]>(initialChartState.drawings);
+  const [indicatorsList, setIndicatorsList] = useState<ChartIndicator[]>(
+    initialChartState.indicators
+  );
+  const timeframeRef = useRef<TimeframeKey>(timeframe);
+  timeframeRef.current = timeframe;
+  const chartStyleRef = useRef<ChartStyle>(chartStyle);
+  chartStyleRef.current = chartStyle;
+  const drawingsRef = useRef<ChartDrawing[]>(drawings);
+  drawingsRef.current = drawings;
+  const indicatorsListRef = useRef<ChartIndicator[]>(indicatorsList);
+  indicatorsListRef.current = indicatorsList;
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const [selectedIndicatorId, setSelectedIndicatorId] = useState<string | null>(null);
   const [chartToolPanel, setChartToolPanel] = useState<'drawings' | 'indicators' | null>(null);
@@ -3328,7 +3435,12 @@ function AppWorkspace() {
   const [candlesMap, setCandlesMap] = useState<Record<string, Candle[]>>(() => {
     const initialPair = ASSET_PAIRS.find((p) => p.id === 'usd-pkr') ?? ASSET_PAIRS[18];
     return {
-      [initialPair.id]: getDeterministicCandlesAtTime(initialPair, '1m', INITIAL_BOOT_UTC_MS, 4320),
+      [initialPair.id]: getDeterministicCandlesAtTime(
+        initialPair,
+        initialChartState.timeframe,
+        INITIAL_BOOT_UTC_MS,
+        4320
+      ),
     };
   });
 
@@ -3337,7 +3449,7 @@ function AppWorkspace() {
     return {
       [initialPair.id]: getDeterministicVipSignals(
         initialPair,
-        '1m',
+        initialChartState.timeframe,
         INITIAL_BOOT_UTC_MS,
         vipIndicatorConfig
       ),
@@ -3639,6 +3751,439 @@ function AppWorkspace() {
       ),
     });
   };
+
+  // Real-time cross-browser sync for chart workspace (timeframe, chartStyle, drawings, indicators)
+  const applyRemoteChartState = useCallback(
+    (next: {
+      timeframe: TimeframeKey;
+      chartStyle: ChartStyle;
+      drawings: ChartDrawing[];
+      indicators: ChartIndicator[];
+    }) => {
+      if (next.timeframe !== timeframeRef.current) {
+        const curPair = activePairRef.current;
+        const step = TIMEFRAME_MS[next.timeframe];
+        const simNow = getOfficialUtcNow();
+        const curOpen = Math.floor(simNow / step) * step;
+        const gen = getDeterministicCandlesAtTime(curPair, next.timeframe, simNow, 4320);
+        const liveSnap = getDeterministicLiveSnapshot(curPair, next.timeframe, simNow);
+        const legDir: 1 | -1 = liveSnap.candle.close >= liveSnap.candle.open ? 1 : -1;
+        setTimeframe(next.timeframe);
+        pairSimRef.current = {
+          [curPair.id]: {
+            targetPrice: liveSnap.livePrice,
+            displayPrice: liveSnap.displayPrice,
+            currentCandleOpenPrice: liveSnap.candle.open,
+            prevClosedCandleTime: liveSnap.prevClosedCandle.time,
+            prevClosedTargetPrice: liveSnap.prevClosedCandle.close,
+            legDir,
+            legCandlesLeft: pickLiveLegLength(),
+            candleDir: legDir,
+            candleSizeFactor: pickLiveSizeFactor(),
+            wickOpenFactor: pickLiveWickFactor(),
+            wickCloseFactor: pickLiveWickFactor(),
+            ticksInCandle: 0,
+            lastCandleOpenMs: curOpen,
+            nextTickAtMs: 0,
+            cooldownCandles: 0,
+            scheduledSignal: null,
+            activeTargetSignal: null,
+            lastSoundSignalId: null,
+            bigMoveCooldown: pickBigMoveCooldown(),
+            isBigSwingCandle: false,
+            swingDir: legDir,
+            swingUntilMs: 0,
+            signalConvergeProgress: 0.48,
+            nextCandleSizeFactor: null,
+            strengthSkipCount: 0,
+            checkedSignalCandleMs: 0,
+          },
+        };
+        liveTargetPriceRef.current = liveSnap.livePrice;
+        setDisplayPrice(liveSnap.displayPrice);
+        setCandlesMap({ [curPair.id]: gen });
+        setCandleSignalsMap({
+          [curPair.id]: getDeterministicVipSignals(
+            curPair,
+            next.timeframe,
+            simNow,
+            vipIndicatorConfigRef.current
+          ),
+        });
+      }
+      if (next.chartStyle !== chartStyleRef.current) {
+        setChartStyle(next.chartStyle);
+      }
+      setDrawings(next.drawings);
+      setIndicatorsList(next.indicators);
+      try {
+        localStorage.setItem(CHART_STATE_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage error
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!authUid || !auth.currentUser?.emailVerified) return;
+
+    const unsubChartState = subscribeMyCloudChartState(
+      authUid,
+      (cloudState) => {
+        const isFirstHydration = didHydrateChartUidRef.current !== authUid;
+
+        if (!cloudState) {
+          if (isFirstHydration) {
+            didHydrateChartUidRef.current = authUid;
+            setCloudChartHydratedForUid(authUid);
+            const initSig = buildChartSyncSignature(
+              timeframeRef.current,
+              chartStyleRef.current,
+              drawingsRef.current,
+              indicatorsListRef.current
+            );
+            lastCloudChartStateSigRef.current = initSig;
+            void saveMyCloudChartState({
+              timeframe: timeframeRef.current,
+              chartStyle: chartStyleRef.current,
+              drawings: drawingsRef.current,
+              indicators: indicatorsListRef.current,
+            }).catch((err) => {
+              console.error('Initial chart state sync warning:', err);
+              if (lastCloudChartStateSigRef.current === initSig) {
+                lastCloudChartStateSigRef.current = '';
+              }
+            });
+          }
+          return;
+        }
+
+        const remoteTf = VALID_CHART_TIMEFRAMES.has(cloudState.timeframe)
+          ? (cloudState.timeframe as TimeframeKey)
+          : '1m';
+        const remoteStyle = VALID_CHART_STYLES.has(cloudState.chartStyle)
+          ? (cloudState.chartStyle as ChartStyle)
+          : 'candles';
+        const remoteDrawings = cloudState.drawings as ChartDrawing[];
+        const remoteIndicators = cloudState.indicators as ChartIndicator[];
+
+        const remoteSig = buildChartSyncSignature(
+          remoteTf,
+          remoteStyle,
+          remoteDrawings,
+          remoteIndicators
+        );
+        const localSig = buildChartSyncSignature(
+          timeframeRef.current,
+          chartStyleRef.current,
+          drawingsRef.current,
+          indicatorsListRef.current
+        );
+
+        if (isFirstHydration) {
+          didHydrateChartUidRef.current = authUid;
+          setCloudChartHydratedForUid(authUid);
+          lastCloudChartStateSigRef.current = remoteSig;
+          if (remoteSig !== localSig) {
+            applyRemoteChartState({
+              timeframe: remoteTf,
+              chartStyle: remoteStyle,
+              drawings: remoteDrawings,
+              indicators: remoteIndicators,
+            });
+          }
+          return;
+        }
+
+        if (remoteSig !== localSig) {
+          lastCloudChartStateSigRef.current = remoteSig;
+          applyRemoteChartState({
+            timeframe: remoteTf,
+            chartStyle: remoteStyle,
+            drawings: remoteDrawings,
+            indicators: remoteIndicators,
+          });
+        }
+      },
+      (err) => {
+        console.error('Cloud chart state listener warning:', err);
+      },
+      () => {
+        setCloudChartHydratedForUid(null);
+      }
+    );
+
+    return () => {
+      unsubChartState();
+    };
+  }, [authUid, applyRemoteChartState]);
+
+  // Save chart workspace locally immediately, and debounce Firestore writes (>= 1.2s)
+  useEffect(() => {
+    const cleanDrawings = sanitizeChartDrawingsList(drawings) as ChartDrawing[];
+    const cleanIndicators = sanitizeChartIndicatorsList(indicatorsList) as ChartIndicator[];
+    try {
+      localStorage.setItem(
+        CHART_STATE_STORAGE_KEY,
+        JSON.stringify({
+          timeframe,
+          chartStyle,
+          drawings: cleanDrawings,
+          indicators: cleanIndicators,
+        })
+      );
+    } catch {
+      // Ignore storage error
+    }
+
+    if (!authUid || !auth.currentUser?.emailVerified) return;
+    if (cloudChartHydratedForUid !== authUid) return;
+
+    const sig = buildChartSyncSignature(timeframe, chartStyle, cleanDrawings, cleanIndicators);
+    if (sig === lastCloudChartStateSigRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      if (sig === lastCloudChartStateSigRef.current) return;
+      lastCloudChartStateSigRef.current = sig;
+      void saveMyCloudChartState({
+        timeframe,
+        chartStyle,
+        drawings: cleanDrawings,
+        indicators: cleanIndicators,
+      })
+        .then((saved) => {
+          if (!saved) {
+            setCloudChartHydratedForUid(null);
+          }
+        })
+        .catch((err) => {
+          console.error('Chart state cloud save warning:', err);
+          if (lastCloudChartStateSigRef.current === sig) {
+            lastCloudChartStateSigRef.current = '';
+          }
+        });
+    }, 1200);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [timeframe, chartStyle, drawings, indicatorsList, authUid, cloudChartHydratedForUid]);
+
+  // Cross-device sync for Financial Access edits, Payout<->Deposit conversions, and permanent deletions
+  const buildFinancialSyncSig = useCallback(
+    (
+      deps: FinancialTransactionRecord[],
+      wds: RawWithdrawalStorageItem[],
+      delIds: string[]
+    ): string => {
+      try {
+        return JSON.stringify({
+          d: deps.slice(0, 200).map((x) => [
+            x.id,
+            x.status,
+            x.method,
+            x.amount,
+            x.dateStr,
+            x.timeStr,
+            x.createdAtMs || 0,
+            x.isLocalAdminEdit ? 1 : 0,
+            x.editedAtMs || 0,
+            x.refunded ? 1 : 0,
+            x.balanceApplied ? 1 : 0,
+            x.source || 'user',
+          ]),
+          w: wds.slice(0, 200).map((x) => [
+            x.id,
+            x.status,
+            x.method,
+            x.amount,
+            x.dateStr,
+            x.timeStr,
+            x.createdAtMs || 0,
+            x.receiveType || '',
+            x.accountDetails || '',
+            x.isLocalAdminEdit ? 1 : 0,
+            x.editedAtMs || 0,
+            x.refunded ? 1 : 0,
+            x.balanceApplied ? 1 : 0,
+            x.canceledByUser ? 1 : 0,
+            x.source || 'user',
+          ]),
+          x: Array.from(new Set(delIds)).sort(),
+        });
+      } catch {
+        return '';
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!authUid || !auth.currentUser?.emailVerified) return;
+
+    const unsubFinancial = subscribeMyCloudFinancialState(
+      authUid,
+      (cloudState) => {
+        const isFirstHydration = didHydrateFinancialUidRef.current !== authUid;
+        const curAccountId = activeAccountIdRef.current;
+
+        if (!cloudState) {
+          if (isFirstHydration) {
+            didHydrateFinancialUidRef.current = authUid;
+            setCloudFinancialHydratedForUid(authUid);
+            const localDeps = depositHistoryRef.current;
+            const localWds = loadLocalWithdrawals(curAccountId);
+            const localDel = deletedHistoryIdsRef.current;
+            const initSig = buildFinancialSyncSig(localDeps, localWds, localDel);
+            lastCloudFinancialSigRef.current = initSig;
+            void saveMyCloudFinancialState({
+              accountUid: curAccountId,
+              deposits: localDeps,
+              withdrawals: localWds,
+              deletedIds: localDel,
+            })
+              .then((saved) => {
+                if (!saved) {
+                  setCloudFinancialHydratedForUid(null);
+                }
+              })
+              .catch(() => {
+                if (lastCloudFinancialSigRef.current === initSig) {
+                  lastCloudFinancialSigRef.current = '';
+                }
+              });
+          }
+          return;
+        }
+
+        const remoteDeps: FinancialTransactionRecord[] = cloudState.deposits.map((item) => ({
+          id: item.id,
+          type: 'deposit',
+          status: item.status,
+          method: item.method,
+          amount: item.amount,
+          createdAtMs: item.createdAtMs,
+          dateStr: item.dateStr,
+          timeStr: item.timeStr,
+          isLocalAdminEdit: item.isLocalAdminEdit,
+          editedAtMs: item.editedAtMs,
+          refunded: item.refunded,
+          balanceApplied: item.balanceApplied,
+          source: item.source,
+        }));
+        const remoteWds: RawWithdrawalStorageItem[] = cloudState.withdrawals.map((item) => ({
+          id: item.id,
+          status: item.status,
+          method: item.method,
+          amount: item.amount,
+          createdAtMs: item.createdAtMs,
+          dateStr: item.dateStr,
+          timeStr: item.timeStr,
+          receiveType: item.receiveType,
+          accountDetails: item.accountDetails,
+          isLocalAdminEdit: item.isLocalAdminEdit,
+          editedAtMs: item.editedAtMs,
+          refunded: item.refunded,
+          balanceApplied: item.balanceApplied,
+          canceledByUser: item.canceledByUser,
+          source: item.source,
+        }));
+        const remoteDel = cloudState.deletedIds;
+
+        const remoteSig = buildFinancialSyncSig(remoteDeps, remoteWds, remoteDel);
+        const localSig = buildFinancialSyncSig(
+          depositHistoryRef.current,
+          loadLocalWithdrawals(curAccountId),
+          deletedHistoryIdsRef.current
+        );
+
+        if (isFirstHydration) {
+          didHydrateFinancialUidRef.current = authUid;
+          setCloudFinancialHydratedForUid(authUid);
+          lastCloudFinancialSigRef.current = remoteSig;
+          if (remoteSig !== localSig) {
+            saveDepositHistory(curAccountId, remoteDeps);
+            saveLocalWithdrawals(curAccountId, remoteWds);
+            saveDeletedHistoryIds(curAccountId, remoteDel);
+            setDepositHistory(remoteDeps);
+            setDeletedHistoryIds(remoteDel);
+            setPaymentsListTick((n) => n + 1);
+          }
+          return;
+        }
+
+        if (remoteSig !== localSig) {
+          lastCloudFinancialSigRef.current = remoteSig;
+          saveDepositHistory(curAccountId, remoteDeps);
+          saveLocalWithdrawals(curAccountId, remoteWds);
+          saveDeletedHistoryIds(curAccountId, remoteDel);
+          setDepositHistory(remoteDeps);
+          setDeletedHistoryIds(remoteDel);
+          setPaymentsListTick((n) => n + 1);
+        }
+      },
+      (err) => {
+        console.error('Cloud financial state listener warning:', err);
+      },
+      () => {
+        setCloudFinancialHydratedForUid(null);
+      }
+    );
+
+    return () => {
+      unsubFinancial();
+    };
+  }, [authUid, buildFinancialSyncSig]);
+
+  useEffect(() => {
+    if (!authUid || !auth.currentUser?.emailVerified) return;
+    if (cloudFinancialHydratedForUid !== authUid) return;
+
+    const localWds = loadLocalWithdrawals(activeAccountId);
+    const sig = buildFinancialSyncSig(depositHistory, localWds, deletedHistoryIds);
+    if (!sig || sig === lastCloudFinancialSigRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      const latestWds = loadLocalWithdrawals(activeAccountIdRef.current);
+      const latestSig = buildFinancialSyncSig(
+        depositHistoryRef.current,
+        latestWds,
+        deletedHistoryIdsRef.current
+      );
+      if (!latestSig || latestSig === lastCloudFinancialSigRef.current) return;
+      lastCloudFinancialSigRef.current = latestSig;
+      void saveMyCloudFinancialState({
+        accountUid: activeAccountIdRef.current,
+        deposits: depositHistoryRef.current,
+        withdrawals: latestWds,
+        deletedIds: deletedHistoryIdsRef.current,
+      })
+        .then((saved) => {
+          if (!saved) {
+            setCloudFinancialHydratedForUid(null);
+          }
+        })
+        .catch(() => {
+          if (lastCloudFinancialSigRef.current === latestSig) {
+            lastCloudFinancialSigRef.current = '';
+          }
+        });
+    }, 600);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    authUid,
+    activeAccountId,
+    cloudFinancialHydratedForUid,
+    depositHistory,
+    deletedHistoryIds,
+    paymentsListTick,
+    buildFinancialSyncSig,
+  ]);
+
 
   // Independent per-pair organic Quotex tick engine (timeframe-calibrated movement; 1m preserved identically)
   useEffect(() => {
@@ -4363,6 +4908,7 @@ function AppWorkspace() {
           hiddenAtMsRef.current = getOfficialUtcNow();
         }
       } else if (document.visibilityState === 'visible') {
+        void syncServerUtcClock(2);
         reconcileAfterBackground();
       }
     };
@@ -4375,6 +4921,7 @@ function AppWorkspace() {
 
     const onFocusOrPageShow = () => {
       if (document.visibilityState === 'visible') {
+        void syncServerUtcClock(2);
         reconcileAfterBackground();
       }
     };
@@ -4391,6 +4938,71 @@ function AppWorkspace() {
       window.removeEventListener('pageshow', onFocusOrPageShow);
     };
   }, [timeframe]);
+
+  // Lock chart & price engine to authoritative server UTC time on boot and periodically
+  useEffect(() => {
+    const snapChartToServerClock = (serverNowMs: number) => {
+      const tf = timeframeRef.current;
+      const stepMs = TIMEFRAME_MS[tf] ?? 60_000;
+      const expectedOpen = Math.floor(serverNowMs / stepMs) * stepMs;
+      setUtcNowMs(serverNowMs);
+      lastVisibleTickMsRef.current = serverNowMs;
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        hiddenAtMsRef.current = null;
+      }
+
+      const curPair = activePairRef.current;
+      setCandlesMap((prev) => {
+        const next: Record<string, Candle[]> = {};
+        const pids = Object.keys(prev);
+        if (!pids.includes(curPair.id)) pids.push(curPair.id);
+        for (const pid of pids) {
+          const pairObj = ASSET_PAIRS.find((x) => x.id === pid);
+          if (!pairObj) {
+            if (prev[pid]) next[pid] = prev[pid];
+            continue;
+          }
+          next[pid] = getDeterministicCandlesAtTime(pairObj, tf, serverNowMs, 4320);
+          const snap = getDeterministicLiveSnapshot(pairObj, tf, serverNowMs);
+          const sim = getOrInitPairSim(pairObj, snap.displayPrice, expectedOpen, snap.candle.open);
+          sim.targetPrice = snap.livePrice;
+          sim.displayPrice = snap.displayPrice;
+          sim.currentCandleOpenPrice = snap.candle.open;
+          sim.prevClosedCandleTime = snap.prevClosedCandle.time;
+          sim.prevClosedTargetPrice = snap.prevClosedCandle.close;
+          sim.lastCandleOpenMs = expectedOpen;
+          sim.ticksInCandle = 0;
+          if (pid === curPair.id) {
+            liveTargetPriceRef.current = snap.livePrice;
+            setDisplayPrice(snap.displayPrice);
+          }
+        }
+        return next;
+      });
+      setCandleSignalsMap({
+        [curPair.id]: getDeterministicVipSignals(
+          curPair,
+          tf,
+          serverNowMs,
+          vipIndicatorConfigRef.current
+        ),
+      });
+    };
+
+    const unsubClock = onServerClockSync((serverNowMs) => {
+      snapChartToServerClock(serverNowMs);
+    });
+
+    void syncServerUtcClock(3);
+    const resyncInterval = window.setInterval(() => {
+      void syncServerUtcClock(2);
+    }, 5 * 60 * 1000);
+
+    return () => {
+      unsubClock();
+      window.clearInterval(resyncInterval);
+    };
+  }, []);
 
   const computeClockExpiryMs = (nowMs: number, durationSec: number) => {
     const curMinOpen = Math.floor(nowMs / 60_000) * 60_000;
@@ -5719,7 +6331,7 @@ function AppWorkspace() {
       setPaymentsListTick((n) => n + 1);
       setActiveSidebarSection('payments');
     }
-    else if (tab === 'trades') setModal({ type: 'mobileOrders' });
+    else if (tab === 'trades') setActiveSidebarSection('trades');
   };
 
   const handleOpenAllFinancialHistoryWithReload = useCallback(() => {
@@ -5744,6 +6356,7 @@ function AppWorkspace() {
     activeSidebarSection === 'analytics' ||
     activeSidebarSection === 'withdrawal' ||
     activeSidebarSection === 'payments' ||
+    activeSidebarSection === 'trades' ||
     activeSidebarSection === 'vipIndicators' ||
     activeSidebarSection === 'vipMembers' ||
     activeSidebarSection === 'vipAccess';
@@ -6083,6 +6696,7 @@ function AppWorkspace() {
                   profile={accountProfile}
                   cloudRequests={myCloudWithdrawals}
                   depositHistory={depositHistory}
+                  deletedIds={deletedHistoryIds}
                   historyVersion={paymentsListTick}
                   onSubmitCloudWithdrawal={handleSubmitCloudWithdrawal}
                   onWithdraw={(amt) => {
@@ -6151,6 +6765,33 @@ function AppWorkspace() {
                       setLiveBalance((b) => Math.max(0, Number((b + tx.amount).toFixed(2))));
                     }
                     setPaymentsListTick((n) => n + 1);
+                  }}
+                />
+              )}
+
+              {activeSidebarSection === 'trades' && (
+                <TradesPage
+                  accountCurrency={accountCurrency}
+                  currencySymbol={currencyCfg.symbol}
+                  liveBalance={liveBalance}
+                  activeAccountMode={accountMode}
+                  locationCountry={accountProfile.country || 'Bangladesh'}
+                  trades={trades}
+                  allPairs={allPairsWithPayouts}
+                  onNavigateTab={handleSubNavTab}
+                  onOpenExchangeCurrency={() => setModal({ type: 'exchangeCurrency' })}
+                  onOpenPairChart={(pairId) => {
+                    const found = allPairsWithPayouts.find((p) => p.id === pairId);
+                    if (found) {
+                      ensurePairCandles(found, timeframe);
+                      setActivePairId(found.id);
+                    }
+                    setActiveSidebarSection('trade');
+                  }}
+                  onCancelPendingOrder={(orderId) => {
+                    setTrades((prev) =>
+                      prev.filter((t) => !(t.id === orderId && t.status === 'pending'))
+                    );
                   }}
                 />
               )}
@@ -6468,6 +7109,16 @@ function AppWorkspace() {
                         saveDepositHistory(activeAccountId, next);
                         return next;
                       });
+                      if (
+                        deletedHistoryIdsRef.current.includes(`dep:${newId}`) ||
+                        deletedHistoryIdsRef.current.includes(newId)
+                      ) {
+                        const nextDel = deletedHistoryIdsRef.current.filter(
+                          (x) => x !== `dep:${newId}` && x !== newId
+                        );
+                        saveDeletedHistoryIds(activeAccountId, nextDel);
+                        setDeletedHistoryIds(nextDel);
+                      }
                       setPaymentsListTick((n) => n + 1);
                       return {
                         ok: true,
@@ -6516,6 +7167,16 @@ function AppWorkspace() {
                         Number(b.id) - Number(a.id)
                     );
                     saveLocalWithdrawals(activeAccountId, nextWds);
+                    if (
+                      deletedHistoryIdsRef.current.includes(`wd:${newId}`) ||
+                      deletedHistoryIdsRef.current.includes(newId)
+                    ) {
+                      const nextDel = deletedHistoryIdsRef.current.filter(
+                        (x) => x !== `wd:${newId}` && x !== newId
+                      );
+                      saveDeletedHistoryIds(activeAccountId, nextDel);
+                      setDeletedHistoryIds(nextDel);
+                    }
                     setPaymentsListTick((n) => n + 1);
                     return {
                       ok: true,
@@ -6668,35 +7329,136 @@ function AppWorkspace() {
                     const nowEditMs = Date.now();
                     const updatedAtMs =
                       parseTransactionTimestamp(input.dateStr, input.timeStr, input.id) || nowEditMs;
-                    if (input.type === 'deposit') {
+                    const origType = input.originalType || input.type;
+                    const nextType = input.type;
+                    const isTypeChanged = origType !== nextType;
+                    const oldPrefix = origType === 'deposit' ? 'dep' : 'wd';
+                    const newPrefix = nextType === 'deposit' ? 'dep' : 'wd';
+
+                    // Update tombstone list so deleted/converted/renamed source records never resurrect
+                    const nextDelSet = new Set<string>(deletedHistoryIdsRef.current);
+                    nextDelSet.delete(`${newPrefix}:${input.id}`);
+                    nextDelSet.delete(input.id);
+                    if (isTypeChanged || input.originalId !== input.id) {
+                      nextDelSet.add(`${oldPrefix}:${input.originalId}`);
+                    }
+                    const nextDelList = Array.from(nextDelSet).slice(-300);
+                    saveDeletedHistoryIds(activeAccountId, nextDelList);
+                    setDeletedHistoryIds(nextDelList);
+
+                    if (origType === 'deposit' && nextType === 'deposit') {
                       setDepositHistory((prev) => {
-                        const next = prev
-                          .map((item) =>
-                            item.id === input.originalId
-                              ? {
-                                  ...item,
-                                  id: input.id,
-                                  method: input.method,
-                                  amount: input.amount,
-                                  dateStr: input.dateStr,
-                                  timeStr: input.timeStr,
-                                  status: input.status,
-                                  createdAtMs: updatedAtMs,
-                                  isLocalAdminEdit: true,
-                                  editedAtMs: nowEditMs,
-                                }
-                              : item
-                          )
-                          .sort(
-                            (a, b) => b.createdAtMs - a.createdAtMs || Number(b.id) - Number(a.id)
-                          );
+                        const existing = prev.find((item) => item.id === input.originalId);
+                        const updatedDep: FinancialTransactionRecord = {
+                          ...(existing || {
+                            id: input.id,
+                            type: 'deposit' as const,
+                            status: input.status,
+                            method: input.method,
+                            amount: input.amount,
+                            createdAtMs: updatedAtMs,
+                            dateStr: input.dateStr,
+                            timeStr: input.timeStr,
+                            source: 'admin' as const,
+                          }),
+                          id: input.id,
+                          type: 'deposit',
+                          method: input.method,
+                          amount: input.amount,
+                          dateStr: input.dateStr,
+                          timeStr: input.timeStr,
+                          status: input.status,
+                          createdAtMs: updatedAtMs,
+                          isLocalAdminEdit: true,
+                          editedAtMs: nowEditMs,
+                        };
+                        const filtered = prev.filter(
+                          (item) => item.id !== input.originalId && item.id !== input.id
+                        );
+                        const next = [updatedDep, ...filtered].sort(
+                          (a, b) => b.createdAtMs - a.createdAtMs || Number(b.id) - Number(a.id)
+                        );
                         saveDepositHistory(activeAccountId, next);
                         return next;
                       });
-                    } else {
+                    } else if (origType === 'withdrawal' && nextType === 'deposit') {
+                      // Payout -> Deposit conversion
                       const localWds = loadLocalWithdrawals(activeAccountId);
-                      const exists = localWds.some((w) => w.id === input.originalId);
-                      const updatedEntry = {
+                      const prevWd = localWds.find((w) => w.id === input.originalId);
+                      const nextWds = localWds.filter((w) => w.id !== input.originalId);
+                      saveLocalWithdrawals(activeAccountId, nextWds);
+                      if (isSuperAdmin) {
+                        void superAdminDeleteWithdrawalRequest(input.originalId).catch(() => {
+                          // Tombstone already guarantees permanent removal
+                        });
+                      }
+                      const convertedDeposit: FinancialTransactionRecord = {
+                        id: input.id,
+                        type: 'deposit',
+                        method: input.method,
+                        amount: input.amount,
+                        dateStr: input.dateStr,
+                        timeStr: input.timeStr,
+                        status: input.status,
+                        createdAtMs: updatedAtMs,
+                        balanceApplied: Boolean(prevWd?.balanceApplied),
+                        refunded: Boolean(prevWd?.refunded),
+                        source: 'admin',
+                        isLocalAdminEdit: true,
+                        editedAtMs: nowEditMs,
+                      };
+                      setDepositHistory((prev) => {
+                        const filtered = prev.filter(
+                          (item) => item.id !== input.originalId && item.id !== input.id
+                        );
+                        const next = [convertedDeposit, ...filtered].sort(
+                          (a, b) => b.createdAtMs - a.createdAtMs || Number(b.id) - Number(a.id)
+                        );
+                        saveDepositHistory(activeAccountId, next);
+                        return next;
+                      });
+                    } else if (origType === 'deposit' && nextType === 'withdrawal') {
+                      // Deposit -> Payout conversion
+                      const prevDep = depositHistoryRef.current.find(
+                        (item) => item.id === input.originalId
+                      );
+                      setDepositHistory((prev) => {
+                        const next = prev.filter((item) => item.id !== input.originalId);
+                        saveDepositHistory(activeAccountId, next);
+                        return next;
+                      });
+                      const localWds = loadLocalWithdrawals(activeAccountId);
+                      const convertedWd: RawWithdrawalStorageItem = {
+                        id: input.id,
+                        method: input.method,
+                        amount: input.amount,
+                        dateStr: input.dateStr,
+                        timeStr: input.timeStr,
+                        status: input.status,
+                        createdAtMs: updatedAtMs,
+                        receiveType: input.receiveType,
+                        accountDetails: input.accountDetails,
+                        balanceApplied: Boolean(prevDep?.balanceApplied),
+                        refunded: Boolean(prevDep?.refunded),
+                        source: 'admin',
+                        isLocalAdminEdit: true,
+                        editedAtMs: nowEditMs,
+                      };
+                      const nextWds = [
+                        convertedWd,
+                        ...localWds.filter((w) => w.id !== input.originalId && w.id !== input.id),
+                      ].sort(
+                        (a, b) =>
+                          (b.createdAtMs || 0) - (a.createdAtMs || 0) ||
+                          Number(b.id) - Number(a.id)
+                      );
+                      saveLocalWithdrawals(activeAccountId, nextWds);
+                    } else {
+                      // Withdrawal -> Withdrawal edit
+                      const localWds = loadLocalWithdrawals(activeAccountId);
+                      const existing = localWds.find((w) => w.id === input.originalId);
+                      const updatedEntry: RawWithdrawalStorageItem = {
+                        ...(existing || {}),
                         id: input.id,
                         method: input.method,
                         amount: input.amount,
@@ -6709,13 +7471,10 @@ function AppWorkspace() {
                         isLocalAdminEdit: true,
                         editedAtMs: nowEditMs,
                       };
-                      const nextWds = (
-                        exists
-                          ? localWds.map((w) =>
-                              w.id === input.originalId ? { ...w, ...updatedEntry } : w
-                            )
-                          : [updatedEntry, ...localWds]
-                      ).sort(
+                      const nextWds = [
+                        updatedEntry,
+                        ...localWds.filter((w) => w.id !== input.originalId && w.id !== input.id),
+                      ].sort(
                         (a, b) =>
                           (b.createdAtMs || 0) - (a.createdAtMs || 0) ||
                           Number(b.id) - Number(a.id)
@@ -6725,7 +7484,9 @@ function AppWorkspace() {
                     setPaymentsListTick((n) => n + 1);
                     return {
                       ok: true,
-                      message: `Transaction #${input.id} updated and synced live.`,
+                      message: isTypeChanged
+                        ? `Transaction #${input.id} converted to ${nextType === 'deposit' ? 'Deposit' : 'Payout'} and saved permanently.`
+                        : `Transaction #${input.id} updated and synced live.`,
                     };
                   }}
                   onDeleteOwnTransaction={(tx) => {
@@ -6735,6 +7496,13 @@ function AppWorkspace() {
                         message: 'Only Admin accounts can delete own transactions.',
                       };
                     }
+                    const prefix = tx.type === 'deposit' ? 'dep' : 'wd';
+                    const nextDelSet = new Set<string>(deletedHistoryIdsRef.current);
+                    nextDelSet.add(`${prefix}:${tx.id}`);
+                    const nextDelList = Array.from(nextDelSet).slice(-300);
+                    saveDeletedHistoryIds(activeAccountId, nextDelList);
+                    setDeletedHistoryIds(nextDelList);
+
                     if (tx.type === 'deposit') {
                       setDepositHistory((prev) => {
                         const next = prev.filter((item) => item.id !== tx.id);
@@ -6745,11 +7513,16 @@ function AppWorkspace() {
                       const localWds = loadLocalWithdrawals(activeAccountId);
                       const nextWds = localWds.filter((w) => w.id !== tx.id);
                       saveLocalWithdrawals(activeAccountId, nextWds);
+                      if (isSuperAdmin) {
+                        void superAdminDeleteWithdrawalRequest(tx.id).catch(() => {
+                          // Tombstone already guarantees permanent removal
+                        });
+                      }
                     }
                     setPaymentsListTick((n) => n + 1);
                     return {
                       ok: true,
-                      message: `Transaction #${tx.id} removed from live history.`,
+                      message: `Transaction #${tx.id} permanently deleted from Payments & Withdrawal history.`,
                     };
                   }}
                   onRevokeDemoLicense={(revokedKey) => {

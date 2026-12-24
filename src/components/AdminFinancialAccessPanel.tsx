@@ -52,6 +52,7 @@ export interface AdminCreateOwnTransactionInput {
 
 export interface AdminEditOwnTransactionInput {
   originalId: string;
+  originalType?: FinancialTransactionType;
   type: FinancialTransactionType;
   id: string;
   method: string;

@@ -17,7 +17,8 @@ export type SidebarSection =
   | 'vipMembers'
   | 'vipAccess'
   | 'withdrawal'
-  | 'payments';
+  | 'payments'
+  | 'trades';
 
 interface LeftSidebarProps {
   collapsed: boolean;

@@ -52,6 +52,44 @@ export function getWithdrawalStorageKey(accountId: string): string {
   return `qx_withdrawal_requests_v1_${clean}`;
 }
 
+export function getDeletedHistoryStorageKey(accountId: string): string {
+  const clean = accountId.replace(/[^a-zA-Z0-9_-]/g, '') || 'default';
+  return `qx_deleted_financial_ids_v1_${clean}`;
+}
+
+export function loadDeletedHistoryIds(accountId: string): string[] {
+  try {
+    const raw = localStorage.getItem(getDeletedHistoryStorageKey(accountId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(
+        parsed
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim().slice(0, 64))
+      )
+    ).slice(0, 300);
+  } catch {
+    return [];
+  }
+}
+
+export function saveDeletedHistoryIds(accountId: string, ids: Iterable<string>): void {
+  try {
+    const list = Array.from(
+      new Set(
+        Array.from(ids)
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim().slice(0, 64))
+      )
+    ).slice(-300);
+    localStorage.setItem(getDeletedHistoryStorageKey(accountId), JSON.stringify(list));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
 export function formatDateParts(date: Date = new Date()): {
   dateStr: string;
   timeStr: string;
@@ -199,16 +237,28 @@ export function saveLocalWithdrawals(
   }
 }
 
+export function isTransactionTombstoned(
+  deletedSet: Set<string>,
+  type: FinancialTransactionType,
+  id: string
+): boolean {
+  const prefix = type === 'deposit' ? 'dep' : 'wd';
+  return deletedSet.has(`${prefix}:${id}`) || deletedSet.has(id);
+}
+
 export function mergeFinancialHistory(params: {
   deposits: FinancialTransactionRecord[];
   localWithdrawals: RawWithdrawalStorageItem[];
   cloudWithdrawals?: CloudWithdrawalRequest[];
+  deletedIds?: Iterable<string>;
 }): FinancialTransactionRecord[] {
-  const { deposits, localWithdrawals, cloudWithdrawals } = params;
+  const { deposits, localWithdrawals, cloudWithdrawals, deletedIds } = params;
+  const deletedSet = new Set<string>(deletedIds ? Array.from(deletedIds) : []);
   const map = new Map<string, FinancialTransactionRecord>();
 
   for (const dep of deposits) {
     if (!dep?.id) continue;
+    if (isTransactionTombstoned(deletedSet, 'deposit', dep.id)) continue;
     const createdAtMs =
       typeof dep.createdAtMs === 'number' && Number.isFinite(dep.createdAtMs) && dep.createdAtMs > 0
         ? dep.createdAtMs
@@ -222,6 +272,7 @@ export function mergeFinancialHistory(params: {
 
   for (const lw of localWithdrawals) {
     if (!lw?.id) continue;
+    if (isTransactionTombstoned(deletedSet, 'withdrawal', lw.id)) continue;
     const createdAtMs =
       typeof lw.createdAtMs === 'number' && Number.isFinite(lw.createdAtMs) && lw.createdAtMs > 0
         ? lw.createdAtMs
@@ -249,6 +300,7 @@ export function mergeFinancialHistory(params: {
   if (cloudWithdrawals && cloudWithdrawals.length > 0) {
     for (const cw of cloudWithdrawals) {
       if (!cw?.requestId) continue;
+      if (isTransactionTombstoned(deletedSet, 'withdrawal', cw.requestId)) continue;
       const existingLocal = map.get(`wd:${cw.requestId}`);
       // Preserve explicit Super Admin local edits only if cloud does not have a newer edit
       const cloudEditMs = Math.max(cw.reviewedAtMs || 0, cw.updatedAtMs || 0);

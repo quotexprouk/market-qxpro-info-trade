@@ -272,6 +272,28 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '64kb' }));
 
+  // Authoritative UTC clock endpoint for exact global candlestick & price synchronization
+  app.get('/api/time', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({
+      serverUtcMs: Date.now(),
+    });
+  });
+
+  // Real client IP endpoint for trade history table
+  app.get('/api/client-ip', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const forwarded = req.headers['x-forwarded-for'];
+    const rawIp =
+      typeof forwarded === 'string'
+        ? forwarded.split(',')[0].trim()
+        : Array.isArray(forwarded) && forwarded.length > 0
+        ? String(forwarded[0]).split(',')[0].trim()
+        : req.ip || req.socket.remoteAddress || '';
+    const cleanIp = rawIp.replace(/^::ffff:/, '').slice(0, 64);
+    res.json({ ip: cleanIp || '' });
+  });
+
   // Public non-secret display config for the Complete Payment screen
   app.get('/api/binance/config', (_req: Request, res: Response) => {
     const cfg = getBinanceConfig();

@@ -690,6 +690,122 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserChartState": {
+      "title": "UserChartState",
+      "description": "Private cross-device synced chart workspace state including timeframe, chart style, drawings, and indicators.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "timeframe": {
+          "type": "string",
+          "description": "Selected chart timeframe key.",
+          "enum": ["5s", "10s", "15s", "30s", "1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"]
+        },
+        "chartStyle": {
+          "type": "string",
+          "description": "Selected chart visual style.",
+          "enum": ["candles", "hollow", "bars", "area", "heiken"]
+        },
+        "drawings": {
+          "type": "array",
+          "description": "Bounded native list of ChartDrawing objects (max 150)."
+        },
+        "drawingsCount": {
+          "type": "integer",
+          "description": "Exact item count matching drawings.length."
+        },
+        "indicators": {
+          "type": "array",
+          "description": "Bounded native list of ChartIndicator objects (max 50)."
+        },
+        "indicatorsCount": {
+          "type": "integer",
+          "description": "Exact item count matching indicators.length."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last chart state save."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "timeframe",
+        "chartStyle",
+        "drawings",
+        "drawingsCount",
+        "indicators",
+        "indicatorsCount",
+        "updatedAt"
+      ]
+    },
+    "UserFinancialState": {
+      "title": "UserFinancialState",
+      "description": "Private cross-device synced account financial history (deposits, withdrawals, converted types, and deleted tombstones).",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountUid": {
+          "type": "string",
+          "description": "Trading account UID.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deposits": {
+          "type": "array",
+          "description": "Bounded native list of deposit history records (max 200)."
+        },
+        "depositsCount": {
+          "type": "integer",
+          "description": "Exact item count matching deposits.length."
+        },
+        "withdrawals": {
+          "type": "array",
+          "description": "Bounded native list of withdrawal history records (max 200)."
+        },
+        "withdrawalsCount": {
+          "type": "integer",
+          "description": "Exact item count matching withdrawals.length."
+        },
+        "deletedIds": {
+          "type": "array",
+          "description": "Bounded native list of deleted/converted transaction tombstones (max 300)."
+        },
+        "deletedCount": {
+          "type": "integer",
+          "description": "Exact item count matching deletedIds.length."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last financial state update."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "accountUid",
+        "deposits",
+        "depositsCount",
+        "withdrawals",
+        "withdrawalsCount",
+        "deletedIds",
+        "deletedCount",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -740,6 +856,18 @@
         "$ref": "#/entities/DepositRequest"
       },
       "description": "Cross-device deposit orders tracked during automated Binance Pay verification."
+    },
+    "/userChartStates/{ownerUid}": {
+      "schema": {
+        "$ref": "#/entities/UserChartState"
+      },
+      "description": "Private per-user cross-device chart state (timeframe, chartStyle, drawings, indicators)."
+    },
+    "/userFinancialStates/{ownerUid}": {
+      "schema": {
+        "$ref": "#/entities/UserFinancialState"
+      },
+      "description": "Private per-user cross-device financial history (deposits, withdrawals, edits, and deletions)."
     }
   }
 }

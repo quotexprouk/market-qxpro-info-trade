@@ -54,9 +54,9 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
 
   return (
     <div className="flex-1 w-full h-full overflow-y-auto dark-scroll bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] text-white">
-      <div className="w-full max-w-none mx-auto px-[14px] sm:px-[20px] lg:px-[18px] xl:px-[22px] pt-[12px] sm:pt-[14px] lg:pt-[10px] xl:pt-[14px] pb-[28px] flex flex-col min-h-full">
+      <div className="m-[10px] p-[10px] bg-[#212634] rounded-[4px] flex flex-col min-h-[calc(100%-20px)]">
         {/* Top Sub-Navigation Header */}
-        <div className="mb-[18px] lg:mb-[22px] min-h-[46px] shrink-0">
+        <div className="mb-[20px] min-h-[46px] shrink-0">
           <SubNavHeader
             activeTab="payments"
             accountCurrency={accountCurrency}
@@ -69,7 +69,7 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
         </div>
 
         {/* Right-Aligned Pagination Controls */}
-        <div className="flex items-center justify-end gap-[10px] mb-[18px] shrink-0 select-none">
+        <div className="flex items-center justify-end gap-[10px] px-[14px] sm:px-[22px] lg:px-[28px] mb-[18px] shrink-0 select-none">
           <button
             type="button"
             disabled={!canPrev}
@@ -116,10 +116,10 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
         </div>
 
         {/* Full-Width Financial History Table */}
-        <div className="w-full overflow-x-auto dark-scroll">
-          <div className="min-w-[780px] w-full">
+        <div className="w-full overflow-x-auto dark-scroll pb-[16px]">
+          <div className="min-w-[820px] w-full">
             {/* Table Header */}
-            <div className="grid grid-cols-[minmax(130px,1.05fr)_minmax(175px,1.25fr)_minmax(220px,1.35fr)_minmax(120px,0.95fr)_minmax(150px,1.55fr)_minmax(115px,0.85fr)] items-center pb-[14px] border-b border-[#2C3346] text-[12px] font-normal text-[#848CA6]">
+            <div className="grid grid-cols-[minmax(125px,1fr)_minmax(160px,1.2fr)_minmax(240px,1.8fr)_minmax(125px,1fr)_minmax(145px,1.45fr)_minmax(120px,0.9fr)] items-center px-[14px] sm:px-[22px] lg:px-[28px] pb-[14px] border-b border-white/[0.06] text-[12px] font-normal text-[#848CA6]">
               <span className="text-left">Transaction ID</span>
               <span className="text-left">Date and time</span>
               <span className="text-left">Status</span>
@@ -130,14 +130,16 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
 
             {/* Table Rows */}
             {pageItems.length === 0 ? (
-              <div className="min-h-[160px] flex items-center justify-center text-[13px] font-normal text-[#7F88A3] border-b border-[#2C3346]">
+              <div className="min-h-[160px] flex items-center justify-center px-[14px] sm:px-[22px] lg:px-[28px] text-[13px] font-normal text-[#7F88A3] border-b border-white/[0.06]">
                 No financial transactions yet.
               </div>
             ) : (
               <div>
                 {pageItems.map((tx) => {
                   const isDeposit = tx.type === 'deposit';
-                  const isPendingWithdrawal = !isDeposit && tx.status === 'pending';
+                  const isPending = tx.status === 'pending';
+                  const isPendingDeposit = isDeposit && isPending;
+                  const isPendingWithdrawal = !isDeposit && isPending;
                   const isCanceledWithdrawal =
                     !isDeposit && tx.status === 'failed' && Boolean(tx.canceledByUser);
                   const formattedAmount = tx.amount.toLocaleString('en-US', {
@@ -149,12 +151,12 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
                     <div
                       key={`${tx.type}-${tx.id}`}
                       className={`${
-                        isPendingWithdrawal ? 'py-[14px] items-start' : 'h-[54px] items-center'
-                      } grid grid-cols-[minmax(130px,1.05fr)_minmax(175px,1.25fr)_minmax(220px,1.35fr)_minmax(120px,0.95fr)_minmax(150px,1.55fr)_minmax(115px,0.85fr)] border-b border-[#2C3346] hover:bg-[#232838]/65 transition-colors text-[13px] font-normal`}
+                        isPending ? 'py-[16px] items-start' : 'min-h-[54px] py-[14px] items-center'
+                      } grid grid-cols-[minmax(125px,1fr)_minmax(160px,1.2fr)_minmax(240px,1.8fr)_minmax(125px,1fr)_minmax(145px,1.45fr)_minmax(120px,0.9fr)] px-[14px] sm:px-[22px] lg:px-[28px] border-b border-white/[0.06] hover:bg-[#272D3D]/60 transition-colors text-[13px] font-normal`}
                     >
                       <span
                         className={`font-normal text-[#DCE1EE] tabular-nums truncate pr-2 ${
-                          isPendingWithdrawal ? 'pt-[4px]' : ''
+                          isPending ? 'pt-[2px]' : ''
                         }`}
                       >
                         {tx.id}
@@ -162,13 +164,13 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
 
                       <span
                         className={`font-normal text-[#DCE1EE] tabular-nums truncate pr-2 ${
-                          isPendingWithdrawal ? 'pt-[4px]' : ''
+                          isPending ? 'pt-[2px]' : ''
                         }`}
                       >
                         {formatPaymentsDateTime(tx)}
                       </span>
 
-                      <span className="flex flex-col items-start gap-[8px] min-w-0 pr-3">
+                      <span className="flex flex-col items-start gap-[10px] min-w-0 pr-4">
                         <span className="flex items-center gap-[8px] flex-wrap">
                           {tx.status === 'succeeded' ? (
                             <>
@@ -200,7 +202,7 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
                                 <Clock className="w-[10.5px] h-[10.5px] stroke-[2.4]" />
                               </span>
                               <span className="font-normal text-[#DCE1EE]">
-                                Waiting confirmation
+                                {isPendingDeposit ? 'Processing' : 'Waiting confirmation'}
                               </span>
                               {isPendingWithdrawal && onCancelPendingWithdrawal && (
                                 <button
@@ -215,6 +217,16 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
                           )}
                         </span>
 
+                        {isPendingDeposit && (
+                          <div className="w-full max-w-[270px] px-[12px] py-[10px] rounded-[7px] bg-[#2C313E] text-[12px] leading-[1.45] text-[#DCE1EE]">
+                            Even if the payment is shown as successful in your bank or payment
+                            provider&apos;s transaction history, this does not necessarily mean the
+                            funds have reached us yet. Your bank or payment provider may still be
+                            processing the transfer to our account. This process can take up to 48
+                            hours.
+                          </div>
+                        )}
+
                         {isPendingWithdrawal && (
                           <div className="w-full max-w-[270px] px-[12px] py-[10px] rounded-[7px] bg-[#2C313E] text-[12px] leading-[1.45] text-[#DCE1EE]">
                             The withdrawal is currently being processed on the side of the
@@ -226,7 +238,7 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
 
                       <span
                         className={`font-normal text-[#DCE1EE] truncate pr-2 ${
-                          isPendingWithdrawal ? 'pt-[4px]' : ''
+                          isPending ? 'pt-[2px]' : ''
                         }`}
                       >
                         {isDeposit ? 'Deposit' : 'Payout'}
@@ -234,15 +246,15 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
 
                       <span
                         className={`font-normal text-[#DCE1EE] truncate pr-2 ${
-                          isPendingWithdrawal ? 'pt-[4px]' : ''
+                          isPending ? 'pt-[2px]' : ''
                         }`}
                       >
                         {tx.method}
                       </span>
 
                       <span
-                        className={`text-right font-medium tabular-nums ${
-                          isPendingWithdrawal ? 'pt-[4px]' : ''
+                        className={`text-right font-medium tabular-nums whitespace-nowrap ${
+                          isPending ? 'pt-[2px]' : ''
                         } ${isDeposit ? 'text-[#0FAF59]' : 'text-[#FF6251]'}`}
                       >
                         {isDeposit ? '+' : '-'}

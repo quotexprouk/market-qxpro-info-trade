@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Camera,
   Check,
   ChevronDown,
@@ -18,6 +19,11 @@ import {
 import { CurrencyCode } from '../types/trading';
 import { getCurrencyConfig } from '../data/currencies';
 import { TIMEZONE_OPTIONS, useSettings } from '../context/SettingsContext';
+import {
+  IdentityVerificationModal,
+  VerificationStepPopover,
+  VerifyAccountIntroModal,
+} from './AccountVerificationGuide';
 
 export type WorkspaceSubTab =
   | 'withdrawal'
@@ -218,25 +224,46 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     setDraft(profile);
   }, [profile]);
   const [savedToast, setSavedToast] = useState(false);
+  const [step2Hint, setStep2Hint] = useState<string | null>(null);
   const [docExpanded, setDocExpanded] = useState(true);
   const [changingPass, setChangingPass] = useState(false);
   const [passMsg, setPassMsg] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
+  const isIdentitySaved = Boolean(
+    profile.firstName.trim() &&
+      profile.lastName.trim() &&
+      profile.dob.trim() &&
+      profile.address.trim()
+  );
+  const isDraftIdentityComplete = Boolean(
+    draft.firstName.trim() &&
+      draft.lastName.trim() &&
+      draft.dob.trim() &&
+      draft.address.trim()
+  );
+
+  // Manual verification intro modal pops up when an unverified user opens My Account
+  const [verifyModalOpen, setVerifyModalOpen] = useState<boolean>(
+    () => !profile.uploadedDocName
+  );
+  const [identityModalOpen, setIdentityModalOpen] = useState(false);
+  const [tutorialStep, setTutorialStep] = useState<1 | 2 | 3 | null>(null);
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (tutorialStep === 2 && !isDraftIdentityComplete) {
+      setStep2Hint('Please fill in First Name, Last Name, Date of birth, and Address.');
+      return;
+    }
+    setStep2Hint(null);
     onSaveProfile(draft);
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 2600);
-  };
-
-  const handleDocUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const updated = { ...draft, uploadedDocName: file.name };
-    setDraft(updated);
-    onSaveProfile(updated);
+    if (tutorialStep === 2 && isDraftIdentityComplete) {
+      setTutorialStep(3);
+    }
   };
 
   const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -294,8 +321,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   };
 
   return (
-    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-6 select-none">
-      <div className="max-w-[1440px] mx-auto">
+    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll select-none">
+      <div className="m-[10px] p-[14px] sm:p-[18px] bg-[#212634] rounded-[4px] min-h-[calc(100%-20px)]">
         <SubNavHeader
           activeTab="account"
           accountCurrency={accountCurrency}
@@ -306,7 +333,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
         />
 
         {/* 4-Column Account Grid (stacked cleanly on mobile matching IMG_0321-0323) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1.05fr_1.05fr_1fr_0.95fr] gap-6 pt-3 md:pt-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1.05fr_1.05fr_1fr_0.95fr] gap-6 pt-3 md:pt-5 relative">
           {/* Column 1: Personal data */}
           <form
             onSubmit={handleSave}
@@ -315,7 +342,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             <h3 className="text-[19px] md:text-[14px] font-bold text-white">Personal data:</h3>
 
             {/* Avatar + Upload Profile Picture + Email + ID + Status */}
-            <div className="flex items-center gap-4 md:gap-3.5 pb-1">
+            <div
+              className={`flex items-center gap-4 md:gap-3.5 pb-1 relative ${
+                tutorialStep === 1
+                  ? 'z-[95] bg-[#212634] rounded-[8px] p-3 -m-3 mb-0 ring-1 ring-white/15 shadow-[0_12px_36px_rgba(0,0,0,0.45)]'
+                  : ''
+              }`}
+            >
               <input
                 ref={avatarInputRef}
                 type="file"
@@ -364,10 +397,18 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                       <span>Verified</span>
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-[3px] md:py-[2px] rounded-[3px] bg-[#E64D3D] text-white text-[11px] md:text-[10px] font-bold leading-none">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTutorialStep(null);
+                        setVerifyModalOpen(true);
+                      }}
+                      title="Start manual verification"
+                      className="inline-flex items-center gap-1 px-1.5 py-[3px] md:py-[2px] rounded-[3px] bg-[#E64D3D] hover:bg-[#F25C4D] text-white text-[11px] md:text-[10px] font-bold leading-none cursor-pointer transition-colors"
+                    >
                       <X className="w-2.5 h-2.5 stroke-[3]" />
                       <span>Not verified</span>
-                    </span>
+                    </button>
                   )}
                   <button
                     type="button"
@@ -390,181 +431,281 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   <div className="text-[11px] md:text-[10.5px] text-[#EC5543] mt-1">{avatarError}</div>
                 )}
               </div>
+
+              {tutorialStep === 1 && (
+                <VerificationStepPopover
+                  step={1}
+                  title="Check your verification status"
+                  body="Verification confirms your identity and gives you full access."
+                  italicNote="Complete the next steps to get verified."
+                  caret="top"
+                  prevDisabled
+                  onPrev={() => {}}
+                  onNext={() => setTutorialStep(2)}
+                  onClose={() => setTutorialStep(null)}
+                  className="absolute top-[calc(100%+14px)] left-1/2 -translate-x-1/2"
+                />
+              )}
             </div>
 
-            {/* Nickname */}
-            <div className="relative pt-2 md:pt-1.5">
-              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
-                Nickname
-              </span>
-              <input
-                type="text"
-                value={draft.nickname}
-                onChange={(e) => setDraft({ ...draft, nickname: e.target.value })}
-                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] font-medium text-white focus:outline-none focus:border-[#0095FF]"
-              />
-            </div>
-
-            {/* First Name */}
-            <div className="relative pt-2 md:pt-1.5">
-              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
-                First Name
-              </span>
-              <input
-                type="text"
-                value={draft.firstName}
-                onChange={(e) => setDraft({ ...draft, firstName: e.target.value })}
-                placeholder="Enter first name"
-                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
-              />
-            </div>
-
-            {/* Last Name */}
-            <div className="relative pt-2 md:pt-1.5">
-              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
-                Last Name
-              </span>
-              <input
-                type="text"
-                value={draft.lastName}
-                onChange={(e) => setDraft({ ...draft, lastName: e.target.value })}
-                placeholder="Enter last name"
-                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
-              />
-            </div>
-
-            {/* Date of birth */}
-            <div className="relative pt-2 md:pt-1.5">
-              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
-                Date of birth
-              </span>
-              <input
-                type="text"
-                value={draft.dob}
-                onChange={(e) => setDraft({ ...draft, dob: e.target.value })}
-                placeholder="mm/dd/yyyy"
-                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
-              />
-            </div>
-
-            {/* Email + Verified tag */}
-            <div className="relative pt-2 md:pt-1.5">
-              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
-                Email
-              </span>
-              <span className="absolute right-3.5 md:right-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10px] font-bold text-[#0FAF59] leading-none z-10">
-                Verified
-              </span>
-              <input
-                type="email"
-                readOnly
-                value={accountEmail}
-                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-[#B8C0D6] md:text-[#8E96B0] focus:outline-none"
-              />
-            </div>
-
-            {/* Country */}
-            <div className="relative pt-2 md:pt-1.5">
-              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
-                Country
-              </span>
-              <select
-                value={draft.country}
-                onChange={(e) => setDraft({ ...draft, country: e.target.value })}
-                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#1C1F2D] text-[15px] md:text-[13px] text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
-              >
-                <option value="">Select country</option>
-                <option value="Bangladesh">Bangladesh</option>
-                <option value="United States">United States</option>
-                <option value="United Kingdom">United Kingdom</option>
-                <option value="India">India</option>
-                <option value="Brazil">Brazil</option>
-                <option value="Malaysia">Malaysia</option>
-                <option value="Indonesia">Indonesia</option>
-                <option value="United Arab Emirates">United Arab Emirates</option>
-              </select>
-              <ChevronDown className="w-4 h-4 text-[#9BA3BC] absolute right-3.5 top-1/2 translate-y-[-25%] pointer-events-none" />
-            </div>
-
-            {/* Address */}
-            <div className="relative pt-2 md:pt-1.5">
-              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
-                Address
-              </span>
-              <input
-                type="text"
-                value={draft.address}
-                onChange={(e) => setDraft({ ...draft, address: e.target.value })}
-                placeholder="Enter address"
-                className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="mt-1 h-[48px] md:h-[40px] w-full rounded-[6px] md:rounded-[5px] bg-[#0095FF] hover:bg-[#1AA1FF] active:scale-[0.99] transition-all text-white text-[14.5px] md:text-[13px] font-bold cursor-pointer"
+            {/* Spotlight wrapper for Step 2: Personal data form fields + Save */}
+            <div
+              className={`flex flex-col gap-4 md:gap-3.5 relative ${
+                tutorialStep === 2
+                  ? 'z-[95] bg-[#212634] rounded-[8px] p-3 -m-3 mt-0 ring-1 ring-white/15 shadow-[0_12px_36px_rgba(0,0,0,0.45)]'
+                  : ''
+              }`}
             >
-              {savedToast ? '✓ Saved' : 'Save'}
-            </button>
+              {tutorialStep === 2 && (
+                <VerificationStepPopover
+                  step={2}
+                  title="Fill in your personal details"
+                  body="Enter your details and save."
+                  caret="bottom"
+                  nextDisabled={!isIdentitySaved && !isDraftIdentityComplete}
+                  onPrev={() => {
+                    setStep2Hint(null);
+                    setTutorialStep(1);
+                  }}
+                  onNext={() => {
+                    if (!isIdentitySaved && isDraftIdentityComplete) {
+                      onSaveProfile(draft);
+                    }
+                    setStep2Hint(null);
+                    setTutorialStep(3);
+                  }}
+                  onClose={() => {
+                    setStep2Hint(null);
+                    setTutorialStep(null);
+                  }}
+                  className="absolute bottom-[calc(100%+14px)] left-1/2 -translate-x-1/2"
+                />
+              )}
+
+              {/* Nickname */}
+              <div className="relative pt-2 md:pt-1.5">
+                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+                  Nickname
+                </span>
+                <input
+                  type="text"
+                  value={draft.nickname}
+                  onChange={(e) => setDraft({ ...draft, nickname: e.target.value })}
+                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] font-medium text-white focus:outline-none focus:border-[#0095FF]"
+                />
+              </div>
+
+              {/* First Name */}
+              <div className="relative pt-2 md:pt-1.5">
+                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+                  First Name
+                </span>
+                <input
+                  type="text"
+                  value={draft.firstName}
+                  onChange={(e) => {
+                    setStep2Hint(null);
+                    setDraft({ ...draft, firstName: e.target.value });
+                  }}
+                  placeholder="Empty"
+                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
+                />
+              </div>
+
+              {/* Last Name */}
+              <div className="relative pt-2 md:pt-1.5">
+                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+                  Last Name
+                </span>
+                <input
+                  type="text"
+                  value={draft.lastName}
+                  onChange={(e) => {
+                    setStep2Hint(null);
+                    setDraft({ ...draft, lastName: e.target.value });
+                  }}
+                  placeholder="Empty"
+                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
+                />
+              </div>
+
+              {/* Date of birth */}
+              <div className="relative pt-2 md:pt-1.5">
+                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+                  Date of birth
+                </span>
+                <input
+                  type="text"
+                  value={draft.dob}
+                  onChange={(e) => {
+                    setStep2Hint(null);
+                    setDraft({ ...draft, dob: e.target.value });
+                  }}
+                  placeholder="mm/dd/yyyy"
+                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
+                />
+              </div>
+
+              {/* Email + Verified tag */}
+              <div className="relative pt-2 md:pt-1.5">
+                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+                  Email
+                </span>
+                <span className="absolute right-3.5 md:right-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10px] font-bold text-[#0FAF59] leading-none z-10">
+                  Verified
+                </span>
+                <input
+                  type="email"
+                  readOnly
+                  value={accountEmail}
+                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-[#B8C0D6] md:text-[#8E96B0] focus:outline-none"
+                />
+              </div>
+
+              {/* Country */}
+              <div className="relative pt-2 md:pt-1.5">
+                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+                  Country
+                </span>
+                <select
+                  value={draft.country}
+                  onChange={(e) => setDraft({ ...draft, country: e.target.value })}
+                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#212634] text-[15px] md:text-[13px] text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
+                >
+                  <option value="">Select country</option>
+                  <option value="Bangladesh">Bangladesh</option>
+                  <option value="United States">United States</option>
+                  <option value="United Kingdom">United Kingdom</option>
+                  <option value="India">India</option>
+                  <option value="Brazil">Brazil</option>
+                  <option value="Malaysia">Malaysia</option>
+                  <option value="Indonesia">Indonesia</option>
+                  <option value="United Arab Emirates">United Arab Emirates</option>
+                </select>
+                <ChevronDown className="w-4 h-4 text-[#9BA3BC] absolute right-3.5 top-1/2 translate-y-[-25%] pointer-events-none" />
+              </div>
+
+              {/* Address */}
+              <div className="relative pt-2 md:pt-1.5">
+                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+                  Address
+                </span>
+                <input
+                  type="text"
+                  value={draft.address}
+                  onChange={(e) => {
+                    setStep2Hint(null);
+                    setDraft({ ...draft, address: e.target.value });
+                  }}
+                  placeholder="Empty"
+                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
+                />
+              </div>
+
+              {step2Hint && (
+                <div className="text-[11.5px] font-medium text-[#FF7A6B] -mt-1">{step2Hint}</div>
+              )}
+
+              <button
+                type="submit"
+                className="mt-1 h-[48px] md:h-[40px] w-full rounded-[6px] md:rounded-[5px] bg-[#0088F0] hover:bg-[#1997FA] active:scale-[0.99] transition-all text-white text-[14.5px] md:text-[13px] font-bold cursor-pointer"
+              >
+                {savedToast ? '✓ Saved' : 'Save'}
+              </button>
+            </div>
           </form>
 
           {/* Column 2: Documents verification */}
           <div className="pt-6 md:pt-0 border-t border-dashed border-[#343B52] md:border-t-0 xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-3.5">
             <h3 className="text-[19px] md:text-[14px] font-bold text-white">Documents verification:</h3>
 
-            <div className="rounded-[6px] bg-[#1D283C] border border-[#0095FF]/55 p-4">
-              <button
-                type="button"
-                onClick={() => setDocExpanded((v) => !v)}
-                className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <span className="w-[18px] h-[18px] rounded-full bg-[#0095FF] text-[#1D283C] flex items-center justify-center shrink-0">
-                    <Info className="w-3 h-3 stroke-[3]" />
-                  </span>
-                  <span className="text-[13px] font-bold text-white">
-                    Verification of documents
-                  </span>
-                </div>
-                {docExpanded ? (
-                  <ChevronUp className="w-4 h-4 text-[#9BA3BC]" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 text-[#9BA3BC]" />
-                )}
-              </button>
+            <div
+              className={`relative ${
+                tutorialStep === 3
+                  ? 'z-[95] rounded-[8px] ring-2 ring-[#0088F0]/55 shadow-[0_0_0_4px_rgba(0,136,240,0.16)]'
+                  : ''
+              }`}
+            >
+              {tutorialStep === 3 && (
+                <VerificationStepPopover
+                  step={3}
+                  title="Upload a valid ID to complete verification"
+                  body="To confirm your identity, please upload photos or scans to the «Documents verification» section."
+                  italicNote="👉 After this step, your documents will be reviewed."
+                  caret="right"
+                  onPrev={() => setTutorialStep(2)}
+                  onNext={() => setTutorialStep(null)}
+                  onClose={() => setTutorialStep(null)}
+                  className="absolute bottom-[calc(100%+14px)] left-1/2 -translate-x-1/2 xl:bottom-auto xl:left-auto xl:translate-x-0 xl:right-[calc(100%+18px)] xl:top-[-4px]"
+                />
+              )}
 
-              {docExpanded && (
-                <div className="mt-3">
-                  <p className="text-[11.5px] text-[#C8D0E5] leading-relaxed mb-3.5">
-                    Please upload a color photo or scanned image of your regular civil passport,
-                    driving license, or National Identity card.
+              {!isIdentitySaved && !draft.uploadedDocName ? (
+                <div className="rounded-[6px] bg-[#2B1F2B]/70 border border-[#5E303C] p-4 flex items-center gap-3">
+                  <span className="w-[22px] h-[22px] rounded-full bg-[#8D3947] text-[#212634] flex items-center justify-center shrink-0">
+                    <AlertCircle className="w-3.5 h-3.5 stroke-[2.8]" />
+                  </span>
+                  <p className="text-[12.5px] text-[#E6B8BF] leading-[1.45]">
+                    You need fill identity information before verification your account.
                   </p>
+                </div>
+              ) : (
+                <div className="rounded-[6px] bg-[#1D283C] border border-[#0088F0]/70 p-4">
+                  <button
+                    type="button"
+                    onClick={() => setDocExpanded((v) => !v)}
+                    className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="w-[18px] h-[18px] rounded-full bg-[#0088F0] text-white flex items-center justify-center shrink-0">
+                        <Info className="w-3 h-3 stroke-[3]" />
+                      </span>
+                      <span className="text-[13px] font-bold text-white">
+                        Verification of documents
+                      </span>
+                    </div>
+                    {docExpanded ? (
+                      <ChevronUp className="w-4 h-4 text-[#9BA3BC]" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-[#9BA3BC]" />
+                    )}
+                  </button>
 
-                  <label className="w-full h-[38px] rounded-[5px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[12.5px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>
-                      {draft.uploadedDocName ? 'Upload Another Document' : 'Upload Documents'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*,.pdf"
-                      onChange={handleDocUpload}
-                      className="hidden"
-                    />
-                  </label>
+                  {docExpanded && (
+                    <div className="mt-3">
+                      <p className="text-[11.5px] text-[#C8D0E5] leading-relaxed mb-3.5">
+                        Please upload a color photo or scanned image of your regular civil passport,
+                        driving license, or National Identity card.
+                      </p>
 
-                  {draft.uploadedDocName && (
-                    <div className="mt-2.5 p-2 rounded-[4px] bg-[#0FAF59]/15 border border-[#0FAF59]/40 text-[11px] text-[#13C264] flex items-center gap-1.5">
-                      <Check className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">Uploaded (Demo): {draft.uploadedDocName}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTutorialStep(null);
+                          setIdentityModalOpen(true);
+                        }}
+                        className="w-full h-[40px] rounded-[5px] bg-[#0088F0] hover:bg-[#1997FA] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>
+                          {draft.uploadedDocName ? 'Upload Another Document' : 'Upload Documents'}
+                        </span>
+                      </button>
+
+                      {draft.uploadedDocName && (
+                        <div className="mt-2.5 p-2 rounded-[4px] bg-[#0FAF59]/15 border border-[#0FAF59]/40 text-[11px] text-[#13C264] flex items-center gap-1.5">
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">Uploaded: {draft.uploadedDocName}</span>
+                        </div>
+                      )}
+
+                      <p className="text-[10px] text-[#7D859F] leading-snug mt-3">
+                        Account verification means the provision of an official document certifying
+                        the Client&apos;s identity. This procedure can be initiated by the
+                        Company&apos;s security department at any time.
+                      </p>
                     </div>
                   )}
-
-                  <p className="text-[10px] text-[#7D859F] leading-snug mt-3">
-                    Account verification means the provision of an official document certifying the
-                    Client&apos;s identity. This procedure can be initiated by the Company&apos;s
-                    security department at any time.
-                  </p>
                 </div>
               )}
             </div>
@@ -601,7 +742,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     onSaveProfile(next);
                   }}
                   className={`w-[46px] h-[26px] md:w-[40px] md:h-[22px] rounded-full border-[1.5px] border-[#0277E8] transition-colors relative cursor-pointer shrink-0 ${
-                    draft.twoFactorLogin ? 'bg-[#0277E8]' : 'bg-[#1C1F2D]'
+                    draft.twoFactorLogin ? 'bg-[#0277E8]' : 'bg-[#212634]'
                   }`}
                 >
                   <span
@@ -628,7 +769,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     onSaveProfile(next);
                   }}
                   className={`w-[46px] h-[26px] md:w-[40px] md:h-[22px] rounded-full border-[1.5px] border-[#0277E8] transition-colors relative cursor-pointer shrink-0 ${
-                    draft.twoFactorWithdraw ? 'bg-[#0277E8]' : 'bg-[#1C1F2D]'
+                    draft.twoFactorWithdraw ? 'bg-[#0277E8]' : 'bg-[#212634]'
                   }`}
                 >
                   <span
@@ -700,7 +841,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           {/* Column 4: Language, Timezone & Delete My account matching IMG_0323 */}
           <div className="flex flex-col gap-5 md:gap-4 pt-1">
             <div className="relative pt-2 md:pt-1.5">
-              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
                 Language
               </span>
               <Globe className="w-[18px] h-[18px] md:w-4 md:h-4 text-[#9BA3BC] absolute left-3.5 md:left-3 top-1/2 translate-y-[-25%] pointer-events-none z-10" />
@@ -711,7 +852,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   setDraft(next);
                   onSaveProfile(next);
                 }}
-                className="w-full h-[52px] md:h-[42px] pl-10 md:pl-9 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#1C1F2D] text-[15px] md:text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
+                className="w-full h-[52px] md:h-[42px] pl-10 md:pl-9 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#212634] text-[15px] md:text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
               >
                 <option value="English">English</option>
                 <option value="Bengali">বাংলা (Bengali)</option>
@@ -723,7 +864,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             </div>
 
             <div className="relative pt-2 md:pt-1.5">
-              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#1C1F2D] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
                 Timezone
               </span>
               <select
@@ -736,7 +877,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   setDraft(next);
                   onSaveProfile(next);
                 }}
-                className="w-full h-[52px] md:h-[42px] px-4 md:px-3 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#1C1F2D] text-[15px] md:text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
+                className="w-full h-[52px] md:h-[42px] px-4 md:px-3 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#212634] text-[15px] md:text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
               >
                 {TIMEZONE_OPTIONS.map((tz) => (
                   <option key={tz.offsetMin} value={tz.offsetMin}>
@@ -760,6 +901,33 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Dim spotlight overlay during 3-step verification tutorial */}
+      {tutorialStep !== null && (
+        <div
+          className="fixed inset-0 z-[90] bg-[#10141F]/70 backdrop-blur-[0.5px]"
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Verify your account intro modal */}
+      <VerifyAccountIntroModal
+        open={verifyModalOpen && tutorialStep === null && !identityModalOpen}
+        onStart={() => {
+          setVerifyModalOpen(false);
+          setTutorialStep(1);
+        }}
+        onLater={() => {
+          setVerifyModalOpen(false);
+        }}
+      />
+
+      {/* Identity Verification (Data and Privacy) modal */}
+      <IdentityVerificationModal
+        open={identityModalOpen}
+        initialCountry={draft.country || profile.country}
+        onClose={() => setIdentityModalOpen(false)}
+      />
     </div>
   );
 };
@@ -883,8 +1051,8 @@ export const TournamentsPage: React.FC = () => {
   const list = tab === 'active' ? ACTIVE_TOURNAMENTS : COMPLETED_TOURNAMENTS;
 
   return (
-    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-7 select-none relative">
-      <div className="max-w-[1460px] mx-auto">
+    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll select-none relative">
+      <div className="m-[10px] p-[16px] sm:p-[20px] bg-[#212634] rounded-[4px] min-h-[calc(100%-20px)]">
         <h1 className="text-[20px] font-bold text-white mb-4">Tournaments</h1>
 
         {/* ACTIVE 4 / COMPLETED Tabs */}
@@ -1189,8 +1357,8 @@ export const MarketPage: React.FC<MarketPageProps> = ({
   };
 
   return (
-    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll p-4 sm:p-6 select-none relative">
-      <div className="max-w-[1460px] mx-auto">
+    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll select-none relative">
+      <div className="m-[10px] p-[14px] sm:p-[18px] bg-[#212634] rounded-[4px] min-h-[calc(100%-20px)]">
         <SubNavHeader
           activeTab="market"
           accountCurrency={accountCurrency}

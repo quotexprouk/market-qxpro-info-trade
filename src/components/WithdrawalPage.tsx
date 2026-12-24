@@ -23,6 +23,8 @@ import {
   RawWithdrawalStorageItem,
   formatDateParts,
   generateUniqueTransactionId,
+  isTransactionTombstoned,
+  loadDeletedHistoryIds,
   loadLocalWithdrawals,
   mergeFinancialHistory,
   saveLocalWithdrawals,
@@ -288,6 +290,7 @@ interface WithdrawalPageProps {
   profile: AccountProfileState;
   cloudRequests?: CloudWithdrawalRequest[];
   depositHistory?: FinancialTransactionRecord[];
+  deletedIds?: string[];
   historyVersion?: number;
   onSubmitCloudWithdrawal?: (req: {
     requestId: string;
@@ -329,6 +332,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   profile,
   cloudRequests,
   depositHistory = [],
+  deletedIds,
   historyVersion = 0,
   onSubmitCloudWithdrawal,
   onWithdraw,
@@ -339,6 +343,11 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   onOpenFullFaq,
   onPlayNotificationSound,
 }) => {
+  const effectiveDeletedIds = useMemo(
+    () => deletedIds ?? loadDeletedHistoryIds(accountId),
+    [deletedIds, accountId, historyVersion]
+  );
+  const deletedSet = useMemo(() => new Set<string>(effectiveDeletedIds), [effectiveDeletedIds]);
   const [amountInput, setAmountInput] = useState<string>('10');
   const [selectedMethodId, setSelectedMethodId] = useState<string>('binance-pay');
   const [methodOpen, setMethodOpen] = useState<boolean>(false);
@@ -351,9 +360,12 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
     null
   );
   const [openFaqIds, setOpenFaqIds] = useState<Record<string, boolean>>({});
-  const [requests, setRequests] = useState<WithdrawalRequestItem[]>(() =>
-    loadLocalWithdrawals(accountId)
-  );
+  const [requests, setRequests] = useState<WithdrawalRequestItem[]>(() => {
+    const initialDeleted = new Set<string>(deletedIds ?? loadDeletedHistoryIds(accountId));
+    return loadLocalWithdrawals(accountId).filter(
+      (item) => !isTransactionTombstoned(initialDeleted, 'withdrawal', item.id)
+    );
+  });
   const [isPreparingOtp, setIsPreparingOtp] = useState<boolean>(false);
   const [pendingDraft, setPendingDraft] = useState<PendingWithdrawalDraft | null>(null);
   const [otpCode, setOtpCode] = useState<string | null>(null);
@@ -407,17 +419,23 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   }, [withdrawalSuccessVisible]);
 
   useEffect(() => {
-    setRequests(loadLocalWithdrawals(accountId));
-  }, [accountId, historyVersion]);
+    setRequests(
+      loadLocalWithdrawals(accountId).filter(
+        (item) => !isTransactionTombstoned(deletedSet, 'withdrawal', item.id)
+      )
+    );
+  }, [accountId, historyVersion, deletedSet]);
 
   useEffect(() => {
     if (!cloudRequests || cloudRequests.length === 0) return;
     setRequests((prev) => {
       const merged = new Map<string, WithdrawalRequestItem>();
       for (const local of prev) {
+        if (isTransactionTombstoned(deletedSet, 'withdrawal', local.id)) continue;
         merged.set(local.id, local);
       }
       for (const cr of cloudRequests) {
+        if (isTransactionTombstoned(deletedSet, 'withdrawal', cr.requestId)) continue;
         const existingLocal = merged.get(cr.requestId);
         if (existingLocal?.isLocalAdminEdit) continue;
         if (existingLocal?.canceledByUser && cr.status === 'pending') continue;
@@ -443,7 +461,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
       saveLocalWithdrawals(accountId, next);
       return next;
     });
-  }, [cloudRequests, accountId]);
+  }, [cloudRequests, accountId, deletedSet]);
 
   const combinedHistory = useMemo(
     () =>
@@ -451,8 +469,9 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
         deposits: depositHistory,
         localWithdrawals: requests,
         cloudWithdrawals: cloudRequests,
+        deletedIds: effectiveDeletedIds,
       }),
-    [depositHistory, requests, cloudRequests]
+    [depositHistory, requests, cloudRequests, effectiveDeletedIds]
   );
 
   const activePendingWithdrawal = useMemo(
@@ -761,7 +780,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
 
   return (
     <div className="flex-1 w-full h-full overflow-y-auto lg:overflow-hidden dark-scroll bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] text-white">
-      <div className="w-full lg:h-full max-w-[1350px] lg:max-w-none mx-auto px-[14px] sm:px-[20px] lg:px-[18px] xl:px-[22px] pt-[12px] sm:pt-[14px] lg:pt-[10px] xl:pt-[14px] pb-[24px] lg:pb-[12px] xl:pb-[16px] flex flex-col">
+      <div className="m-[10px] p-[10px] sm:p-[12px] lg:p-[10px] xl:p-[14px] bg-[#212634] rounded-[4px] min-h-[calc(100%-20px)] lg:h-[calc(100%-20px)] flex flex-col">
         {/* Top Sub-Navigation Header */}
         <div className="mb-[18px] lg:mb-[12px] xl:mb-[18px] min-h-[46px] shrink-0">
           <SubNavHeader
@@ -854,10 +873,10 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-[14px] xl:gap-[16px]">
                   {/* Amount Input */}
                   <div className="relative pt-[7px]">
-                    <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                    <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                       Amount
                     </span>
-                    <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center justify-between gap-2 bg-[#1C1F2D] cursor-text">
+                    <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center justify-between gap-2 bg-[#212634] cursor-text">
                       <input
                         type="text"
                         inputMode="decimal"
@@ -873,7 +892,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
 
                   {/* Payment Method Dropdown (Locked strictly to user's deposit method) */}
                   <div className="relative pt-[7px]" ref={methodMenuRef}>
-                    <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                    <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                       Payment method
                     </span>
                     <button
@@ -882,7 +901,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                         setReceiveTypeOpen(false);
                         setMethodOpen((v) => !v);
                       }}
-                      className={`w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border transition-colors flex items-center justify-between gap-2 bg-[#1C1F2D] cursor-pointer ${
+                      className={`w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border transition-colors flex items-center justify-between gap-2 bg-[#212634] cursor-pointer ${
                         methodOpen ? 'border-[#0088F0]' : 'border-[#3E455C] hover:border-[#525B78]'
                       }`}
                     >
@@ -954,10 +973,10 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
 
                 {/* First name */}
                 <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]">
-                  <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                  <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                     First name
                   </span>
-                  <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#1C1F2D] cursor-text">
+                  <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#212634] cursor-text">
                     <input
                       type="text"
                       value={firstName}
@@ -970,10 +989,10 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
 
                 {/* Last name */}
                 <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]">
-                  <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                  <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                     Last name
                   </span>
-                  <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#1C1F2D] cursor-text">
+                  <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#212634] cursor-text">
                     <input
                       type="text"
                       value={lastName}
@@ -986,7 +1005,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
 
                 {/* Receive type Dropdown */}
                 <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]" ref={receiveMenuRef}>
-                  <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                  <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                     Receive type
                   </span>
                   <button
@@ -997,7 +1016,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                       setMethodOpen(false);
                       setReceiveTypeOpen((v) => !v);
                     }}
-                    className={`w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border transition-colors flex items-center justify-between bg-[#1C1F2D] ${
+                    className={`w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border transition-colors flex items-center justify-between bg-[#212634] ${
                       !selectedMethod
                         ? 'border-[#33394D] opacity-65 cursor-not-allowed'
                         : receiveTypeOpen
@@ -1042,10 +1061,10 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                 {/* Optional dynamic receiving details input once Receive type is selected */}
                 {receiveType && (
                   <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]">
-                    <span className="absolute left-[11px] top-0 px-[4px] bg-[#1C1F2D] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
+                    <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                       {receiveType}
                     </span>
-                    <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#1C1F2D] cursor-text">
+                    <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#212634] cursor-text">
                       <input
                         type="text"
                         value={accountDetails}
@@ -1082,8 +1101,8 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
             </div>
 
             {/* Row 2 (Under Account + Withdrawal): Some of your latest requests */}
-            <div className="mt-[20px] lg:mt-[16px] xl:mt-[24px] pt-[18px] lg:pt-[14px] xl:pt-[20px] px-[12px] sm:px-[20px] lg:px-[4px] pb-[8px] border-t border-dashed border-[#343B50]">
-              <div className="flex items-center justify-between gap-3 mb-[12px] lg:mb-[8px] xl:mb-[12px]">
+            <div className="mt-[20px] lg:mt-[16px] xl:mt-[24px] pt-[18px] lg:pt-[14px] xl:pt-[20px] px-[12px] sm:px-[20px] lg:pl-[4px] lg:pr-[16px] pb-[8px] border-t border-dashed border-[#343B50]">
+              <div className="flex items-center justify-between gap-3 pr-[8px] sm:pr-[12px] mb-[12px] lg:mb-[8px] xl:mb-[12px]">
                 <h2 className="text-[15.5px] font-bold text-white leading-tight">
                   Some of your latest requests:
                 </h2>
@@ -1103,13 +1122,13 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                 </button>
               </div>
 
-              <div className="w-full overflow-x-auto lg:overflow-y-auto lg:max-h-[260px] xl:max-h-[300px] dark-scroll">
+              <div className="w-full overflow-x-auto lg:overflow-y-auto lg:max-h-[260px] xl:max-h-[300px] dark-scroll pr-[8px] sm:pr-[12px]">
                 {combinedHistory.length === 0 ? (
                   <div className="min-h-[76px] xl:min-h-[92px] flex items-center justify-center text-[12.5px] font-normal text-[#7F88A3] border-b border-[#2A3042]">
                     No financial transactions yet.
                   </div>
                 ) : (
-                  <div className="min-w-[540px] lg:min-w-0 text-[12px] font-normal">
+                  <div className="min-w-[560px] lg:min-w-0 text-[12px] font-normal">
                     {combinedHistory.map((item) => {
                       const isDeposit = item.type === 'deposit';
                       const isPendingWithdrawal = !isDeposit && item.status === 'pending';
@@ -1124,7 +1143,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                           key={`${item.type}-${item.id}`}
                           className={`${
                             isPendingWithdrawal ? 'py-[12px] items-start' : 'h-[46px] lg:h-[42px] xl:h-[48px] items-center'
-                          } grid grid-cols-[90px_146px_minmax(170px,1.2fr)_minmax(0,1fr)_96px] border-b border-[#2A3042] last:border-b-0`}
+                          } grid grid-cols-[90px_146px_minmax(150px,1.15fr)_minmax(0,1fr)_minmax(108px,auto)] gap-x-[8px] pr-[12px] sm:pr-[16px] lg:pr-[18px] border-b border-[#2A3042] last:border-b-0`}
                         >
                           <span className={`font-normal text-[#DCE1EE] tabular-nums ${isPendingWithdrawal ? 'pt-[2px]' : ''}`}>
                             {item.id}
@@ -1184,7 +1203,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                             {item.method}
                           </span>
                           <span
-                            className={`text-right font-medium tabular-nums ${
+                            className={`text-right font-medium tabular-nums whitespace-nowrap pl-2 ${
                               isPendingWithdrawal ? 'pt-[2px]' : ''
                             } ${isDeposit ? 'text-[#0FAF59]' : 'text-[#FF6251]'}`}
                           >

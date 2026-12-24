@@ -285,6 +285,107 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidUserChartState(data, ownerUid) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'timeframe',
+        'chartStyle',
+        'drawings',
+        'drawingsCount',
+        'indicators',
+        'indicatorsCount',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'timeframe',
+        'chartStyle',
+        'drawings',
+        'drawingsCount',
+        'indicators',
+        'indicatorsCount',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      data.ownerUid == ownerUid &&
+      data.ownerUid == request.auth.uid &&
+      data.timeframe is string &&
+      data.timeframe in [
+        '5s', '10s', '15s', '30s',
+        '1m', '2m', '3m', '5m', '10m', '15m', '30m',
+        '1h', '4h', '1d'
+      ] &&
+      data.chartStyle is string &&
+      data.chartStyle in ['candles', 'hollow', 'bars', 'area', 'heiken'] &&
+      data.drawings is list &&
+      data.drawings.size() <= 150 &&
+      (data.drawings.size() == 0 || data.drawings[0] is map) &&
+      data.drawingsCount is int &&
+      data.drawingsCount == data.drawings.size() &&
+      data.drawingsCount >= 0 &&
+      data.drawingsCount <= 150 &&
+      data.indicators is list &&
+      data.indicators.size() <= 50 &&
+      (data.indicators.size() == 0 || data.indicators[0] is map) &&
+      data.indicatorsCount is int &&
+      data.indicatorsCount == data.indicators.size() &&
+      data.indicatorsCount >= 0 &&
+      data.indicatorsCount <= 50 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserFinancialState(data, ownerUid) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'accountUid',
+        'deposits',
+        'depositsCount',
+        'withdrawals',
+        'withdrawalsCount',
+        'deletedIds',
+        'deletedCount',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'accountUid',
+        'deposits',
+        'depositsCount',
+        'withdrawals',
+        'withdrawalsCount',
+        'deletedIds',
+        'deletedCount',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      data.ownerUid == ownerUid &&
+      data.ownerUid == request.auth.uid &&
+      isValidId(data.accountUid) &&
+      data.accountUid.size() <= 32 &&
+      data.deposits is list &&
+      data.deposits.size() <= 200 &&
+      (data.deposits.size() == 0 || data.deposits[0] is map) &&
+      data.depositsCount is int &&
+      data.depositsCount == data.deposits.size() &&
+      data.depositsCount >= 0 &&
+      data.depositsCount <= 200 &&
+      data.withdrawals is list &&
+      data.withdrawals.size() <= 200 &&
+      (data.withdrawals.size() == 0 || data.withdrawals[0] is map) &&
+      data.withdrawalsCount is int &&
+      data.withdrawalsCount == data.withdrawals.size() &&
+      data.withdrawalsCount >= 0 &&
+      data.withdrawalsCount <= 200 &&
+      data.deletedIds is list &&
+      data.deletedIds.size() <= 300 &&
+      (data.deletedIds.size() == 0 || data.deletedIds[0] is string) &&
+      data.deletedCount is int &&
+      data.deletedCount == data.deletedIds.size() &&
+      data.deletedCount >= 0 &&
+      data.deletedCount <= 300 &&
+      data.updatedAt is timestamp;
+    }
+
     function isValidWithdrawalRequest(data, requestId) {
       return data.keys().hasAll([
         'requestId',
@@ -719,6 +820,77 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(ownerUid)
         && (ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /userChartStates/{ownerUid} {
+      allow get: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid;
+
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid
+        && isValidUserChartState(incoming(), ownerUid)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && isValidUserChartState(incoming(), ownerUid)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'timeframe',
+          'chartStyle',
+          'drawings',
+          'drawingsCount',
+          'indicators',
+          'indicatorsCount',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid;
+    }
+
+    match /userFinancialStates/{ownerUid} {
+      allow get: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid;
+
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid
+        && isValidUserFinancialState(incoming(), ownerUid)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && isValidUserFinancialState(incoming(), ownerUid)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'accountUid',
+          'deposits',
+          'depositsCount',
+          'withdrawals',
+          'withdrawalsCount',
+          'deletedIds',
+          'deletedCount',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid;
     }
 
     match /withdrawalRequests/{requestId} {

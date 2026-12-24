@@ -1903,3 +1903,474 @@ export async function markDepositRequestSucceeded(
     return false;
   }
 }
+
+/* ============================================================================
+   CROSS-DEVICE CHART WORKSPACE SYNC (TIMEFRAME, STYLE, DRAWINGS, INDICATORS)
+   ============================================================================ */
+
+const USER_CHART_STATES_COLLECTION = 'userChartStates';
+
+export const VALID_CHART_TIMEFRAMES = new Set([
+  '5s', '10s', '15s', '30s',
+  '1m', '2m', '3m', '5m', '10m', '15m', '30m',
+  '1h', '4h', '1d',
+]);
+
+export const VALID_CHART_STYLES = new Set([
+  'candles', 'hollow', 'bars', 'area', 'heiken',
+]);
+
+const VALID_DRAWING_TYPES = new Set([
+  'arc', 'cross_line', 'curve', 'cyclic_lines', 'date_price_range', 'date_range',
+  'disjoint_channel', 'extended_line', 'fibonacci_fan', 'fibonacci_retracement',
+  'flat_top_bottom', 'gann_box', 'horizontal', 'parallel_channel', 'pitchfan',
+  'pitchfork', 'price_range', 'ray', 'rectangle', 'trend_angle', 'trendline',
+  'triangle', 'vertical',
+]);
+
+const VALID_INDICATOR_TYPES = new Set([
+  'alligator', 'bollinger_bands', 'envelopes', 'fractal', 'ichimoku_cloud',
+  'keltner_channel', 'donchian_channel', 'supertrend', 'moving_average',
+  'parabolic_sar', 'zig_zag', 'adx', 'aroon', 'awesome_oscillator',
+  'bears_power', 'bulls_power', 'cci', 'demarker', 'atr', 'macd', 'momentum', 'rsi',
+]);
+
+const VALID_LINE_STYLES = new Set(['solid', 'dashed', 'dotted']);
+
+export interface CloudChartDrawing {
+  id: string;
+  type: string;
+  t1: number;
+  p1: number;
+  t2?: number;
+  p2?: number;
+  t3?: number;
+  p3?: number;
+  color: string;
+  lineWidth: number;
+  lineStyle?: 'solid' | 'dashed' | 'dotted';
+  visible?: boolean;
+  locked?: boolean;
+}
+
+export interface CloudChartIndicator {
+  id: string;
+  type: string;
+  category: 'trend' | 'oscillator';
+  name: string;
+  period: number;
+  period2?: number;
+  period3?: number;
+  multiplier?: number;
+  color: string;
+  secondaryColor?: string;
+  tertiaryColor?: string;
+  lineWidth: number;
+  lineStyle?: 'solid' | 'dashed' | 'dotted';
+  visible: boolean;
+  locked?: boolean;
+  priceOffset?: number;
+  barOffset?: number;
+  levelHigh?: number;
+  levelLow?: number;
+}
+
+export interface CloudUserChartState {
+  ownerUid: string;
+  timeframe: string;
+  chartStyle: string;
+  drawings: CloudChartDrawing[];
+  drawingsCount: number;
+  indicators: CloudChartIndicator[];
+  indicatorsCount: number;
+  updatedAtMs: number;
+}
+
+function sanitizeChartTimeframe(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  return VALID_CHART_TIMEFRAMES.has(s) ? s : '1m';
+}
+
+function sanitizeChartStyle(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  return VALID_CHART_STYLES.has(s) ? s : 'candles';
+}
+
+function sanitizeFiniteNumber(raw: unknown): number | undefined {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+export function sanitizeChartDrawingsList(raw: unknown): CloudChartDrawing[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CloudChartDrawing[] = [];
+  for (const item of raw) {
+    if (out.length >= 150) break;
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 64) : '';
+    const type = typeof obj.type === 'string' ? obj.type.trim() : '';
+    const t1 = sanitizeFiniteNumber(obj.t1);
+    const p1 = sanitizeFiniteNumber(obj.p1);
+    if (!id || !VALID_DRAWING_TYPES.has(type) || t1 === undefined || p1 === undefined) continue;
+
+    const clean: CloudChartDrawing = {
+      id,
+      type,
+      t1,
+      p1,
+      color: (typeof obj.color === 'string' && obj.color.trim() ? obj.color.trim() : '#2962ff').slice(0, 32),
+      lineWidth: Math.max(1, Math.min(10, sanitizeFiniteNumber(obj.lineWidth) ?? 2)),
+    };
+    const t2 = sanitizeFiniteNumber(obj.t2);
+    const p2 = sanitizeFiniteNumber(obj.p2);
+    const t3 = sanitizeFiniteNumber(obj.t3);
+    const p3 = sanitizeFiniteNumber(obj.p3);
+    if (t2 !== undefined) clean.t2 = t2;
+    if (p2 !== undefined) clean.p2 = p2;
+    if (t3 !== undefined) clean.t3 = t3;
+    if (p3 !== undefined) clean.p3 = p3;
+    if (typeof obj.lineStyle === 'string' && VALID_LINE_STYLES.has(obj.lineStyle)) {
+      clean.lineStyle = obj.lineStyle as 'solid' | 'dashed' | 'dotted';
+    }
+    if (typeof obj.visible === 'boolean') clean.visible = obj.visible;
+    if (typeof obj.locked === 'boolean') clean.locked = obj.locked;
+    out.push(clean);
+  }
+  return out;
+}
+
+export function sanitizeChartIndicatorsList(raw: unknown): CloudChartIndicator[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CloudChartIndicator[] = [];
+  for (const item of raw) {
+    if (out.length >= 50) break;
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 64) : '';
+    const type = typeof obj.type === 'string' ? obj.type.trim() : '';
+    const category = obj.category === 'oscillator' ? 'oscillator' : 'trend';
+    const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim().slice(0, 64) : type;
+    const period = sanitizeFiniteNumber(obj.period);
+    if (!id || !VALID_INDICATOR_TYPES.has(type) || period === undefined) continue;
+
+    const clean: CloudChartIndicator = {
+      id,
+      type,
+      category,
+      name,
+      period: Math.max(1, Math.min(500, period)),
+      color: (typeof obj.color === 'string' && obj.color.trim() ? obj.color.trim() : '#2962ff').slice(0, 32),
+      lineWidth: Math.max(1, Math.min(10, sanitizeFiniteNumber(obj.lineWidth) ?? 2)),
+      visible: typeof obj.visible === 'boolean' ? obj.visible : true,
+    };
+    const p2 = sanitizeFiniteNumber(obj.period2);
+    const p3 = sanitizeFiniteNumber(obj.period3);
+    const mult = sanitizeFiniteNumber(obj.multiplier);
+    const priceOffset = sanitizeFiniteNumber(obj.priceOffset);
+    const barOffset = sanitizeFiniteNumber(obj.barOffset);
+    const levelHigh = sanitizeFiniteNumber(obj.levelHigh);
+    const levelLow = sanitizeFiniteNumber(obj.levelLow);
+    if (p2 !== undefined) clean.period2 = Math.max(1, Math.min(500, p2));
+    if (p3 !== undefined) clean.period3 = Math.max(1, Math.min(500, p3));
+    if (mult !== undefined) clean.multiplier = Math.max(0.01, Math.min(100, mult));
+    if (typeof obj.secondaryColor === 'string' && obj.secondaryColor.trim()) {
+      clean.secondaryColor = obj.secondaryColor.trim().slice(0, 32);
+    }
+    if (typeof obj.tertiaryColor === 'string' && obj.tertiaryColor.trim()) {
+      clean.tertiaryColor = obj.tertiaryColor.trim().slice(0, 32);
+    }
+    if (typeof obj.lineStyle === 'string' && VALID_LINE_STYLES.has(obj.lineStyle)) {
+      clean.lineStyle = obj.lineStyle as 'solid' | 'dashed' | 'dotted';
+    }
+    if (typeof obj.locked === 'boolean') clean.locked = obj.locked;
+    if (priceOffset !== undefined) clean.priceOffset = priceOffset;
+    if (barOffset !== undefined) clean.barOffset = barOffset;
+    if (levelHigh !== undefined) clean.levelHigh = levelHigh;
+    if (levelLow !== undefined) clean.levelLow = levelLow;
+    out.push(clean);
+  }
+  return out;
+}
+
+export function subscribeMyCloudChartState(
+  ownerUid: string,
+  onData: (state: CloudUserChartState | null) => void,
+  onError?: (err: unknown) => void,
+  onRulesNotDeployed?: () => void
+): () => void {
+  const path = `${USER_CHART_STATES_COLLECTION}/${ownerUid}`;
+  return onSnapshot(
+    doc(db, USER_CHART_STATES_COLLECTION, ownerUid),
+    (docSnap) => {
+      if (!docSnap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = docSnap.data();
+      const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+      const updatedAtMs =
+        updatedAtRaw && typeof updatedAtRaw.toMillis === 'function'
+          ? updatedAtRaw.toMillis()
+          : docSnap.metadata.hasPendingWrites
+          ? Date.now()
+          : 0;
+      const drawings = sanitizeChartDrawingsList(d.drawings);
+      const indicators = sanitizeChartIndicatorsList(d.indicators);
+      onData({
+        ownerUid: String(d.ownerUid ?? ownerUid),
+        timeframe: sanitizeChartTimeframe(d.timeframe),
+        chartStyle: sanitizeChartStyle(d.chartStyle),
+        drawings,
+        drawingsCount: drawings.length,
+        indicators,
+        indicatorsCount: indicators.length,
+        updatedAtMs,
+      });
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        if (onRulesNotDeployed) onRulesNotDeployed();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function saveMyCloudChartState(input: {
+  timeframe: string;
+  chartStyle: string;
+  drawings: unknown[];
+  indicators: unknown[];
+}): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+
+  const cleanTimeframe = sanitizeChartTimeframe(input.timeframe);
+  const cleanChartStyle = sanitizeChartStyle(input.chartStyle);
+  const cleanDrawings = sanitizeChartDrawingsList(input.drawings);
+  const cleanIndicators = sanitizeChartIndicatorsList(input.indicators);
+
+  const path = `${USER_CHART_STATES_COLLECTION}/${user.uid}`;
+  try {
+    await setDoc(doc(db, USER_CHART_STATES_COLLECTION, user.uid), {
+      ownerUid: user.uid,
+      timeframe: cleanTimeframe,
+      chartStyle: cleanChartStyle,
+      drawings: cleanDrawings,
+      drawingsCount: cleanDrawings.length,
+      indicators: cleanIndicators,
+      indicatorsCount: cleanIndicators.length,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      return false;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/* ============================================================================
+   CROSS-DEVICE FINANCIAL HISTORY SYNC (DEPOSITS, PAYOUTS, EDITS & DELETIONS)
+   ============================================================================ */
+
+const USER_FINANCIAL_STATES_COLLECTION = 'userFinancialStates';
+
+export async function superAdminDeleteWithdrawalRequest(requestId: string): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedSuperAdmin(user)) return false;
+  const cleanId = sanitizeDocId(requestId, '');
+  if (!cleanId) return false;
+  try {
+    await deleteDoc(doc(db, WITHDRAWAL_REQUESTS_COLLECTION, cleanId));
+    return true;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) return false;
+    return false;
+  }
+}
+
+export interface CloudFinancialItem {
+  id: string;
+  type: 'deposit' | 'withdrawal';
+  status: 'pending' | 'succeeded' | 'failed';
+  method: string;
+  amount: number;
+  createdAtMs: number;
+  dateStr: string;
+  timeStr: string;
+  receiveType?: string;
+  accountDetails?: string;
+  isLocalAdminEdit?: boolean;
+  editedAtMs?: number;
+  refunded?: boolean;
+  balanceApplied?: boolean;
+  canceledByUser?: boolean;
+  source?: 'admin' | 'user';
+}
+
+export interface CloudUserFinancialState {
+  ownerUid: string;
+  accountUid: string;
+  deposits: CloudFinancialItem[];
+  withdrawals: CloudFinancialItem[];
+  deletedIds: string[];
+  updatedAtMs: number;
+}
+
+function sanitizeFinancialItems(
+  raw: unknown,
+  forcedType: 'deposit' | 'withdrawal'
+): CloudFinancialItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CloudFinancialItem[] = [];
+  for (const entry of raw) {
+    if (out.length >= 200) break;
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 64) : '';
+    const amount = Number(obj.amount);
+    if (!id || !Number.isFinite(amount) || amount < 0) continue;
+
+    const statusRaw = obj.status;
+    const status: 'pending' | 'succeeded' | 'failed' =
+      statusRaw === 'pending' || statusRaw === 'failed' || statusRaw === 'succeeded'
+        ? statusRaw
+        : forcedType === 'deposit'
+        ? 'succeeded'
+        : 'pending';
+
+    const clean: CloudFinancialItem = {
+      id,
+      type: forcedType,
+      status,
+      method: (typeof obj.method === 'string' && obj.method.trim()
+        ? obj.method.trim()
+        : 'Binance Pay'
+      ).slice(0, 48),
+      amount: Number(Math.min(100_000_000, amount).toFixed(2)),
+      createdAtMs: Math.max(0, Math.round(Number(obj.createdAtMs) || 0)),
+      dateStr: (typeof obj.dateStr === 'string' ? obj.dateStr.trim() : '').slice(0, 16),
+      timeStr: (typeof obj.timeStr === 'string' ? obj.timeStr.trim() : '').slice(0, 16),
+    };
+    if (typeof obj.receiveType === 'string' && obj.receiveType.trim()) {
+      clean.receiveType = obj.receiveType.trim().slice(0, 48);
+    }
+    if (typeof obj.accountDetails === 'string' && obj.accountDetails.trim()) {
+      clean.accountDetails = obj.accountDetails.trim().slice(0, 160);
+    }
+    if (typeof obj.isLocalAdminEdit === 'boolean') clean.isLocalAdminEdit = obj.isLocalAdminEdit;
+    if (typeof obj.editedAtMs === 'number' && Number.isFinite(obj.editedAtMs)) {
+      clean.editedAtMs = Math.max(0, Math.round(obj.editedAtMs));
+    }
+    if (typeof obj.refunded === 'boolean') clean.refunded = obj.refunded;
+    if (typeof obj.balanceApplied === 'boolean') clean.balanceApplied = obj.balanceApplied;
+    if (typeof obj.canceledByUser === 'boolean') clean.canceledByUser = obj.canceledByUser;
+    if (obj.source === 'admin' || obj.source === 'user') clean.source = obj.source;
+    out.push(clean);
+  }
+  return out;
+}
+
+function sanitizeDeletedIdsList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (seen.size >= 300) break;
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().slice(0, 64);
+    if (clean) seen.add(clean);
+  }
+  return Array.from(seen);
+}
+
+export function subscribeMyCloudFinancialState(
+  ownerUid: string,
+  onData: (state: CloudUserFinancialState | null) => void,
+  onError?: (err: unknown) => void,
+  onRulesNotDeployed?: () => void
+): () => void {
+  const path = `${USER_FINANCIAL_STATES_COLLECTION}/${ownerUid}`;
+  return onSnapshot(
+    doc(db, USER_FINANCIAL_STATES_COLLECTION, ownerUid),
+    (docSnap) => {
+      if (!docSnap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = docSnap.data();
+      const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+      const updatedAtMs =
+        updatedAtRaw && typeof updatedAtRaw.toMillis === 'function'
+          ? updatedAtRaw.toMillis()
+          : docSnap.metadata.hasPendingWrites
+          ? Date.now()
+          : 0;
+      onData({
+        ownerUid: String(d.ownerUid ?? ownerUid),
+        accountUid: String(d.accountUid ?? ''),
+        deposits: sanitizeFinancialItems(d.deposits, 'deposit'),
+        withdrawals: sanitizeFinancialItems(d.withdrawals, 'withdrawal'),
+        deletedIds: sanitizeDeletedIdsList(d.deletedIds),
+        updatedAtMs,
+      });
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        if (onRulesNotDeployed) onRulesNotDeployed();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function saveMyCloudFinancialState(input: {
+  accountUid: string;
+  deposits: unknown[];
+  withdrawals: unknown[];
+  deletedIds: string[];
+}): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+
+  const cleanAccountUid = sanitizeDocId(input.accountUid, '91973015');
+  const cleanDeposits = sanitizeFinancialItems(input.deposits, 'deposit');
+  const cleanWithdrawals = sanitizeFinancialItems(input.withdrawals, 'withdrawal');
+  const cleanDeletedIds = sanitizeDeletedIdsList(input.deletedIds);
+
+  const path = `${USER_FINANCIAL_STATES_COLLECTION}/${user.uid}`;
+  try {
+    await setDoc(doc(db, USER_FINANCIAL_STATES_COLLECTION, user.uid), {
+      ownerUid: user.uid,
+      accountUid: cleanAccountUid,
+      deposits: cleanDeposits,
+      depositsCount: cleanDeposits.length,
+      withdrawals: cleanWithdrawals,
+      withdrawalsCount: cleanWithdrawals.length,
+      deletedIds: cleanDeletedIds,
+      deletedCount: cleanDeletedIds.length,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      return false;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+
+

@@ -36,6 +36,7 @@ import { getCurrencyConfig } from '../data/currencies';
 import {
   FinancialTransactionRecord,
   FinancialTransactionStatus,
+  FinancialTransactionType,
   formatDateParts,
   formatPaymentsDateTime,
 } from '../utils/financialHistory';
@@ -332,6 +333,7 @@ export const FinancialAccessOverlay: React.FC<FinancialAccessOverlayProps> = ({
 
   // Edit transaction modal state
   const [editingTx, setEditingTx] = useState<FinancialTransactionRecord | null>(null);
+  const [editType, setEditType] = useState<FinancialTransactionType>('deposit');
   const [editId, setEditId] = useState('');
   const [editMethod, setEditMethod] = useState('');
   const [editAmount, setEditAmount] = useState('');
@@ -590,6 +592,7 @@ export const FinancialAccessOverlay: React.FC<FinancialAccessOverlayProps> = ({
 
   const openEditModal = (tx: FinancialTransactionRecord) => {
     setEditingTx(tx);
+    setEditType(tx.type);
     setEditId(tx.id);
     setEditMethod(tx.method);
     setEditAmount(String(tx.amount));
@@ -616,16 +619,17 @@ export const FinancialAccessOverlay: React.FC<FinancialAccessOverlayProps> = ({
     }
     const res = onEditTransaction({
       originalId: editingTx.id,
-      type: editingTx.type,
+      originalType: editingTx.type,
+      type: editType,
       id: cleanId.slice(0, 32),
       method: (editMethod.trim() || editingTx.method).slice(0, 48),
       amount: Number(amt.toFixed(2)),
       status: editStatus,
       dateStr: editDate.trim() || editingTx.dateStr,
       timeStr: editTime.trim() || editingTx.timeStr,
-      receiveType: editingTx.type === 'withdrawal' ? editReceiveType.trim() || undefined : undefined,
+      receiveType: editType === 'withdrawal' ? editReceiveType.trim() || undefined : undefined,
       accountDetails:
-        editingTx.type === 'withdrawal' ? editAccountDetails.trim() || undefined : undefined,
+        editType === 'withdrawal' ? editAccountDetails.trim() || undefined : undefined,
     });
     setFeedback({ ok: res.ok, msg: res.message });
     if (res.ok) {
@@ -2011,8 +2015,9 @@ export const FinancialAccessOverlay: React.FC<FinancialAccessOverlayProps> = ({
                           Edit Transaction
                         </h3>
                         <p className="text-[11px] text-[#8E96B0]">
-                          {editingTx.type === 'deposit' ? 'Deposit' : 'Payout'} • Updates Withdrawal
-                          &amp; Payments history live.
+                          {editType !== editingTx.type
+                            ? `Converting ${editingTx.type === 'deposit' ? 'Deposit' : 'Payout'} → ${editType === 'deposit' ? 'Deposit' : 'Payout'} • Saved across all devices.`
+                            : `${editType === 'deposit' ? 'Deposit' : 'Payout'} • Updates Withdrawal & Payments history live.`}
                         </p>
                       </div>
                     </div>
@@ -2026,6 +2031,47 @@ export const FinancialAccessOverlay: React.FC<FinancialAccessOverlayProps> = ({
                   </div>
 
                   <div className="flex-1 overflow-y-auto dark-scroll p-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="sm:col-span-2">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-[11px] font-bold text-[#8E96B0]">
+                          Transaction Type (Deposit ↔ Payout)
+                        </label>
+                        {editType !== editingTx.type && (
+                          <span className="text-[10.5px] font-bold text-[#F5B041]">
+                            {editingTx.type === 'withdrawal'
+                              ? 'Payout → Deposit'
+                              : 'Deposit → Payout'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditType('deposit')}
+                          className={`h-[38px] px-3 rounded-[6px] border text-[12.5px] font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                            editType === 'deposit'
+                              ? 'bg-[#0FAF59]/20 border-[#0FAF59] text-[#5CE092]'
+                              : 'bg-[#131722] border-[#323A52] text-[#8E96B0] hover:text-white hover:border-[#4B5675]'
+                          }`}
+                        >
+                          <ArrowDownToLine className="w-4 h-4" />
+                          <span>Deposit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditType('withdrawal')}
+                          className={`h-[38px] px-3 rounded-[6px] border text-[12.5px] font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                            editType === 'withdrawal'
+                              ? 'bg-[#FF6251]/20 border-[#FF6251] text-[#FF8C7F]'
+                              : 'bg-[#131722] border-[#323A52] text-[#8E96B0] hover:text-white hover:border-[#4B5675]'
+                          }`}
+                        >
+                          <ArrowUpFromLine className="w-4 h-4" />
+                          <span>Payout</span>
+                        </button>
+                      </div>
+                    </div>
+
                     <div>
                       <label className="block text-[11px] font-bold text-[#8E96B0] mb-1">
                         Transaction ID
@@ -2135,7 +2181,7 @@ export const FinancialAccessOverlay: React.FC<FinancialAccessOverlayProps> = ({
                       </select>
                     </div>
 
-                    {editingTx.type === 'withdrawal' && (
+                    {editType === 'withdrawal' && (
                       <>
                         <div>
                           <label className="block text-[11px] font-bold text-[#8E96B0] mb-1">
