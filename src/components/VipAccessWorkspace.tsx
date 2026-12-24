@@ -17,6 +17,8 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FileCheck2,
+  FileX2,
   ImagePlus,
   KeyRound,
   Landmark,
@@ -50,15 +52,25 @@ import {
 } from '../types/trading';
 import { getCurrencyConfig } from '../data/currencies';
 import {
+  CloudIdentityVerification,
+  CloudIdentityVerificationLog,
+  CloudVerifiedDocumentVault,
   CloudWithdrawalRequest,
   GlobalNotificationAction,
   GlobalNotificationRecord,
+  IdentityRejectedSide,
   SuperAdminEditWithdrawalInput,
+  VaultCaseStatus,
   VipAdminRecord,
   WithdrawalRequestStatus,
 } from '../firebase';
 import { WithdrawalServiceOverlay } from './WithdrawalServiceWorkspace';
 import { FinancialAccessOverlay } from './FinancialAccessWorkspace';
+import {
+  DocVerificationAdminTab,
+  DocumentVerificationAdminOverlay,
+} from './DocumentVerificationAdminOverlay';
+import { ServiceAccessVaultOverlay } from './ServiceAccessVaultOverlay';
 import {
   AdminCreateOwnTransactionInput,
   AdminEditOwnTransactionInput,
@@ -1465,6 +1477,25 @@ interface VipAccessPageProps {
     action?: GlobalNotificationAction;
   }) => Promise<{ ok: boolean; message: string }>;
   onDeleteGlobalNotification?: (notifId: string) => Promise<{ ok: boolean; message: string }>;
+  identityVerifications?: CloudIdentityVerification[];
+  identityVerificationLogs?: CloudIdentityVerificationLog[];
+  verifiedVaultRecords?: CloudVerifiedDocumentVault[];
+  onReviewIdentityVerification?: (
+    request: CloudIdentityVerification,
+    decision: 'approved' | 'rejected',
+    options?: {
+      rejectionReason?: string;
+      rejectedSides?: IdentityRejectedSide[];
+    }
+  ) => Promise<{ ok: boolean; message: string }>;
+  onUpdateVaultNote?: (input: {
+    targetOwnerUid: string;
+    caseStatus: VaultCaseStatus;
+    adminNotes: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  onArchiveExistingApproved?: (
+    records: CloudIdentityVerification[]
+  ) => Promise<{ ok: boolean; message: string }>;
   onBackToTrade: () => void;
 }
 
@@ -1509,6 +1540,12 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   notifRulesPending = false,
   onPublishGlobalNotification,
   onDeleteGlobalNotification,
+  identityVerifications = [],
+  identityVerificationLogs = [],
+  verifiedVaultRecords = [],
+  onReviewIdentityVerification,
+  onUpdateVaultNote,
+  onArchiveExistingApproved,
   onBackToTrade,
 }) => {
   const isBn = false;
@@ -1522,11 +1559,38 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   const [usersPageOpen, setUsersPageOpen] = useState(false);
   const [withdrawalServiceOpen, setWithdrawalServiceOpen] = useState(false);
   const [financialAccessOpen, setFinancialAccessOpen] = useState(false);
+  const [docVerificationTab, setDocVerificationTab] = useState<DocVerificationAdminTab | null>(
+    null
+  );
+  const [serviceAccessVaultOpen, setServiceAccessVaultOpen] = useState(false);
   const [adminPermPageOpen, setAdminPermPageOpen] = useState(false);
   const [notifPageOpen, setNotifPageOpen] = useState(false);
   const [licensePageOpen, setLicensePageOpen] = useState(false);
   const [expandedUserIds, setExpandedUserIds] = useState<Record<string, boolean>>({});
   const [highlightedUserId, setHighlightedUserId] = useState<string | null>(null);
+
+  const docVerificationCounts = useMemo(() => {
+    let pending = 0;
+    let approved = 0;
+    let rejected = 0;
+    for (const r of identityVerifications) {
+      if (r.verificationStatus === 'approved') approved += 1;
+      else if (r.verificationStatus === 'rejected') rejected += 1;
+      else pending += 1;
+    }
+    return {
+      pending,
+      approved,
+      rejected,
+      vault: verifiedVaultRecords.length,
+      logs: identityVerificationLogs.length,
+    };
+  }, [identityVerifications, identityVerificationLogs, verifiedVaultRecords]);
+
+  const approvedIdentityRecords = useMemo(
+    () => identityVerifications.filter((r) => r.verificationStatus === 'approved'),
+    [identityVerifications]
+  );
 
   // Global Notifications Broadcast composer states
   const [gnTitle, setGnTitle] = useState('');
@@ -2470,6 +2534,145 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
           </div>
         </div>
 
+        {/* SECTION: DOCUMENT VERIFICATION — Matching Financial Control & Broker Control Style */}
+        <section className="bg-[#212636] border border-[#2E354B] rounded-[10px] p-4 sm:p-6 flex flex-col gap-4 sm:gap-5 shadow-[0_10px_30px_rgba(0,0,0,0.28)]">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5 pb-4 border-b border-[#2C3348]">
+            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+              <div className="w-[46px] h-[46px] rounded-[9px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
+                <FileCheck2 className="w-5 h-5 text-[#4DB8FF]" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-[17px] sm:text-[18px] font-extrabold text-white uppercase leading-snug tracking-[0.02em]">
+                    DOCUMENT VERIFICATION
+                  </h2>
+                  <span className="px-2 py-[2px] rounded-[4px] bg-[#0095FF]/18 border border-[#0095FF]/45 text-[#4DB8FF] text-[10px] font-extrabold uppercase">
+                    Manual Review
+                  </span>
+                </div>
+                <p className="text-[12px] text-[#8E96B0] mt-0.5 leading-relaxed">
+                  {isBn
+                    ? 'ইউজারদের ম্যানুয়াল ডকুমেন্ট ভেরিফিকেশন পরিচালনা করুন নিচের চারটি কন্ট্রোল বক্স থেকে।'
+                    : 'Manage manual user document verification directly from the control boxes below.'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* 4 Box Buttons Grid: Pending Verification, All Verified User, All Reject verification, Service Access */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5">
+            {/* BOX 1: Pending Verification */}
+            <button
+              type="button"
+              onClick={() => setDocVerificationTab('pending')}
+              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F5A623]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2A2112] border border-[#F5A623]/50 flex items-center justify-center shrink-0">
+                  <Clock className="w-[18px] h-[18px] text-[#FFC470]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
+                      Pending Verification
+                    </span>
+                    {docVerificationCounts.pending > 0 && (
+                      <span className="px-1.5 py-[1px] rounded-[4px] bg-[#F5A623]/22 border border-[#F5A623]/55 text-[#FFC470] text-[10px] font-extrabold font-mono-num shrink-0">
+                        {docVerificationCounts.pending}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                    Review submitted verification requests
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
+            </button>
+
+            {/* BOX 2: All Verified User */}
+            <button
+              type="button"
+              onClick={() => setDocVerificationTab('approved')}
+              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0FAF59]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/55 flex items-center justify-center shrink-0">
+                  <UserCheck className="w-[18px] h-[18px] text-[#2CE07F]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
+                      All Verified User
+                    </span>
+                    <span className="px-1.5 py-[1px] rounded-[4px] bg-[#0FAF59]/18 border border-[#0FAF59]/45 text-[#2CE07F] text-[10px] font-extrabold font-mono-num shrink-0">
+                      {docVerificationCounts.approved}
+                    </span>
+                  </div>
+                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                    Approved &amp; verified accounts
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#2CE07F] group-hover:translate-x-0.5 transition-all shrink-0" />
+            </button>
+
+            {/* BOX 3: All Reject verification */}
+            <button
+              type="button"
+              onClick={() => setDocVerificationTab('rejected')}
+              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#EC5543]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2D181B] border border-[#EC5543]/55 flex items-center justify-center shrink-0">
+                  <FileX2 className="w-[18px] h-[18px] text-[#FF8C82]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
+                      All Reject verification
+                    </span>
+                    <span className="px-1.5 py-[1px] rounded-[4px] bg-[#EC5543]/18 border border-[#EC5543]/45 text-[#FF8C82] text-[10px] font-extrabold font-mono-num shrink-0">
+                      {docVerificationCounts.rejected}
+                    </span>
+                  </div>
+                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                    Declined verification submissions
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FF8C82] group-hover:translate-x-0.5 transition-all shrink-0" />
+            </button>
+
+            {/* BOX 4: Service Access (Standalone Verified Document Vault) */}
+            <button
+              type="button"
+              onClick={() => setServiceAccessVaultOpen(true)}
+              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#A36BFF]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#211836] border border-[#A36BFF]/55 flex items-center justify-center shrink-0">
+                  <KeyRound className="w-[18px] h-[18px] text-[#D8B8FF]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
+                      Service Access
+                    </span>
+                    <span className="px-1.5 py-[1px] rounded-[4px] bg-[#A36BFF]/18 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10px] font-extrabold font-mono-num shrink-0">
+                      {docVerificationCounts.vault}
+                    </span>
+                  </div>
+                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                    Permanent vault of verified documents
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#D8B8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+            </button>
+          </div>
+        </section>
+
       </div>
 
       {/* SUPER ADMIN ONLY: WITHDRAWAL SERVICE 6-BOX FULLSCREEN WORKSPACE */}
@@ -2529,6 +2732,53 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
           onSaveLiveBalance={onSaveLiveBalance}
           onSwitchToLive={onSwitchToLive}
           onOpenMyAccount={onOpenMyAccount}
+        />
+      )}
+
+      {/* ADMIN ONLY: MANUAL DOCUMENT VERIFICATION FULLSCREEN WORKSPACE (3 Review Tabs) */}
+      {(isSuperAdmin || isCloudAdminConnected) && (
+        <DocumentVerificationAdminOverlay
+          open={docVerificationTab !== null}
+          initialTab={docVerificationTab ?? 'pending'}
+          records={identityVerifications}
+          isCloudAdminConnected={isCloudAdminConnected}
+          onClose={() => setDocVerificationTab(null)}
+          onConnectCloudAdmin={onConnectCloudAdmin}
+          onReview={
+            onReviewIdentityVerification ??
+            (async () => ({
+              ok: false,
+              message: 'Verification review handler is not ready.',
+            }))
+          }
+        />
+      )}
+
+      {/* ADMIN ONLY: STANDALONE SERVICE ACCESS — PERMANENT VERIFIED DOCUMENT VAULT */}
+      {(isSuperAdmin || isCloudAdminConnected) && (
+        <ServiceAccessVaultOverlay
+          open={serviceAccessVaultOpen}
+          vaultRecords={verifiedVaultRecords}
+          approvedIdentityRecords={approvedIdentityRecords}
+          isSuperAdmin={isSuperAdmin}
+          isCloudAdminConnected={isCloudAdminConnected}
+          cloudAuthEmail={cloudAuthEmail}
+          onClose={() => setServiceAccessVaultOpen(false)}
+          onConnectCloudAdmin={onConnectCloudAdmin}
+          onUpdateVaultNote={
+            onUpdateVaultNote ??
+            (async () => ({
+              ok: false,
+              message: 'Vault note handler is not ready.',
+            }))
+          }
+          onArchiveExistingApproved={
+            onArchiveExistingApproved ??
+            (async () => ({
+              ok: false,
+              message: 'Vault sync handler is not ready.',
+            }))
+          }
         />
       )}
 

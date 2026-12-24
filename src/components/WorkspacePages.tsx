@@ -10,6 +10,7 @@ import {
   Globe,
   HelpCircle,
   Info,
+  Loader2,
   Lock,
   Pencil,
   Trophy,
@@ -21,9 +22,18 @@ import { getCurrencyConfig } from '../data/currencies';
 import { TIMEZONE_OPTIONS, useSettings } from '../context/SettingsContext';
 import {
   IdentityVerificationModal,
+  IdentityVerificationSubmitPayload,
+  MyAccountOnboardingSkeleton,
   VerificationStepPopover,
   VerifyAccountIntroModal,
 } from './AccountVerificationGuide';
+import { SegmentedDobInput, validateAndFormatDob } from './SegmentedDobInput';
+import {
+  VerifiedShieldBadge,
+  VerifiedShieldIcon,
+  isServerVerifiedIdentity,
+} from './VerifiedShieldBadge';
+import type { CloudIdentityVerification } from '../firebase';
 
 export type WorkspaceSubTab =
   | 'withdrawal'
@@ -200,10 +210,18 @@ interface AccountPageProps {
   currencySymbol: string;
   liveBalance: number;
   profile: AccountProfileState;
+  onboardingUserKey: string;
+  onboardingStatusReady: boolean;
+  onboardingCompleted: boolean;
+  onCompleteOnboarding: () => void;
   onSaveProfile: (next: AccountProfileState) => void;
   onNavigateTab: (tab: WorkspaceSubTab) => void;
   onOpenExchangeCurrency: () => void;
   onDeleteAccountClick: () => void;
+  verificationRecord?: CloudIdentityVerification | null;
+  isCloudSignedIn?: boolean;
+  onRequestGoogleSignIn?: () => void;
+  onSubmitVerification?: (payload: IdentityVerificationSubmitPayload) => Promise<void>;
 }
 
 export const AccountPage: React.FC<AccountPageProps> = ({
@@ -213,10 +231,18 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   currencySymbol,
   liveBalance,
   profile,
+  onboardingUserKey,
+  onboardingStatusReady,
+  onboardingCompleted,
+  onCompleteOnboarding,
   onSaveProfile,
   onNavigateTab,
   onOpenExchangeCurrency,
   onDeleteAccountClick,
+  verificationRecord = null,
+  isCloudSignedIn = false,
+  onRequestGoogleSignIn,
+  onSubmitVerification,
 }) => {
   const { settings, updateSettings } = useSettings();
   const [draft, setDraft] = useState<AccountProfileState>(profile);
@@ -224,12 +250,55 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     setDraft(profile);
   }, [profile]);
   const [savedToast, setSavedToast] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [dobError, setDobError] = useState<string | null>(null);
   const [step2Hint, setStep2Hint] = useState<string | null>(null);
   const [docExpanded, setDocExpanded] = useState(true);
   const [changingPass, setChangingPass] = useState(false);
   const [passMsg, setPassMsg] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const savedToastTimerRef = useRef<number | null>(null);
+
+  const isServerApproved = isServerVerifiedIdentity(verificationRecord);
+  const prevServerApprovedRef = useRef<boolean>(isServerApproved);
+  const prevStatusForBadgeRef = useRef<string | null>(
+    verificationRecord?.verificationStatus ?? null
+  );
+  const [badgeTransitioning, setBadgeTransitioning] = useState(false);
+  const [badgeJustApproved, setBadgeJustApproved] = useState(false);
+  const badgeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const prevApproved = prevServerApprovedRef.current;
+    const prevStatus = prevStatusForBadgeRef.current;
+    prevServerApprovedRef.current = isServerApproved;
+    prevStatusForBadgeRef.current = verificationRecord?.verificationStatus ?? null;
+
+    if (!prevApproved && isServerApproved && prevStatus === 'pending') {
+      if (badgeTimerRef.current) window.clearTimeout(badgeTimerRef.current);
+      setBadgeTransitioning(true);
+      setBadgeJustApproved(true);
+      badgeTimerRef.current = window.setTimeout(() => {
+        badgeTimerRef.current = null;
+        setBadgeTransitioning(false);
+      }, 340);
+    } else if (!isServerApproved) {
+      if (badgeTimerRef.current) {
+        window.clearTimeout(badgeTimerRef.current);
+        badgeTimerRef.current = null;
+      }
+      setBadgeTransitioning(false);
+      setBadgeJustApproved(false);
+    }
+  }, [isServerApproved, verificationRecord?.verificationStatus]);
+
+  useEffect(() => {
+    return () => {
+      if (badgeTimerRef.current) window.clearTimeout(badgeTimerRef.current);
+    };
+  }, []);
 
   const isIdentitySaved = Boolean(
     profile.firstName.trim() &&
@@ -244,26 +313,112 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       draft.address.trim()
   );
 
-  // Manual verification intro modal pops up when an unverified user opens My Account
-  const [verifyModalOpen, setVerifyModalOpen] = useState<boolean>(
-    () => !profile.uploadedDocName
-  );
+  // One-time My Account onboarding state (never replays once completed for this user)
+  const [onboardingSkeletonActive, setOnboardingSkeletonActive] = useState(false);
+  const [onboardingRevealed, setOnboardingRevealed] = useState(false);
+  const [verifyModalOpen, setVerifyModalOpen] = useState(false);
   const [identityModalOpen, setIdentityModalOpen] = useState(false);
   const [tutorialStep, setTutorialStep] = useState<1 | 2 | 3 | null>(null);
+  const onboardingTriggeredForKeyRef = useRef<string | null>(null);
+  const onboardingTimerRef = useRef<number | null>(null);
+  const onboardingCompletionSentForKeyRef = useRef<string | null>(null);
+
+  const markOnboardingDoneOnce = () => {
+    if (onboardingCompletionSentForKeyRef.current === onboardingUserKey) return;
+    onboardingCompletionSentForKeyRef.current = onboardingUserKey;
+    onCompleteOnboarding();
+  };
+
+  useEffect(() => {
+    return () => {
+      if (onboardingTimerRef.current) {
+        window.clearTimeout(onboardingTimerRef.current);
+        onboardingTimerRef.current = null;
+      }
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (savedToastTimerRef.current) {
+        window.clearTimeout(savedToastTimerRef.current);
+        savedToastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!onboardingStatusReady) return;
+
+    if (onboardingCompleted) {
+      if (onboardingTimerRef.current) {
+        window.clearTimeout(onboardingTimerRef.current);
+        onboardingTimerRef.current = null;
+      }
+      setOnboardingSkeletonActive(false);
+      // Do not close manually opened identity modal if the user just transitioned into it from step 3
+      return;
+    }
+
+    if (onboardingTriggeredForKeyRef.current === onboardingUserKey) return;
+    onboardingTriggeredForKeyRef.current = onboardingUserKey;
+    setOnboardingSkeletonActive(true);
+    setOnboardingRevealed(false);
+
+    onboardingTimerRef.current = window.setTimeout(() => {
+      onboardingTimerRef.current = null;
+      setOnboardingSkeletonActive(false);
+      setOnboardingRevealed(true);
+      setVerifyModalOpen(true);
+    }, 750);
+  }, [onboardingStatusReady, onboardingCompleted, onboardingUserKey]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (tutorialStep === 2 && !isDraftIdentityComplete) {
+    if (isSaving) return;
+
+    // Validate required personal fields & calendar date before saving
+    if (!draft.firstName.trim() || !draft.lastName.trim() || !draft.address.trim()) {
+      setDobError(null);
       setStep2Hint('Please fill in First Name, Last Name, Date of birth, and Address.');
       return;
     }
-    setStep2Hint(null);
-    onSaveProfile(draft);
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2600);
-    if (tutorialStep === 2 && isDraftIdentityComplete) {
-      setTutorialStep(3);
+
+    const dobValidation = validateAndFormatDob(draft.dob);
+    if (!dobValidation.valid || !dobValidation.isoDate) {
+      setStep2Hint(null);
+      setDobError(dobValidation.error || 'Please enter a valid date in DD-MM-YYYY format.');
+      return;
     }
+
+    setDobError(null);
+    setStep2Hint(null);
+    setIsSaving(true);
+
+    const normalizedNext: AccountProfileState = {
+      ...profile,
+      ...draft,
+      firstName: draft.firstName.trim(),
+      lastName: draft.lastName.trim(),
+      address: draft.address.trim(),
+      dob: dobValidation.isoDate, // consistent YYYY-MM-DD storage format
+      // Never mark account verified simply from saving personal info
+      uploadedDocName: profile.uploadedDocName,
+    };
+
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      setDraft(normalizedNext);
+      onSaveProfile(normalizedNext);
+      setIsSaving(false);
+      setDocExpanded(true);
+      setSavedToast(true);
+      if (savedToastTimerRef.current) window.clearTimeout(savedToastTimerRef.current);
+      savedToastTimerRef.current = window.setTimeout(() => setSavedToast(false), 2600);
+      if (tutorialStep === 2) {
+        setTutorialStep(3);
+      }
+    }, 450);
   };
 
   const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -320,8 +475,16 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     onSaveProfile(updated);
   };
 
+  if (!onboardingStatusReady || onboardingSkeletonActive) {
+    return <MyAccountOnboardingSkeleton />;
+  }
+
   return (
-    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll select-none">
+    <div
+      className={`flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll select-none ${
+        onboardingRevealed ? 'mo-page-reveal' : ''
+      }`}
+    >
       <div className="m-[10px] p-[14px] sm:p-[18px] bg-[#212634] rounded-[4px] min-h-[calc(100%-20px)]">
         <SubNavHeader
           activeTab="account"
@@ -388,14 +551,54 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 <div className="text-[13.5px] md:text-[11px] text-[#C6CCE0] md:text-[#8E96B0] tabular-nums mt-1 md:mt-0.5">
                   ID: {accountId}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 mt-1.5 md:mt-1">
-                  {draft.uploadedDocName ? (
-                    <span className="inline-flex items-center gap-1.5 text-[13px] md:text-[11px] font-bold text-white leading-none">
-                      <span className="w-[17px] h-[17px] md:w-[14px] md:h-[14px] rounded-[4px] bg-[#0FAF59] text-white flex items-center justify-center shrink-0">
-                        <Check className="w-3 h-3 md:w-2.5 md:h-2.5 stroke-[3]" />
+                <div className="flex flex-wrap items-center gap-2 mt-1.5 md:mt-1 min-h-[20px]">
+                  {isServerApproved ? (
+                    badgeTransitioning ? (
+                      <span
+                        className="inline-flex items-center gap-1.5 text-[12px] md:text-[11px] font-bold text-[#C6CCE0] leading-none"
+                        aria-live="polite"
+                      >
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0FAF59]" />
+                        <span>Updating...</span>
                       </span>
-                      <span>Verified</span>
-                    </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTutorialStep(null);
+                          setIdentityModalOpen(true);
+                        }}
+                        aria-label="Verified account"
+                        className="inline-flex items-center leading-none cursor-pointer hover:opacity-90 transition-opacity"
+                      >
+                        <VerifiedShieldBadge size="md" animate={badgeJustApproved} />
+                      </button>
+                    )
+                  ) : verificationRecord?.verificationStatus === 'pending' ||
+                    (verificationRecord?.verificationStatus === 'approved' && !isServerApproved) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTutorialStep(null);
+                        setIdentityModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 px-1.5 py-[3px] md:py-[2px] rounded-[3px] bg-[#D98A16] hover:bg-[#EB9B22] text-white text-[11px] md:text-[10px] font-bold leading-none cursor-pointer transition-colors"
+                    >
+                      <Clock className="w-2.5 h-2.5 stroke-[2.8]" />
+                      <span>Pending review</span>
+                    </button>
+                  ) : verificationRecord?.verificationStatus === 'rejected' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTutorialStep(null);
+                        setIdentityModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 px-1.5 py-[3px] md:py-[2px] rounded-[3px] bg-[#E64D3D] hover:bg-[#F25C4D] text-white text-[11px] md:text-[10px] font-bold leading-none cursor-pointer transition-colors"
+                    >
+                      <AlertCircle className="w-2.5 h-2.5 stroke-[2.8]" />
+                      <span>Needs resubmission</span>
+                    </button>
                   ) : (
                     <button
                       type="button"
@@ -442,7 +645,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   prevDisabled
                   onPrev={() => {}}
                   onNext={() => setTutorialStep(2)}
-                  onClose={() => setTutorialStep(null)}
+                  onClose={() => {
+                    setTutorialStep(null);
+                    markOnboardingDoneOnce();
+                  }}
                   className="absolute top-[calc(100%+14px)] left-1/2 -translate-x-1/2"
                 />
               )}
@@ -450,7 +656,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
             {/* Spotlight wrapper for Step 2: Personal data form fields + Save */}
             <div
-              className={`flex flex-col gap-4 md:gap-3.5 relative ${
+              className={`flex flex-col gap-4 md:gap-3.5 relative transition-all duration-200 ${
                 tutorialStep === 2
                   ? 'z-[95] bg-[#212634] rounded-[8px] p-3 -m-3 mt-0 ring-1 ring-white/15 shadow-[0_12px_36px_rgba(0,0,0,0.45)]'
                   : ''
@@ -462,7 +668,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   title="Fill in your personal details"
                   body="Enter your details and save."
                   caret="bottom"
-                  nextDisabled={!isIdentitySaved && !isDraftIdentityComplete}
                   onPrev={() => {
                     setStep2Hint(null);
                     setTutorialStep(1);
@@ -477,6 +682,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   onClose={() => {
                     setStep2Hint(null);
                     setTutorialStep(null);
+                    markOnboardingDoneOnce();
                   }}
                   className="absolute bottom-[calc(100%+14px)] left-1/2 -translate-x-1/2"
                 />
@@ -529,22 +735,20 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 />
               </div>
 
-              {/* Date of birth */}
-              <div className="relative pt-2 md:pt-1.5">
-                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
-                  Date of birth
-                </span>
-                <input
-                  type="text"
-                  value={draft.dob}
-                  onChange={(e) => {
-                    setStep2Hint(null);
-                    setDraft({ ...draft, dob: e.target.value });
-                  }}
-                  placeholder="mm/dd/yyyy"
-                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-white placeholder-[#565E78] focus:outline-none focus:border-[#0095FF]"
-                />
-              </div>
+              {/* Date of birth (DD-MM-YYYY segmented input matching reference video) */}
+              <SegmentedDobInput
+                value={draft.dob}
+                hasError={Boolean(dobError)}
+                disabled={isSaving}
+                onChange={(nextDob) => {
+                  setStep2Hint(null);
+                  setDobError(null);
+                  setDraft((prev) => ({ ...prev, dob: nextDob }));
+                }}
+              />
+              {dobError && (
+                <div className="text-[11.5px] font-medium text-[#FF7A6B] -mt-2">{dobError}</div>
+              )}
 
               {/* Email + Verified tag */}
               <div className="relative pt-2 md:pt-1.5">
@@ -608,9 +812,23 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
               <button
                 type="submit"
-                className="mt-1 h-[48px] md:h-[40px] w-full rounded-[6px] md:rounded-[5px] bg-[#0088F0] hover:bg-[#1997FA] active:scale-[0.99] transition-all text-white text-[14.5px] md:text-[13px] font-bold cursor-pointer"
+                disabled={isSaving}
+                className={`mt-1 h-[48px] md:h-[40px] w-full rounded-[6px] md:rounded-[5px] bg-[#0088F0] transition-all text-white text-[14.5px] md:text-[13px] font-bold flex items-center justify-center gap-2 ${
+                  isSaving
+                    ? 'opacity-85 cursor-wait'
+                    : 'hover:bg-[#1997FA] active:scale-[0.99] cursor-pointer'
+                }`}
               >
-                {savedToast ? '✓ Saved' : 'Save'}
+                {isSaving ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>Saving...</span>
+                  </>
+                ) : savedToast ? (
+                  '✓ Saved'
+                ) : (
+                  'Save'
+                )}
               </button>
             </div>
           </form>
@@ -631,16 +849,103 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   step={3}
                   title="Upload a valid ID to complete verification"
                   body="To confirm your identity, please upload photos or scans to the «Documents verification» section."
-                  italicNote="👉 After this step, your documents will be reviewed."
+                  italicNote="After this step, your documents will be reviewed."
                   caret="right"
                   onPrev={() => setTutorialStep(2)}
-                  onNext={() => setTutorialStep(null)}
-                  onClose={() => setTutorialStep(null)}
+                  onNext={() => {
+                    setTutorialStep(null);
+                    markOnboardingDoneOnce();
+                    setIdentityModalOpen(true);
+                  }}
+                  onClose={() => {
+                    setTutorialStep(null);
+                    markOnboardingDoneOnce();
+                  }}
                   className="absolute bottom-[calc(100%+14px)] left-1/2 -translate-x-1/2 xl:bottom-auto xl:left-auto xl:translate-x-0 xl:right-[calc(100%+18px)] xl:top-[-4px]"
                 />
               )}
 
-              {!isIdentitySaved && !draft.uploadedDocName ? (
+              {isServerApproved ? (
+                <div className="mo-doc-reveal rounded-[6px] bg-[#12271E] border border-[#0FAF59]/65 p-4 flex flex-col gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <VerifiedShieldIcon
+                      className="w-[18px] h-[20px]"
+                      animate={badgeJustApproved}
+                    />
+                    <span className="text-[13.5px] font-bold text-white">
+                      Identity Verification Complete
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-[#C9E9D6] leading-relaxed">
+                    Congratulations! Your identity has been successfully verified. Your account
+                    verification is complete.
+                  </p>
+                  {verificationRecord && verificationRecord.reviewedAtMs > 0 && (
+                    <div className="text-[11px] text-[#8CD9AE] font-medium">
+                      Verified on{' '}
+                      {new Intl.DateTimeFormat('en-GB', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      }).format(new Date(verificationRecord.reviewedAtMs))}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIdentityModalOpen(true)}
+                    className="mt-1 self-start text-[11.5px] font-bold text-[#2CE07F] hover:text-[#5EF0A0] hover:underline cursor-pointer"
+                  >
+                    View verification summary
+                  </button>
+                </div>
+              ) : verificationRecord?.verificationStatus === 'pending' ||
+                (verificationRecord?.verificationStatus === 'approved' && !isServerApproved) ? (
+                <div className="mo-doc-reveal rounded-[6px] bg-[#282115] border border-[#F5A623]/60 p-4 flex flex-col gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="w-[20px] h-[20px] rounded-full bg-[#F5A623] text-[#1C1F2D] flex items-center justify-center shrink-0">
+                      <Clock className="w-3 h-3 stroke-[2.8]" />
+                    </span>
+                    <span className="text-[13.5px] font-bold text-[#FFC470]">
+                      Verifying your ID
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-[#F1DFC0] leading-relaxed">
+                    Your documents have been submitted and are waiting for manual admin review.
+                    This may take a few minutes.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setIdentityModalOpen(true)}
+                    className="mt-1 w-full h-[38px] rounded-[5px] bg-[#D98A16] hover:bg-[#EB9B22] text-white text-[12.5px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>View Verification Status</span>
+                  </button>
+                </div>
+              ) : verificationRecord?.verificationStatus === 'rejected' ? (
+                <div className="mo-doc-reveal rounded-[6px] bg-[#2D1C22] border border-[#EC5543]/65 p-4 flex flex-col gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="w-[20px] h-[20px] rounded-full bg-[#EC5543] text-white flex items-center justify-center shrink-0">
+                      <AlertCircle className="w-3 h-3 stroke-[2.8]" />
+                    </span>
+                    <span className="text-[13.5px] font-bold text-[#FF9C93]">
+                      Needs resubmission
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-[#F4D0CD] leading-relaxed">
+                    {verificationRecord.rejectionReason ||
+                      "Some details couldn't be verified. Please review and resubmit your documents."}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setIdentityModalOpen(true)}
+                    className="mt-1 w-full h-[38px] rounded-[5px] bg-[#0088F0] hover:bg-[#1997FA] text-white text-[12.5px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Resubmit Documents</span>
+                  </button>
+                </div>
+              ) : !isIdentitySaved && tutorialStep !== 3 ? (
                 <div className="rounded-[6px] bg-[#2B1F2B]/70 border border-[#5E303C] p-4 flex items-center gap-3">
                   <span className="w-[22px] h-[22px] rounded-full bg-[#8D3947] text-[#212634] flex items-center justify-center shrink-0">
                     <AlertCircle className="w-3.5 h-3.5 stroke-[2.8]" />
@@ -650,7 +955,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="rounded-[6px] bg-[#1D283C] border border-[#0088F0]/70 p-4">
+                <div className="mo-doc-reveal rounded-[6px] bg-[#1D283C] border border-[#0088F0]/70 p-4">
                   <button
                     type="button"
                     onClick={() => setDocExpanded((v) => !v)}
@@ -682,22 +987,14 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                         type="button"
                         onClick={() => {
                           setTutorialStep(null);
+                          markOnboardingDoneOnce();
                           setIdentityModalOpen(true);
                         }}
-                        className="w-full h-[40px] rounded-[5px] bg-[#0088F0] hover:bg-[#1997FA] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                        className="w-full h-[40px] rounded-[5px] bg-[#0088F0] hover:bg-[#1997FA] active:scale-[0.985] text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-all"
                       >
                         <Upload className="w-3.5 h-3.5" />
-                        <span>
-                          {draft.uploadedDocName ? 'Upload Another Document' : 'Upload Documents'}
-                        </span>
+                        <span>Upload Documents</span>
                       </button>
-
-                      {draft.uploadedDocName && (
-                        <div className="mt-2.5 p-2 rounded-[4px] bg-[#0FAF59]/15 border border-[#0FAF59]/40 text-[11px] text-[#13C264] flex items-center gap-1.5">
-                          <Check className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">Uploaded: {draft.uploadedDocName}</span>
-                        </div>
-                      )}
 
                       <p className="text-[10px] text-[#7D859F] leading-snug mt-3">
                         Account verification means the provision of an official document certifying
@@ -905,8 +1202,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       {/* Dim spotlight overlay during 3-step verification tutorial */}
       {tutorialStep !== null && (
         <div
-          className="fixed inset-0 z-[90] bg-[#10141F]/70 backdrop-blur-[0.5px]"
+          className="fixed inset-0 z-[90] bg-[#10141F]/72 backdrop-blur-[1px] mo-backdrop-in cursor-pointer"
           aria-hidden="true"
+          onClick={() => {
+            setStep2Hint(null);
+            setTutorialStep(null);
+            markOnboardingDoneOnce();
+          }}
         />
       )}
 
@@ -919,14 +1221,22 @@ export const AccountPage: React.FC<AccountPageProps> = ({
         }}
         onLater={() => {
           setVerifyModalOpen(false);
+          markOnboardingDoneOnce();
         }}
       />
 
-      {/* Identity Verification (Data and Privacy) modal */}
+      {/* Identity Verification (Data and Privacy + Real-time Manual Review) modal */}
       <IdentityVerificationModal
         open={identityModalOpen}
         initialCountry={draft.country || profile.country}
-        onClose={() => setIdentityModalOpen(false)}
+        verificationRecord={verificationRecord}
+        isCloudSignedIn={isCloudSignedIn}
+        onRequestGoogleSignIn={onRequestGoogleSignIn}
+        onSubmitVerification={onSubmitVerification}
+        onClose={() => {
+          setIdentityModalOpen(false);
+          markOnboardingDoneOnce();
+        }}
       />
     </div>
   );

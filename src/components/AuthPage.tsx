@@ -12,14 +12,22 @@ import {
   Eye,
   EyeOff,
   Globe,
+  MailCheck,
   RefreshCw,
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { User } from 'firebase/auth';
 import { CURRENCIES, CurrencyCode } from '../data/currencies';
 import {
   getMyCloudWallet,
+  loginWithEmailPassword,
+  registerWithEmailPassword,
+  reloadFirebaseUser,
+  resendVerificationEmail,
+  sendFirebasePasswordReset,
   signInWithGooglePopup,
+  signOutFirebaseAuth,
   syncMyCloudWalletAndProfile,
 } from '../firebase';
 import { ManagedUserRecord, UserLockState } from '../types/trading';
@@ -634,8 +642,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [showForgotNewPassword, setShowForgotNewPassword] = useState(false);
   const [showForgotConfirmPassword, setShowForgotConfirmPassword] = useState(false);
   const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotSuccessMsg, setForgotSuccessMsg] = useState<string | null>(null);
   const [forgotSaving, setForgotSaving] = useState(false);
   const [forgotTargetUser, setForgotTargetUser] = useState<DemoAuthUserRecord | null>(null);
+
+  // Firebase Email Verification gate (enforces verified email for live Firestore access)
+  const [verifyEmailStep, setVerifyEmailStep] = useState<{
+    email: string;
+    uid: string;
+    country: string;
+    currency: CurrencyCode;
+    origin: 'register' | 'login';
+  } | null>(null);
+  const [verifyEmailChecking, setVerifyEmailChecking] = useState(false);
+  const [verifyEmailResending, setVerifyEmailResending] = useState(false);
+  const [verifyEmailCooldown, setVerifyEmailCooldown] = useState(0);
+  const [verifyEmailMsg, setVerifyEmailMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Registration state
   const [regCountry, setRegCountry] = useState('');
@@ -720,10 +742,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setShowForgotNewPassword(false);
     setShowForgotConfirmPassword(false);
     setForgotError(null);
+    setForgotSuccessMsg(null);
     setForgotSaving(false);
     setForgotTargetUser(null);
     setBannerVisible(false);
     setGeneratedCode(null);
+  };
+
+  const clearVerifyEmailFlow = async (shouldSignOut = false) => {
+    setVerifyEmailStep(null);
+    setVerifyEmailMsg(null);
+    setVerifyEmailCooldown(0);
+    setVerifyEmailChecking(false);
+    setVerifyEmailResending(false);
+    if (shouldSignOut) {
+      await signOutFirebaseAuth();
+    }
   };
 
   const handleTabSwitch = (next: AuthTab, shouldScrollTop = true) => {
@@ -733,6 +767,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setRegError(null);
     setCountryDropdownOpen(false);
     resetForgotFlow();
+    if (verifyEmailStep) {
+      void clearVerifyEmailFlow(true);
+    }
     if (next === 'register') {
       resetOtpFlow();
     }
@@ -740,6 +777,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       scrollToTopSmooth();
     }
   };
+
+  // Cooldown timer for Resend Verification Email button
+  useEffect(() => {
+    if (verifyEmailCooldown <= 0) return;
+    const id = window.setInterval(() => {
+      setVerifyEmailCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [verifyEmailCooldown]);
 
   const buildManagedRecordFromAuth = (authUser: DemoAuthUserRecord): ManagedUserRecord => {
     const existing = managedUsers.find(
@@ -789,7 +835,234 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
   };
 
-  /* REGISTRATION: Direct login into Demo account (NO 6-digit code on first signup!) */
+  /* Shared helper: Hydrate cloud wallet/profile & enter app live for ANY verified Firebase user */
+  const completeVerifiedFirebaseSession = async (
+    fbUser: User,
+    opts: {
+      origin: 'login' | 'register';
+      country?: string;
+      currency?: CurrencyCode;
+    }
+  ): Promise<boolean> => {
+    const emailClean = (fbUser.email || '').trim().toLowerCase();
+    if (!emailClean) return false;
+
+    if (fbUser.emailVerified) {
+      try {
+        await fbUser.getIdToken(true);
+      } catch (tokenErr) {
+        console.error('Firebase token refresh warning:', tokenErr);
+      }
+    }
+
+    const existingWallet = await getMyCloudWallet(fbUser.uid);
+    if (existingWallet?.adminIsClosed) {
+      const reasonMsg = existingWallet.adminClosedReason
+        ? `This account has been closed: ${existingWallet.adminClosedReason}`
+        : 'This account has been closed by administrator.';
+      await signOutFirebaseAuth();
+      setVerifyEmailStep(null);
+      setTab('login');
+      setLoginError(reasonMsg);
+      return false;
+    }
+
+    const localMatch = managedUsers.find(
+      (u) =>
+        u.email.toLowerCase() === emailClean ||
+        (existingWallet && u.uid === existingWallet.accountUid)
+    );
+
+    const now = Date.now();
+    const uid = existingWallet?.accountUid || localMatch?.uid || generateUid();
+    const id = localMatch?.id || `fb-user-${uid}`;
+    const displayParts = (fbUser.displayName || '').trim().split(/\s+/);
+    const firstName = localMatch?.firstName || displayParts[0] || '';
+    const lastName = localMatch?.lastName || displayParts.slice(1).join(' ') || '';
+    const nickname =
+      existingWallet?.nickname ||
+      localMatch?.nickname ||
+      (fbUser.displayName?.trim() || `#${uid}`);
+    const chosenCountry =
+      existingWallet?.country ||
+      localMatch?.country ||
+      (opts.country && opts.country.trim()) ||
+      regCountry.trim() ||
+      'Bangladesh';
+    const chosenCurrency = (existingWallet?.currency ||
+      localMatch?.currency ||
+      opts.currency ||
+      regCurrency ||
+      'USD') as CurrencyCode;
+
+    let parsedLock: UserLockState | null = localMatch?.lockState ?? null;
+    if (existingWallet && (existingWallet.lastAdminLockUpdatedAtMs ?? 0) > 0) {
+      if (existingWallet.adminLockJson) {
+        try {
+          const raw = JSON.parse(existingWallet.adminLockJson) as UserLockState;
+          parsedLock = raw && typeof raw.locked === 'boolean' ? raw : null;
+        } catch {
+          parsedLock = null;
+        }
+      } else {
+        parsedLock = null;
+      }
+    }
+
+    const resolvedLiveBalance = existingWallet
+      ? existingWallet.liveBalance
+      : localMatch?.liveBalance ?? 0;
+    const resolvedDemoBalance = existingWallet
+      ? existingWallet.demoBalance
+      : localMatch?.demoBalance ?? 10000;
+    const resolvedVipIndicators = existingWallet
+      ? Boolean(existingWallet.vipIndicatorsGranted)
+      : Boolean(localMatch?.vipIndicatorsEnabled);
+
+    const userRecord: ManagedUserRecord = {
+      id,
+      uid,
+      nickname,
+      email: emailClean,
+      firstName,
+      lastName,
+      dob: localMatch?.dob || '',
+      country: chosenCountry,
+      address: localMatch?.address || '',
+      avatarUrl: localMatch?.avatarUrl ?? fbUser.photoURL ?? null,
+      liveBalance: resolvedLiveBalance,
+      demoBalance: resolvedDemoBalance,
+      currency: chosenCurrency,
+      isOnline: true,
+      lastSeenLabel: 'Cloud active',
+      licenseKey: localMatch?.licenseKey ?? null,
+      vipIndicatorsEnabled: resolvedVipIndicators,
+      vipMembersEnabled: localMatch?.vipMembersEnabled ?? false,
+      reminderMessage: null,
+      lockState: parsedLock,
+      isClosed: false,
+      closedReason: '',
+      closedAtMs: null,
+      isCurrentSession: true,
+      cloudOwnerUid: fbUser.uid,
+      isCloudSynced: true,
+      lastAdminBalanceSetAtMs: existingWallet?.lastAdminBalanceSetAtMs ?? 0,
+      lastAdminVipUpdatedAtMs: existingWallet?.lastAdminVipUpdatedAtMs ?? 0,
+      lastAdminMessageAtMs: existingWallet?.lastAdminMessageAtMs ?? 0,
+      lastAdminLockUpdatedAtMs: existingWallet?.lastAdminLockUpdatedAtMs ?? 0,
+      lastAdminCloseUpdatedAtMs: existingWallet?.lastAdminCloseUpdatedAtMs ?? 0,
+    };
+
+    try {
+      await syncMyCloudWalletAndProfile({
+        accountUid: uid,
+        email: emailClean,
+        nickname,
+        country: chosenCountry,
+        currency: chosenCurrency,
+        liveBalance: resolvedLiveBalance,
+        demoBalance: resolvedDemoBalance,
+        isOnline: true,
+        syncBalance: false,
+      });
+    } catch (syncErr) {
+      console.error('Firebase cloud profile sync warning:', syncErr);
+    }
+
+    const session: DemoAuthSession = {
+      userId: id,
+      email: emailClean,
+      loggedInAtMs: now,
+      lastActiveAtMs: now,
+      rememberMe: true,
+    };
+
+    setVerifyEmailStep(null);
+    onRegisterUser(userRecord);
+    onLoginComplete(userRecord, session, existingWallet ? 'login' : 'register');
+    return true;
+  };
+
+  /* Helper: Verify email status on demand or tab return */
+  const handleCheckEmailVerified = async (silent = false) => {
+    if (!verifyEmailStep || verifyEmailChecking) return;
+    setVerifyEmailChecking(true);
+    if (!silent) setVerifyEmailMsg(null);
+    try {
+      const refreshed = await reloadFirebaseUser();
+      if (refreshed && refreshed.emailVerified) {
+        setVerifyEmailMsg({
+          ok: true,
+          text: 'Email verified! Opening your account...',
+        });
+        await completeVerifiedFirebaseSession(refreshed, {
+          origin: verifyEmailStep.origin,
+          country: verifyEmailStep.country,
+          currency: verifyEmailStep.currency,
+        });
+      } else if (!silent) {
+        setVerifyEmailMsg({
+          ok: false,
+          text: 'Not verified yet. Open the link sent to your email inbox (check Spam/Junk too), then click again.',
+        });
+      }
+    } catch {
+      if (!silent) {
+        setVerifyEmailMsg({
+          ok: false,
+          text: 'Could not check verification status. Please check your internet and try again.',
+        });
+      }
+    } finally {
+      setVerifyEmailChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!verifyEmailStep) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void handleCheckEmailVerified(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [verifyEmailStep]);
+
+  const handleResendVerificationEmail = async () => {
+    if (!verifyEmailStep || verifyEmailResending || verifyEmailCooldown > 0) return;
+    setVerifyEmailResending(true);
+    setVerifyEmailMsg(null);
+    try {
+      await resendVerificationEmail();
+      setVerifyEmailCooldown(60);
+      setVerifyEmailMsg({
+        ok: true,
+        text: `Verification link re-sent to ${verifyEmailStep.email}. Check your Inbox and Spam/Junk folder.`,
+      });
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/too-many-requests') {
+        setVerifyEmailCooldown(60);
+        setVerifyEmailMsg({
+          ok: false,
+          text: 'Too many requests. Please wait a minute before sending another verification email.',
+        });
+      } else {
+        setVerifyEmailMsg({
+          ok: false,
+          text: 'Could not resend verification email. Please try again in a moment.',
+        });
+      }
+    } finally {
+      setVerifyEmailResending(false);
+    }
+  };
+
+  /* REGISTRATION: Real Firebase Auth (enforces 1 unique account per email globally) */
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError(null);
@@ -813,76 +1086,53 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       return;
     }
 
-    const existingUsers = loadDemoAuthUsers();
-    if (existingUsers.some((u) => u.email.toLowerCase() === emailClean)) {
-      setRegError('An account with this email already exists. Please log in.');
-      return;
-    }
-
     setRegSubmitting(true);
     try {
-      const salt = generateSalt();
-      const passwordHash = await hashDemoPassword(regPassword, salt);
-      const uid = generateUid();
-      const id = `demo-user-${uid}`;
-      const now = Date.now();
-
-      const newAuthUser: DemoAuthUserRecord = {
-        id,
-        uid,
+      const { user, verificationSent } = await registerWithEmailPassword(emailClean, regPassword);
+      setVerifyEmailStep({
         email: emailClean,
-        firstName: '',
-        lastName: '',
+        uid: user.uid,
         country: chosenCountry,
         currency: regCurrency,
-        passwordSalt: salt,
-        passwordHash,
-        promoCode: regPromoCode.trim().toUpperCase() || undefined,
-        createdAtMs: now,
-      };
-
-      const nextUsers = [newAuthUser, ...existingUsers];
-      saveDemoAuthUsers(nextUsers);
-
-      const newManagedUser: ManagedUserRecord = {
-        id,
-        uid,
-        nickname: `#${uid}`,
-        email: emailClean,
-        firstName: '',
-        lastName: '',
-        dob: '',
-        country: chosenCountry,
-        address: '',
-        avatarUrl: null,
-        liveBalance: 0,
-        demoBalance: 10000,
-        currency: regCurrency,
-        isOnline: true,
-        lastSeenLabel: 'Active session',
-        licenseKey: null,
-        vipIndicatorsEnabled: false,
-        vipMembersEnabled: false,
-        reminderMessage: null,
-        lockState: null,
-        isClosed: false,
-        closedReason: '',
-        closedAtMs: null,
-        isCurrentSession: true,
-      };
-
-      const session: DemoAuthSession = {
-        userId: id,
-        email: emailClean,
-        loggedInAtMs: now,
-        lastActiveAtMs: now,
-        rememberMe: true,
-      };
-
-      onRegisterUser(newManagedUser);
-      onLoginComplete(newManagedUser, session, 'register');
-    } catch {
-      setRegError('Could not complete registration. Please try again.');
+        origin: 'register',
+      });
+      setVerifyEmailCooldown(verificationSent ? 60 : 0);
+      setVerifyEmailMsg(
+        verificationSent
+          ? {
+              ok: true,
+              text: `We sent a verification link to ${emailClean}. Open it from your inbox (or Spam/Junk folder), then press "I've Verified — Continue".`,
+            }
+          : {
+              ok: false,
+              text: 'Account created, but we could not send the email right now. Please tap "Resend Verification Email".',
+            }
+      );
+      scrollToTopSmooth();
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/email-already-in-use') {
+        setRegError(
+          'This email is already registered. Only one account is allowed per email address — please switch to the Login tab.'
+        );
+      } else if (code === 'auth/weak-password') {
+        setRegError('Password is too weak. Please choose at least 6 characters.');
+      } else if (code === 'auth/invalid-email') {
+        setRegError('Please enter a valid email address.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setRegError(
+          'Email/Password sign-in is not enabled in Firebase Authentication yet. Please enable it in Firebase Console.'
+        );
+      } else if (code === 'auth/too-many-requests') {
+        setRegError('Too many registration attempts. Please wait a few minutes and try again.');
+      } else if (code === 'auth/network-request-failed') {
+        setRegError('Network error. Please check your internet connection and try again.');
+      } else {
+        setRegError('Could not complete registration. Please try again.');
+      }
     } finally {
       setRegSubmitting(false);
     }
@@ -1042,7 +1292,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
   };
 
-  /* LOGIN STEP 1: Verify email + password, then show top 6-digit code banner */
+  /* LOGIN: Real Firebase Email & Password Sign-In (live cloud sync + verified email gate) */
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
@@ -1056,44 +1306,53 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
     setLoginSubmitting(true);
     try {
-      const users = loadDemoAuthUsers();
-      const found = users.find((u) => u.email.toLowerCase() === emailClean);
-      if (!found) {
-        setLoginError('Account not found. Please register first.');
+      const fbUser = await loginWithEmailPassword(emailClean, loginPassword);
+      if (!fbUser.emailVerified) {
+        setVerifyEmailStep({
+          email: emailClean,
+          uid: fbUser.uid,
+          country: regCountry.trim() || 'Bangladesh',
+          currency: regCurrency,
+          origin: 'login',
+        });
+        setVerifyEmailCooldown(0);
+        setVerifyEmailMsg({
+          ok: false,
+          text: `Your email (${emailClean}) is not verified yet. Please click the verification link in your inbox (or Spam/Junk folder), or send a new one below.`,
+        });
+        scrollToTopSmooth();
         return;
       }
 
-      const computedHash = await hashDemoPassword(loginPassword, found.passwordSalt);
-      if (computedHash !== found.passwordHash) {
-        setLoginError('Incorrect email or password.');
-        return;
-      }
-
-      const managedRec = managedUsers.find(
-        (u) => u.id === found.id || u.email.toLowerCase() === emailClean
-      );
-      if (managedRec?.isClosed) {
+      await completeVerifiedFirebaseSession(fbUser, { origin: 'login' });
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found'
+      ) {
         setLoginError(
-          managedRec.closedReason
-            ? `This account is closed: ${managedRec.closedReason}`
-            : 'This account has been closed by administrator.'
+          'Incorrect email or password. If you do not have an account yet, please switch to Registration.'
         );
-        return;
+      } else if (code === 'auth/invalid-email') {
+        setLoginError('Please enter a valid email address.');
+      } else if (code === 'auth/user-disabled') {
+        setLoginError('This account has been disabled by administrator.');
+      } else if (code === 'auth/too-many-requests') {
+        setLoginError(
+          'Too many failed login attempts. Please wait a few minutes or reset your password.'
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setLoginError('Email/Password sign-in is not enabled in Firebase Console.');
+      } else if (code === 'auth/network-request-failed') {
+        setLoginError('Network error. Please check your internet connection.');
+      } else {
+        setLoginError('Login failed. Please try again.');
       }
-
-      const code = generateSixDigitCode();
-      setPendingAuthUser(found);
-      setOtpDigits(['', '', '', '', '', '']);
-      setOtpError(null);
-      setOtpStep(true);
-      showCodeBanner(code, 'login');
-      scrollToTopSmooth();
-
-      window.setTimeout(() => {
-        otpInputRefs.current[0]?.focus();
-      }, 120);
-    } catch {
-      setLoginError('Login failed. Please try again.');
     } finally {
       setLoginSubmitting(false);
     }
@@ -1167,23 +1426,39 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
   };
 
-  /* Forgot password handlers */
-  const handleForgotEmailSubmit = (e: React.FormEvent) => {
+  /* Forgot password handler: Real Firebase Password Reset Email */
+  const handleForgotEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setForgotError(null);
+    setForgotSuccessMsg(null);
     const emailClean = forgotEmail.trim().toLowerCase();
-    const users = loadDemoAuthUsers();
-    const found = users.find((u) => u.email.toLowerCase() === emailClean);
-    if (!found) {
-      setForgotError('No registered account found with this email.');
+    if (!emailClean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailClean)) {
+      setForgotError('Please enter a valid registered email address.');
       return;
     }
-    setForgotTargetUser(found);
-    setForgotNewPassword('');
-    setForgotConfirmPassword('');
-    setShowForgotNewPassword(false);
-    setShowForgotConfirmPassword(false);
-    setForgotStep('reset');
+    setForgotSaving(true);
+    try {
+      await sendFirebasePasswordReset(emailClean);
+      setForgotSuccessMsg(
+        `If an account exists for ${emailClean}, a password reset link has been sent. Please check your inbox and Spam/Junk folder.`
+      );
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/invalid-email') {
+        setForgotError('Please enter a valid email address.');
+      } else if (code === 'auth/too-many-requests') {
+        setForgotError('Too many reset requests. Please wait a few minutes and try again.');
+      } else if (code === 'auth/network-request-failed') {
+        setForgotError('Network error. Please check your internet connection.');
+      } else {
+        setForgotError('Could not send password reset email. Please try again.');
+      }
+    } finally {
+      setForgotSaving(false);
+    }
   };
 
   const handleForgotResetSubmit = async (e: React.FormEvent) => {
@@ -1222,7 +1497,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
   };
 
-  const headingTitle = otpStep
+  const headingTitle = verifyEmailStep
+    ? 'Verify Your Email'
+    : otpStep
     ? 'Two-Step Verification'
     : forgotStep !== 'closed'
     ? 'Reset Your Password'
@@ -1245,7 +1522,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     },
     verification: {
       title: 'Verification',
-      body: 'Demo accounts are saved locally in your browser. Returning sign-ins use a quick 6-digit verification code delivered directly via the top notification banner.',
+      body: 'Accounts use secure Firebase Authentication with email verification. Once your email is verified, your wallet, trades, and identity verification sync live across all devices.',
     },
     reviews: {
       title: 'Reviews',
@@ -1257,7 +1534,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     },
     affiliate: {
       title: 'Affiliate Program',
-      body: 'Affiliate tools are unavailable in this local demo workspace. Sign in to explore trading charts, signals, and analytics.',
+      body: 'Affiliate tools are unavailable in this workspace. Sign in to explore trading charts, signals, and analytics.',
     },
     blog: {
       title: 'Trading Updates & Insights',
@@ -1265,11 +1542,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     },
     agreement: {
       title: 'Service Agreement',
-      body: 'This workspace runs local demo authentication saved in your browser. Registered accounts are stored locally for practice access with $10,000 demo funds and $0 live balance. Active sessions stay signed in for up to 3 days of inactivity.',
+      body: 'Each email address may register only one account. Accounts start with $10,000 demo funds and $0 live balance, synced across devices once your email is verified.',
     },
     privacy: {
       title: 'Privacy Policy',
-      body: 'Demo account records and trading history are stored strictly in your local browser storage. No real emails are dispatched and no password is sent externally.',
+      body: 'Account authentication is secured by Firebase Authentication. Private profile and identity verification documents are restricted strictly to the account owner and authorized administrators.',
     },
     risk: {
       title: 'Risk Disclosure',
@@ -1480,7 +1757,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             className="w-full max-w-[460px] rounded-[8px] lg:rounded-[6px] bg-[#272C3D] border border-[#32384D] shadow-[0_24px_64px_rgba(0,0,0,0.42)] overflow-visible"
           >
             {/* Card Header Band with Centered Segmented Switcher */}
-            {!otpStep && forgotStep === 'closed' && (
+            {!verifyEmailStep && !otpStep && forgotStep === 'closed' && (
               <div className="px-5 pt-5 pb-4 lg:px-4 lg:py-4 rounded-t-[8px] lg:rounded-t-[6px]">
                 <div className="flex items-center justify-center pb-4 lg:pb-0 border-b border-[#343A4E] lg:border-b-0">
                   <div className="inline-grid grid-cols-2 w-full max-w-[260px] lg:max-w-[212px] p-[4px] rounded-[6px] lg:rounded-[5px] bg-[#3C4155]">
@@ -1512,8 +1789,87 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               </div>
             )}
 
+            {/* EMAIL VERIFICATION LINK GATE */}
+            {verifyEmailStep && (
+              <div className="px-5 sm:px-9 py-8 flex flex-col items-center text-center gap-5">
+                <div className="w-[62px] h-[62px] rounded-full bg-[#289BFF]/15 border border-[#289BFF]/45 flex items-center justify-center text-[#4FB2FF]">
+                  <MailCheck className="w-7 h-7" />
+                </div>
+
+                <div className="space-y-2">
+                  <h2 className="text-[19px] font-extrabold text-white">
+                    Confirm Your Email Address
+                  </h2>
+                  <p className="text-[13px] text-[#AEB6CC] leading-relaxed">
+                    We sent a verification link to{' '}
+                    <strong className="text-white break-all">{verifyEmailStep.email}</strong>. Open
+                    that email (check your <strong className="text-[#DCE1EE]">Spam / Junk</strong>{' '}
+                    folder too) and click the link to activate your live account.
+                  </p>
+                </div>
+
+                {verifyEmailMsg && (
+                  <div
+                    className={`w-full rounded-[6px] border px-3.5 py-2.5 text-[12.5px] font-medium leading-snug ${
+                      verifyEmailMsg.ok
+                        ? 'bg-[#0FAF59]/15 border-[#0FAF59]/45 text-[#6DF2A8]'
+                        : 'bg-[#E05246]/15 border-[#E05246]/45 text-[#FF9B92]'
+                    }`}
+                  >
+                    {verifyEmailMsg.text}
+                  </div>
+                )}
+
+                <div className="w-full flex flex-col gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={verifyEmailChecking}
+                    onClick={() => void handleCheckEmailVerified(false)}
+                    className="w-full h-[46px] rounded-[5px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-60 text-white text-[14px] font-bold shadow-[0_8px_22px_rgba(15,175,89,0.28)] flex items-center justify-center gap-2 cursor-pointer transition-all"
+                  >
+                    <Check className="w-4 h-4 stroke-[2.8]" />
+                    <span>
+                      {verifyEmailChecking ? 'Checking...' : "I've Verified — Continue"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={verifyEmailResending || verifyEmailCooldown > 0}
+                    onClick={() => void handleResendVerificationEmail()}
+                    className="w-full h-[42px] rounded-[5px] bg-[#343A4E] hover:bg-[#414962] disabled:opacity-60 text-white text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${verifyEmailResending ? 'animate-spin' : ''}`}
+                    />
+                    <span>
+                      {verifyEmailCooldown > 0
+                        ? `Resend Link in ${verifyEmailCooldown}s`
+                        : verifyEmailResending
+                        ? 'Sending...'
+                        : 'Resend Verification Email'}
+                    </span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    void clearVerifyEmailFlow(true);
+                    setTab('login');
+                    setLoginEmail(verifyEmailStep.email);
+                    setLoginPassword('');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#9BA3BC] hover:text-white cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Use Another Email / Back to Login</span>
+                </button>
+              </div>
+            )}
+
             {/* LOGIN TAB: Email & Password */}
-            {tab === 'login' && !otpStep && forgotStep === 'closed' && (
+            {tab === 'login' && !verifyEmailStep && !otpStep && forgotStep === 'closed' && (
               <form
                 onSubmit={handleLoginSubmit}
                 className="px-5 sm:px-10 pt-8 pb-8 flex flex-col gap-5"
@@ -1711,19 +2067,25 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               </div>
             )}
 
-            {/* FORGOT PASSWORD FLOW */}
-            {(forgotStep === 'email' || forgotStep === 'reset') && (
+            {/* FORGOT PASSWORD FLOW (Real Firebase Reset Email) */}
+            {!verifyEmailStep && (forgotStep === 'email' || forgotStep === 'reset') && (
               <form
-                onSubmit={handleForgotEmailSubmit}
+                onSubmit={(e) => void handleForgotEmailSubmit(e)}
                 className="px-5 sm:px-9 py-7 flex flex-col gap-5"
               >
                 <p className="text-[12.5px] text-[#9BA3BC] text-center">
-                  Enter your registered email address to reset your password.
+                  Enter your registered email address and we&apos;ll send a secure password reset link to your inbox.
                 </p>
 
-                {forgotStep === 'email' && forgotError && (
+                {forgotError && (
                   <div className="rounded-[5px] bg-[#E05246]/15 border border-[#E05246]/45 px-3.5 py-2.5 text-[12.5px] font-medium text-[#FF9B92]">
                     {forgotError}
+                  </div>
+                )}
+
+                {forgotSuccessMsg && (
+                  <div className="rounded-[5px] bg-[#0FAF59]/15 border border-[#0FAF59]/45 px-3.5 py-2.5 text-[12.5px] font-medium text-[#6DF2A8]">
+                    {forgotSuccessMsg}
                   </div>
                 )}
 
@@ -1739,9 +2101,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full h-[48px] rounded-[5px] bg-[#289BFF] hover:bg-[#3CA5FF] text-white text-[14px] font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  disabled={forgotSaving}
+                  className="w-full h-[48px] rounded-[5px] bg-[#289BFF] hover:bg-[#3CA5FF] disabled:opacity-60 text-white text-[14px] font-bold flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <span>Send Reset Code</span>
+                  <span>{forgotSaving ? 'Sending Link...' : 'Send Reset Link'}</span>
                   <ArrowRight className="w-4 h-4 stroke-[2.4]" />
                 </button>
 
@@ -1757,7 +2120,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             )}
 
             {/* REGISTRATION TAB matching Screenshot 2 */}
-            {tab === 'register' && forgotStep === 'closed' && (
+            {tab === 'register' && !verifyEmailStep && forgotStep === 'closed' && (
               <form
                 onSubmit={handleRegisterSubmit}
                 className="px-5 sm:px-10 pt-7 pb-8 flex flex-col gap-[18px]"

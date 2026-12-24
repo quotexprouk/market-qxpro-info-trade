@@ -231,6 +231,14 @@
           "maxLength": 8,
           "pattern": "^[A-Z]{2,8}$"
         },
+        "myAccountOnboardingCompleted": {
+          "type": "boolean",
+          "description": "Monotonic one-time flag recording whether the user has completed or dismissed the My Account onboarding flow."
+        },
+        "myAccountOnboardingCompletedAtMs": {
+          "type": "number",
+          "description": "Epoch timestamp in milliseconds when the My Account onboarding flow was completed."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -806,6 +814,428 @@
         "deletedCount",
         "updatedAt"
       ]
+    },
+    "IdentityVerification": {
+      "title": "IdentityVerification",
+      "description": "Manual identity verification submission per authenticated user with compressed document previews, admin review decision, and real-time status synchronization.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountUid": {
+          "type": "string",
+          "description": "Trading account UID.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "Private user email visible only to owner and authorized admins.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Full name submitted for identity verification.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "firstName": {
+          "type": "string",
+          "description": "First name submitted by the user.",
+          "maxLength": 60
+        },
+        "lastName": {
+          "type": "string",
+          "description": "Last name submitted by the user.",
+          "maxLength": 60
+        },
+        "dob": {
+          "type": "string",
+          "description": "Date of birth in YYYY-MM-DD format.",
+          "maxLength": 16
+        },
+        "country": {
+          "type": "string",
+          "description": "Issuing country selected for the document.",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "address": {
+          "type": "string",
+          "description": "Residential address from user profile.",
+          "maxLength": 200
+        },
+        "documentType": {
+          "type": "string",
+          "description": "Selected identity document type.",
+          "enum": [
+            "identity_card",
+            "national_id",
+            "passport",
+            "residence_permit",
+            "driving_license"
+          ]
+        },
+        "frontImageData": {
+          "type": "string",
+          "description": "Compressed JPEG data URI of the front side or passport photo page.",
+          "minLength": 1,
+          "maxLength": 320000
+        },
+        "backImageData": {
+          "type": "string",
+          "description": "Compressed JPEG data URI of the back side (empty string for passport).",
+          "maxLength": 320000
+        },
+        "frontFileName": {
+          "type": "string",
+          "description": "Original filename of the front side image.",
+          "maxLength": 160
+        },
+        "backFileName": {
+          "type": "string",
+          "description": "Original filename of the back side image.",
+          "maxLength": 160
+        },
+        "verificationStatus": {
+          "type": "string",
+          "description": "Authoritative manual verification status controlled strictly by admins.",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "rejectionReason": {
+          "type": "string",
+          "description": "Admin-supplied reason explaining why verification requires resubmission.",
+          "maxLength": 1000
+        },
+        "rejectedSides": {
+          "type": "array",
+          "description": "Bounded list (max 3) of rejected document sides ('front', 'back', 'passport')."
+        },
+        "rejectedSidesCount": {
+          "type": "integer",
+          "description": "Exact item count matching rejectedSides.length."
+        },
+        "attemptNumber": {
+          "type": "integer",
+          "description": "Submission attempt counter starting at 1 and incrementing on resubmission."
+        },
+        "submittedAtMs": {
+          "type": "number",
+          "description": "Epoch ms of the latest user submission or resubmission."
+        },
+        "reviewedAtMs": {
+          "type": "number",
+          "description": "Epoch ms of the latest admin decision (0 while pending)."
+        },
+        "reviewedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the reviewing admin (empty while pending).",
+          "maxLength": 128
+        },
+        "reviewedByEmail": {
+          "type": "string",
+          "description": "Email of the reviewing admin (empty while pending).",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last modification."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "accountUid",
+        "userEmail",
+        "fullName",
+        "firstName",
+        "lastName",
+        "dob",
+        "country",
+        "address",
+        "documentType",
+        "frontImageData",
+        "backImageData",
+        "frontFileName",
+        "backFileName",
+        "verificationStatus",
+        "rejectionReason",
+        "rejectedSides",
+        "rejectedSidesCount",
+        "attemptNumber",
+        "submittedAtMs",
+        "reviewedAtMs",
+        "reviewedByUid",
+        "reviewedByEmail",
+        "updatedAt"
+      ]
+    },
+    "IdentityVerificationLog": {
+      "title": "IdentityVerificationLog",
+      "description": "Immutable append-only audit log for manual identity verification submissions and admin decisions.",
+      "type": "object",
+      "properties": {
+        "logId": {
+          "type": "string",
+          "description": "Unique audit log ID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetOwnerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user whose verification changed.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetAccountUid": {
+          "type": "string",
+          "description": "Trading account UID of the target user.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetEmail": {
+          "type": "string",
+          "description": "Email of the target user.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "action": {
+          "type": "string",
+          "description": "Verification lifecycle event.",
+          "enum": ["submitted", "resubmitted", "approved", "rejected"]
+        },
+        "attemptNumber": {
+          "type": "integer",
+          "description": "Submission attempt number at the time of this event."
+        },
+        "actorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user or admin performing the action.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorEmail": {
+          "type": "string",
+          "description": "Email of the actor performing the action.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "rejectionReason": {
+          "type": "string",
+          "description": "Reason recorded on rejection events.",
+          "maxLength": 1000
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Epoch ms recorded when the event occurred."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the audit log entry was written."
+        }
+      },
+      "required": [
+        "logId",
+        "targetOwnerUid",
+        "targetAccountUid",
+        "targetEmail",
+        "action",
+        "attemptNumber",
+        "actorUid",
+        "actorEmail",
+        "rejectionReason",
+        "createdAtMs",
+        "createdAt"
+      ]
+    },
+    "VerifiedDocumentVault": {
+      "title": "VerifiedDocumentVault",
+      "description": "Permanent, admin-only archive of approved users' identity verification details and document snapshots for future matching, review, and troubleshooting.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the verified user (matches document ID).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountUid": {
+          "type": "string",
+          "description": "Trader numeric Account ID.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "Email address of the verified user.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Full name snapshot at approval time.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "firstName": {
+          "type": "string",
+          "description": "First name snapshot.",
+          "maxLength": 60
+        },
+        "lastName": {
+          "type": "string",
+          "description": "Last name snapshot.",
+          "maxLength": 60
+        },
+        "dob": {
+          "type": "string",
+          "description": "Date of birth snapshot (DD-MM-YYYY).",
+          "maxLength": 16
+        },
+        "country": {
+          "type": "string",
+          "description": "Country snapshot.",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "address": {
+          "type": "string",
+          "description": "Address snapshot.",
+          "maxLength": 200
+        },
+        "documentType": {
+          "type": "string",
+          "description": "Type of approved identity document.",
+          "enum": [
+            "identity_card",
+            "national_id",
+            "passport",
+            "residence_permit",
+            "driving_license"
+          ]
+        },
+        "frontImageData": {
+          "type": "string",
+          "description": "Compressed front/passport base64 data URI.",
+          "minLength": 1,
+          "maxLength": 320000,
+          "pattern": "^data:image/(jpeg|jpg|png|webp);base64,.*$"
+        },
+        "backImageData": {
+          "type": "string",
+          "description": "Compressed back side base64 data URI (empty for passport).",
+          "maxLength": 320000
+        },
+        "frontFileName": {
+          "type": "string",
+          "description": "Original front/passport filename.",
+          "maxLength": 160
+        },
+        "backFileName": {
+          "type": "string",
+          "description": "Original back side filename.",
+          "maxLength": 160
+        },
+        "attemptNumber": {
+          "type": "integer",
+          "description": "Submission attempt number that was approved."
+        },
+        "submittedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when the approved submission was uploaded."
+        },
+        "approvedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when an authorized admin approved and vaulted this record."
+        },
+        "approvedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the approving admin.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "approvedByEmail": {
+          "type": "string",
+          "description": "Email of the approving admin.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "caseStatus": {
+          "type": "string",
+          "description": "Internal Service Access case tracking status.",
+          "enum": [
+            "archived",
+            "reviewing",
+            "resolved"
+          ]
+        },
+        "adminNotes": {
+          "type": "string",
+          "description": "Optional admin troubleshooting and matching notes.",
+          "maxLength": 1500
+        },
+        "noteUpdatedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when adminNotes or caseStatus was last updated."
+        },
+        "noteUpdatedByEmail": {
+          "type": "string",
+          "description": "Email of the admin who last updated the notes/case status.",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the verified record was archived."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the vault record was last updated."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "accountUid",
+        "userEmail",
+        "fullName",
+        "firstName",
+        "lastName",
+        "dob",
+        "country",
+        "address",
+        "documentType",
+        "frontImageData",
+        "backImageData",
+        "frontFileName",
+        "backFileName",
+        "attemptNumber",
+        "submittedAtMs",
+        "approvedAtMs",
+        "approvedByUid",
+        "approvedByEmail",
+        "caseStatus",
+        "adminNotes",
+        "noteUpdatedAtMs",
+        "noteUpdatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -868,6 +1298,24 @@
         "$ref": "#/entities/UserFinancialState"
       },
       "description": "Private per-user cross-device financial history (deposits, withdrawals, edits, and deletions)."
+    },
+    "/identityVerifications/{ownerUid}": {
+      "schema": {
+        "$ref": "#/entities/IdentityVerification"
+      },
+      "description": "Private manual identity verification requests readable strictly by the owning user or authorized admins; approval/rejection strictly admin-only."
+    },
+    "/identityVerificationLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/IdentityVerificationLog"
+      },
+      "description": "Immutable append-only audit log for identity verification submissions and admin decisions."
+    },
+    "/verifiedDocumentVault/{ownerUid}": {
+      "schema": {
+        "$ref": "#/entities/VerifiedDocumentVault"
+      },
+      "description": "Permanent admin-only Service Access vault storing approved users' verified documents and personal details for future review, matching, and troubleshooting."
     }
   }
 }

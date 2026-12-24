@@ -215,6 +215,8 @@ service cloud.firestore {
         'nickname',
         'country',
         'currency',
+        'myAccountOnboardingCompleted',
+        'myAccountOnboardingCompletedAtMs',
         'updatedAt'
       ]) &&
       isValidId(data.ownerUid) &&
@@ -234,6 +236,8 @@ service cloud.firestore {
       data.currency.size() >= 2 &&
       data.currency.size() <= 8 &&
       data.currency.matches('^[A-Z]{2,8}$') &&
+      (!('myAccountOnboardingCompleted' in data) || data.myAccountOnboardingCompleted is bool) &&
+      (!('myAccountOnboardingCompletedAtMs' in data) || ((data.myAccountOnboardingCompletedAtMs is int || data.myAccountOnboardingCompletedAtMs is float) && data.myAccountOnboardingCompletedAtMs >= 0)) &&
       data.updatedAt is timestamp;
     }
 
@@ -613,6 +617,295 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidIdentityVerification(data, ownerUid) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'accountUid',
+        'userEmail',
+        'fullName',
+        'firstName',
+        'lastName',
+        'dob',
+        'country',
+        'address',
+        'documentType',
+        'frontImageData',
+        'backImageData',
+        'frontFileName',
+        'backFileName',
+        'verificationStatus',
+        'rejectionReason',
+        'rejectedSides',
+        'rejectedSidesCount',
+        'attemptNumber',
+        'submittedAtMs',
+        'reviewedAtMs',
+        'reviewedByUid',
+        'reviewedByEmail',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'accountUid',
+        'userEmail',
+        'fullName',
+        'firstName',
+        'lastName',
+        'dob',
+        'country',
+        'address',
+        'documentType',
+        'frontImageData',
+        'backImageData',
+        'frontFileName',
+        'backFileName',
+        'verificationStatus',
+        'rejectionReason',
+        'rejectedSides',
+        'rejectedSidesCount',
+        'attemptNumber',
+        'submittedAtMs',
+        'reviewedAtMs',
+        'reviewedByUid',
+        'reviewedByEmail',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      data.ownerUid == ownerUid &&
+      isValidId(data.accountUid) &&
+      data.accountUid.size() <= 32 &&
+      data.userEmail is string &&
+      data.userEmail.size() >= 3 &&
+      data.userEmail.size() <= 160 &&
+      data.fullName is string &&
+      data.fullName.size() >= 1 &&
+      data.fullName.size() <= 120 &&
+      data.firstName is string &&
+      data.firstName.size() <= 60 &&
+      data.lastName is string &&
+      data.lastName.size() <= 60 &&
+      data.dob is string &&
+      data.dob.size() <= 16 &&
+      data.country is string &&
+      data.country.size() >= 2 &&
+      data.country.size() <= 64 &&
+      data.address is string &&
+      data.address.size() <= 200 &&
+      data.documentType is string &&
+      data.documentType in [
+        'identity_card',
+        'national_id',
+        'passport',
+        'residence_permit',
+        'driving_license'
+      ] &&
+      data.frontImageData is string &&
+      data.frontImageData.size() >= 1 &&
+      data.frontImageData.size() <= 320000 &&
+      data.frontImageData.matches('^data:image/(jpeg|jpg|png|webp);base64,.*$') &&
+      data.backImageData is string &&
+      data.backImageData.size() <= 320000 &&
+      (data.backImageData == '' || data.backImageData.matches('^data:image/(jpeg|jpg|png|webp);base64,.*$')) &&
+      data.frontFileName is string &&
+      data.frontFileName.size() <= 160 &&
+      data.backFileName is string &&
+      data.backFileName.size() <= 160 &&
+      data.verificationStatus is string &&
+      data.verificationStatus in ['pending', 'approved', 'rejected'] &&
+      data.rejectionReason is string &&
+      data.rejectionReason.size() <= 1000 &&
+      data.rejectedSides is list &&
+      data.rejectedSides.size() <= 3 &&
+      data.rejectedSides.hasOnly(['front', 'back', 'passport']) &&
+      (data.rejectedSides.size() == 0 || data.rejectedSides[0] is string) &&
+      data.rejectedSidesCount is int &&
+      data.rejectedSidesCount == data.rejectedSides.size() &&
+      data.attemptNumber is int &&
+      data.attemptNumber >= 1 &&
+      data.attemptNumber <= 50 &&
+      (data.submittedAtMs is int || data.submittedAtMs is float) &&
+      data.submittedAtMs >= 0 &&
+      (data.reviewedAtMs is int || data.reviewedAtMs is float) &&
+      data.reviewedAtMs >= 0 &&
+      data.reviewedByUid is string &&
+      data.reviewedByUid.size() <= 128 &&
+      data.reviewedByEmail is string &&
+      data.reviewedByEmail.size() <= 160 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidIdentityVerificationLog(data, logId) {
+      return data.keys().hasAll([
+        'logId',
+        'targetOwnerUid',
+        'targetAccountUid',
+        'targetEmail',
+        'action',
+        'attemptNumber',
+        'actorUid',
+        'actorEmail',
+        'rejectionReason',
+        'createdAtMs',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'logId',
+        'targetOwnerUid',
+        'targetAccountUid',
+        'targetEmail',
+        'action',
+        'attemptNumber',
+        'actorUid',
+        'actorEmail',
+        'rejectionReason',
+        'createdAtMs',
+        'createdAt'
+      ]) &&
+      isValidId(data.logId) &&
+      data.logId == logId &&
+      data.logId.size() <= 64 &&
+      isValidId(data.targetOwnerUid) &&
+      isValidId(data.targetAccountUid) &&
+      data.targetAccountUid.size() <= 32 &&
+      data.targetEmail is string &&
+      data.targetEmail.size() >= 3 &&
+      data.targetEmail.size() <= 160 &&
+      data.action is string &&
+      data.action in ['submitted', 'resubmitted', 'approved', 'rejected'] &&
+      data.attemptNumber is int &&
+      data.attemptNumber >= 1 &&
+      data.attemptNumber <= 50 &&
+      isValidId(data.actorUid) &&
+      data.actorUid == request.auth.uid &&
+      data.actorEmail is string &&
+      data.actorEmail.size() >= 3 &&
+      data.actorEmail.size() <= 160 &&
+      data.actorEmail == request.auth.token.email.lower() &&
+      data.rejectionReason is string &&
+      data.rejectionReason.size() <= 1000 &&
+      (data.createdAtMs is int || data.createdAtMs is float) &&
+      data.createdAtMs >= 0 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidVerifiedDocumentVault(data, ownerUid) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'accountUid',
+        'userEmail',
+        'fullName',
+        'firstName',
+        'lastName',
+        'dob',
+        'country',
+        'address',
+        'documentType',
+        'frontImageData',
+        'backImageData',
+        'frontFileName',
+        'backFileName',
+        'attemptNumber',
+        'submittedAtMs',
+        'approvedAtMs',
+        'approvedByUid',
+        'approvedByEmail',
+        'caseStatus',
+        'adminNotes',
+        'noteUpdatedAtMs',
+        'noteUpdatedByEmail',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'accountUid',
+        'userEmail',
+        'fullName',
+        'firstName',
+        'lastName',
+        'dob',
+        'country',
+        'address',
+        'documentType',
+        'frontImageData',
+        'backImageData',
+        'frontFileName',
+        'backFileName',
+        'attemptNumber',
+        'submittedAtMs',
+        'approvedAtMs',
+        'approvedByUid',
+        'approvedByEmail',
+        'caseStatus',
+        'adminNotes',
+        'noteUpdatedAtMs',
+        'noteUpdatedByEmail',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      data.ownerUid == ownerUid &&
+      isValidId(data.accountUid) &&
+      data.accountUid.size() <= 32 &&
+      data.userEmail is string &&
+      data.userEmail.size() >= 3 &&
+      data.userEmail.size() <= 160 &&
+      data.fullName is string &&
+      data.fullName.size() >= 1 &&
+      data.fullName.size() <= 120 &&
+      data.firstName is string &&
+      data.firstName.size() <= 60 &&
+      data.lastName is string &&
+      data.lastName.size() <= 60 &&
+      data.dob is string &&
+      data.dob.size() <= 16 &&
+      data.country is string &&
+      data.country.size() >= 2 &&
+      data.country.size() <= 64 &&
+      data.address is string &&
+      data.address.size() <= 200 &&
+      data.documentType is string &&
+      data.documentType in [
+        'identity_card',
+        'national_id',
+        'passport',
+        'residence_permit',
+        'driving_license'
+      ] &&
+      data.frontImageData is string &&
+      data.frontImageData.size() >= 1 &&
+      data.frontImageData.size() <= 320000 &&
+      data.frontImageData.matches('^data:image/(jpeg|jpg|png|webp);base64,.*$') &&
+      data.backImageData is string &&
+      data.backImageData.size() <= 320000 &&
+      (data.backImageData == '' || data.backImageData.matches('^data:image/(jpeg|jpg|png|webp);base64,.*$')) &&
+      data.frontFileName is string &&
+      data.frontFileName.size() <= 160 &&
+      data.backFileName is string &&
+      data.backFileName.size() <= 160 &&
+      data.attemptNumber is int &&
+      data.attemptNumber >= 1 &&
+      data.attemptNumber <= 50 &&
+      (data.submittedAtMs is int || data.submittedAtMs is float) &&
+      data.submittedAtMs >= 0 &&
+      (data.approvedAtMs is int || data.approvedAtMs is float) &&
+      data.approvedAtMs > 0 &&
+      isValidId(data.approvedByUid) &&
+      data.approvedByEmail is string &&
+      data.approvedByEmail.size() >= 3 &&
+      data.approvedByEmail.size() <= 160 &&
+      data.caseStatus is string &&
+      data.caseStatus in ['archived', 'reviewing', 'resolved'] &&
+      data.adminNotes is string &&
+      data.adminNotes.size() <= 1500 &&
+      (data.noteUpdatedAtMs is int || data.noteUpdatedAtMs is float) &&
+      data.noteUpdatedAtMs >= 0 &&
+      data.noteUpdatedByEmail is string &&
+      data.noteUpdatedByEmail.size() <= 160 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     match /admins/{adminUid} {
       allow get: if isVerifiedUser() && isValidId(adminUid) && adminUid == request.auth.uid;
       allow list, create, update, delete: if false;
@@ -772,12 +1065,19 @@ service cloud.firestore {
         && (
           ownerUid == request.auth.uid || isAdmin()
         )
+        && (
+          !('myAccountOnboardingCompleted' in existing())
+          || existing().myAccountOnboardingCompleted != true
+          || (('myAccountOnboardingCompleted' in incoming()) && incoming().myAccountOnboardingCompleted == true)
+        )
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'accountUid',
           'email',
           'nickname',
           'country',
           'currency',
+          'myAccountOnboardingCompleted',
+          'myAccountOnboardingCompletedAtMs',
           'updatedAt'
         ]);
 
@@ -1022,6 +1322,148 @@ service cloud.firestore {
         );
 
       allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    match /identityVerifications/{ownerUid} {
+      allow get: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && (ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && ownerUid == request.auth.uid
+        && isValidIdentityVerification(incoming(), ownerUid)
+        && incoming().verificationStatus == 'pending'
+        && incoming().rejectionReason == ''
+        && incoming().rejectedSides.size() == 0
+        && incoming().rejectedSidesCount == 0
+        && incoming().attemptNumber == 1
+        && incoming().reviewedAtMs == 0
+        && incoming().reviewedByUid == ''
+        && incoming().reviewedByEmail == ''
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(ownerUid)
+        && isValidIdentityVerification(incoming(), ownerUid)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().verificationStatus in ['approved', 'rejected', 'pending']
+            && (
+              incoming().verificationStatus == 'pending' || (
+                incoming().reviewedByUid == request.auth.uid &&
+                incoming().reviewedByEmail == request.auth.token.email.lower() &&
+                incoming().reviewedAtMs > 0
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'verificationStatus',
+              'rejectionReason',
+              'rejectedSides',
+              'rejectedSidesCount',
+              'reviewedAtMs',
+              'reviewedByUid',
+              'reviewedByEmail',
+              'updatedAt'
+            ])
+          ) || (
+            ownerUid == request.auth.uid
+            && existing().ownerUid == request.auth.uid
+            && existing().verificationStatus == 'rejected'
+            && incoming().verificationStatus == 'pending'
+            && incoming().rejectionReason == ''
+            && incoming().rejectedSides.size() == 0
+            && incoming().rejectedSidesCount == 0
+            && incoming().reviewedAtMs == 0
+            && incoming().reviewedByUid == ''
+            && incoming().reviewedByEmail == ''
+            && incoming().attemptNumber == existing().attemptNumber + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'accountUid',
+              'userEmail',
+              'fullName',
+              'firstName',
+              'lastName',
+              'dob',
+              'country',
+              'address',
+              'documentType',
+              'frontImageData',
+              'backImageData',
+              'frontFileName',
+              'backFileName',
+              'verificationStatus',
+              'rejectionReason',
+              'rejectedSides',
+              'rejectedSidesCount',
+              'attemptNumber',
+              'submittedAtMs',
+              'reviewedAtMs',
+              'reviewedByUid',
+              'reviewedByEmail',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(ownerUid);
+    }
+
+    match /identityVerificationLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidIdentityVerificationLog(incoming(), logId)
+        && incoming().createdAt == request.time
+        && (
+          (isAdmin() && incoming().action in ['approved', 'rejected']) ||
+          (
+            incoming().targetOwnerUid == request.auth.uid &&
+            incoming().action in ['submitted', 'resubmitted'] &&
+            incoming().rejectionReason == ''
+          )
+        );
+
+      allow update, delete: if false;
+    }
+
+    match /verifiedDocumentVault/{ownerUid} {
+      allow get: if isAdmin() && isValidId(ownerUid);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(ownerUid)
+        && isValidVerifiedDocumentVault(incoming(), ownerUid)
+        && incoming().approvedByUid == request.auth.uid
+        && incoming().approvedByEmail == request.auth.token.email.lower()
+        && incoming().approvedAtMs > 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/identityVerifications/$(ownerUid))
+        && getAfter(/databases/$(database)/documents/identityVerifications/$(ownerUid)).data.verificationStatus == 'approved';
+
+      allow update: if isAdmin()
+        && isValidId(ownerUid)
+        && isValidVerifiedDocumentVault(incoming(), ownerUid)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'caseStatus',
+          'adminNotes',
+          'noteUpdatedAtMs',
+          'noteUpdatedByEmail',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
     }
   }
 }

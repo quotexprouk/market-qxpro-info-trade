@@ -1,8 +1,13 @@
 import { initializeApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
-  onAuthStateChanged,
+  onIdTokenChanged,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   User,
@@ -20,11 +25,13 @@ import {
   initializeFirestore,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -184,12 +191,58 @@ export interface PublicLeaderboardOverride {
 const LEADERBOARD_COLLECTION = 'leaderboardEntries';
 
 export function subscribeAuthUser(callback: (user: User | null) => void): () => void {
-  return onAuthStateChanged(auth, callback);
+  return onIdTokenChanged(auth, callback);
 }
 
 export async function signInWithGooglePopup(): Promise<User> {
   const res = await signInWithPopup(auth, googleProvider);
   return res.user;
+}
+
+export async function registerWithEmailPassword(
+  email: string,
+  password: string
+): Promise<{ user: User; verificationSent: boolean }> {
+  const cleanEmail = email.trim().toLowerCase();
+  const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  let verificationSent = false;
+  try {
+    await sendEmailVerification(cred.user);
+    verificationSent = true;
+  } catch (err) {
+    console.error('Initial sendEmailVerification warning:', err);
+  }
+  return { user: cred.user, verificationSent };
+}
+
+export async function loginWithEmailPassword(email: string, password: string): Promise<User> {
+  const cleanEmail = email.trim().toLowerCase();
+  const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+  return cred.user;
+}
+
+export async function resendVerificationEmail(targetUser?: User | null): Promise<void> {
+  const user = targetUser ?? auth.currentUser;
+  if (!user) throw new Error('AUTH_REQUIRED');
+  await sendEmailVerification(user);
+}
+
+export async function reloadFirebaseUser(targetUser?: User | null): Promise<User | null> {
+  const user = targetUser ?? auth.currentUser;
+  if (!user) return null;
+  await reload(user);
+  const refreshed = auth.currentUser;
+  if (refreshed?.emailVerified) {
+    // Force a fresh JWT so Firestore Security Rules immediately see email_verified == true
+    // and onIdTokenChanged notifies the app to start live cloud sync & wallet creation.
+    await refreshed.getIdToken(true);
+  }
+  return refreshed;
+}
+
+export async function sendFirebasePasswordReset(email: string): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  await sendPasswordResetEmail(auth, cleanEmail);
 }
 
 export async function signOutFirebaseAuth(): Promise<void> {
@@ -432,6 +485,8 @@ export interface CloudUserProfile {
   nickname: string;
   country: string;
   currency: string;
+  myAccountOnboardingCompleted?: boolean;
+  myAccountOnboardingCompletedAtMs?: number;
   updatedAtMs?: number;
 }
 
@@ -658,7 +713,11 @@ export function subscribeAdminCloudWallets(
   onData: (wallets: CloudWalletAccount[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  const q = query(collection(db, WALLET_ACCOUNTS_COLLECTION), limit(100));
+  const q = query(
+    collection(db, WALLET_ACCOUNTS_COLLECTION),
+    orderBy('updatedAt', 'desc'),
+    limit(100)
+  );
   return onSnapshot(
     q,
     (snapshot) => {
@@ -710,7 +769,11 @@ export function subscribeAdminCloudProfiles(
   onData: (profiles: CloudUserProfile[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  const q = query(collection(db, USER_PROFILES_COLLECTION), limit(100));
+  const q = query(
+    collection(db, USER_PROFILES_COLLECTION),
+    orderBy('updatedAt', 'desc'),
+    limit(100)
+  );
   return onSnapshot(
     q,
     (snapshot) => {
@@ -731,6 +794,8 @@ export function subscribeAdminCloudProfiles(
           nickname: String(d.nickname ?? ''),
           country: String(d.country ?? 'Bangladesh'),
           currency: String(d.currency ?? 'USD'),
+          myAccountOnboardingCompleted: Boolean(d.myAccountOnboardingCompleted),
+          myAccountOnboardingCompletedAtMs: Number(d.myAccountOnboardingCompletedAtMs ?? 0) || 0,
           updatedAtMs,
         });
       });
@@ -771,15 +836,29 @@ export async function syncMyCloudWalletAndProfile(input: {
   const profileRef = doc(db, USER_PROFILES_COLLECTION, user.uid);
   const profilePath = `${USER_PROFILES_COLLECTION}/${user.uid}`;
   try {
-    await setDoc(profileRef, {
-      ownerUid: user.uid,
-      accountUid: cleanAccountUid,
-      email: cleanEmail,
-      nickname: cleanNickname,
-      country: cleanCountry,
-      currency: cleanCurrency,
-      updatedAt: serverTimestamp(),
-    });
+    const existingProfileSnap = await getDoc(profileRef);
+    if (!existingProfileSnap.exists()) {
+      await setDoc(profileRef, {
+        ownerUid: user.uid,
+        accountUid: cleanAccountUid,
+        email: cleanEmail,
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        myAccountOnboardingCompleted: false,
+        myAccountOnboardingCompletedAtMs: 0,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(profileRef, {
+        accountUid: cleanAccountUid,
+        email: cleanEmail,
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, profilePath);
   }
@@ -2372,5 +2451,805 @@ export async function saveMyCloudFinancialState(input: {
   }
 }
 
+export async function getMyAccountOnboardingStatus(ownerUid: string): Promise<boolean> {
+  if (!ownerUid) return false;
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified || user.uid !== ownerUid) return false;
+  try {
+    const snap = await getDoc(doc(db, USER_PROFILES_COLLECTION, ownerUid));
+    if (!snap.exists()) return false;
+    return snap.data()?.myAccountOnboardingCompleted === true;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) return false;
+    console.warn('Onboarding status read warning:', error);
+    return false;
+  }
+}
 
+export async function saveMyAccountOnboardingCompleted(input: {
+  accountUid: string;
+  email: string;
+  nickname: string;
+  country: string;
+  currency: string;
+}): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
 
+  const cleanAccountUid = sanitizeDocId(input.accountUid, '91973015');
+  const cleanNickname = (input.nickname.trim() || `#${cleanAccountUid}`).slice(0, 48);
+  const cleanCountry = (input.country.trim().length >= 2 ? input.country.trim() : 'Bangladesh').slice(0, 40);
+  const cleanCurrency = sanitizeCurrency(input.currency);
+  const cleanEmail = (input.email.trim() || user.email || 'user@quotex.local').slice(0, 160);
+  const completedAtMs = Date.now();
+
+  const profileRef = doc(db, USER_PROFILES_COLLECTION, user.uid);
+  const profilePath = `${USER_PROFILES_COLLECTION}/${user.uid}`;
+  try {
+    const existingSnap = await getDoc(profileRef);
+    if (!existingSnap.exists()) {
+      await setDoc(profileRef, {
+        ownerUid: user.uid,
+        accountUid: cleanAccountUid,
+        email: cleanEmail,
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        myAccountOnboardingCompleted: true,
+        myAccountOnboardingCompletedAtMs: completedAtMs,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existingCompleted = existingSnap.data()?.myAccountOnboardingCompleted === true;
+      if (existingCompleted) return true;
+      await updateDoc(profileRef, {
+        accountUid: cleanAccountUid,
+        email: cleanEmail,
+        nickname: cleanNickname,
+        country: cleanCountry,
+        currency: cleanCurrency,
+        myAccountOnboardingCompleted: true,
+        myAccountOnboardingCompletedAtMs: completedAtMs,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) return false;
+    try {
+      handleFirestoreError(error, OperationType.WRITE, profilePath);
+    } catch {
+      return false;
+    }
+  }
+}
+
+/* ============================================================================
+   MANUAL IDENTITY VERIFICATION & ADMIN REVIEW SYSTEM (REAL-TIME FIRESTORE)
+   ============================================================================ */
+
+const IDENTITY_VERIFICATIONS_COLLECTION = 'identityVerifications';
+const IDENTITY_VERIFICATION_LOGS_COLLECTION = 'identityVerificationLogs';
+const VERIFIED_DOCUMENT_VAULT_COLLECTION = 'verifiedDocumentVault';
+
+export type IdentityDocumentType =
+  | 'identity_card'
+  | 'national_id'
+  | 'passport'
+  | 'residence_permit'
+  | 'driving_license';
+
+export type IdentityVerificationStatus = 'pending' | 'approved' | 'rejected';
+export type IdentityRejectedSide = 'front' | 'back' | 'passport';
+
+const VALID_IDENTITY_DOC_TYPES = new Set<IdentityDocumentType>([
+  'identity_card',
+  'national_id',
+  'passport',
+  'residence_permit',
+  'driving_license',
+]);
+
+const VALID_REJECTED_SIDES = new Set<IdentityRejectedSide>(['front', 'back', 'passport']);
+
+function sanitizeAuthUid(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+}
+
+export interface CloudIdentityVerification {
+  ownerUid: string;
+  accountUid: string;
+  userEmail: string;
+  fullName: string;
+  firstName: string;
+  lastName: string;
+  dob: string;
+  country: string;
+  address: string;
+  documentType: IdentityDocumentType;
+  frontImageData: string;
+  backImageData: string;
+  frontFileName: string;
+  backFileName: string;
+  verificationStatus: IdentityVerificationStatus;
+  rejectionReason: string;
+  rejectedSides: IdentityRejectedSide[];
+  attemptNumber: number;
+  submittedAtMs: number;
+  reviewedAtMs: number;
+  reviewedByUid: string;
+  reviewedByEmail: string;
+  updatedAtMs: number;
+  isServerConfirmed?: boolean;
+}
+
+export interface CloudIdentityVerificationLog {
+  logId: string;
+  targetOwnerUid: string;
+  targetAccountUid: string;
+  targetEmail: string;
+  action: 'submitted' | 'resubmitted' | 'approved' | 'rejected';
+  attemptNumber: number;
+  actorUid: string;
+  actorEmail: string;
+  rejectionReason: string;
+  createdAtMs: number;
+}
+
+export type VaultCaseStatus = 'archived' | 'reviewing' | 'resolved';
+
+const VALID_VAULT_CASE_STATUSES = new Set<VaultCaseStatus>(['archived', 'reviewing', 'resolved']);
+
+export interface CloudVerifiedDocumentVault {
+  ownerUid: string;
+  accountUid: string;
+  userEmail: string;
+  fullName: string;
+  firstName: string;
+  lastName: string;
+  dob: string;
+  country: string;
+  address: string;
+  documentType: IdentityDocumentType;
+  frontImageData: string;
+  backImageData: string;
+  frontFileName: string;
+  backFileName: string;
+  attemptNumber: number;
+  submittedAtMs: number;
+  approvedAtMs: number;
+  approvedByUid: string;
+  approvedByEmail: string;
+  caseStatus: VaultCaseStatus;
+  adminNotes: string;
+  noteUpdatedAtMs: number;
+  noteUpdatedByEmail: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+function mapIdentityVerificationDoc(
+  docId: string,
+  d: Record<string, unknown>,
+  hasPendingWrites: boolean
+): CloudIdentityVerification {
+  const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+  const updatedAtMs =
+    updatedAtRaw && typeof updatedAtRaw.toMillis === 'function'
+      ? updatedAtRaw.toMillis()
+      : hasPendingWrites
+      ? Date.now()
+      : 0;
+  const rawDocType = String(d.documentType ?? 'national_id') as IdentityDocumentType;
+  const documentType: IdentityDocumentType = VALID_IDENTITY_DOC_TYPES.has(rawDocType)
+    ? rawDocType
+    : 'national_id';
+  const rawStatus = String(d.verificationStatus ?? 'pending');
+  const verificationStatus: IdentityVerificationStatus =
+    rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending';
+  const rejectedSidesRaw = Array.isArray(d.rejectedSides) ? d.rejectedSides : [];
+  const rejectedSides = rejectedSidesRaw
+    .map((s) => String(s) as IdentityRejectedSide)
+    .filter((s): s is IdentityRejectedSide => VALID_REJECTED_SIDES.has(s))
+    .slice(0, 3);
+
+  const reviewedAtMs = Math.max(0, Number(d.reviewedAtMs ?? 0));
+  const reviewedByUid = typeof d.reviewedByUid === 'string' ? d.reviewedByUid : '';
+  const reviewedByEmail = typeof d.reviewedByEmail === 'string' ? d.reviewedByEmail : '';
+  const isServerConfirmed =
+    !hasPendingWrites &&
+    verificationStatus === 'approved' &&
+    reviewedAtMs > 0 &&
+    reviewedByUid.length > 0;
+
+  return {
+    ownerUid: String(d.ownerUid ?? docId),
+    accountUid: String(d.accountUid ?? ''),
+    userEmail: String(d.userEmail ?? ''),
+    fullName: String(d.fullName ?? ''),
+    firstName: String(d.firstName ?? ''),
+    lastName: String(d.lastName ?? ''),
+    dob: String(d.dob ?? ''),
+    country: String(d.country ?? 'Bangladesh'),
+    address: String(d.address ?? ''),
+    documentType,
+    frontImageData: typeof d.frontImageData === 'string' ? d.frontImageData : '',
+    backImageData: typeof d.backImageData === 'string' ? d.backImageData : '',
+    frontFileName: typeof d.frontFileName === 'string' ? d.frontFileName : '',
+    backFileName: typeof d.backFileName === 'string' ? d.backFileName : '',
+    verificationStatus,
+    rejectionReason: typeof d.rejectionReason === 'string' ? d.rejectionReason : '',
+    rejectedSides,
+    attemptNumber: Math.max(1, Math.min(50, Math.round(Number(d.attemptNumber ?? 1)))),
+    submittedAtMs: Math.max(0, Number(d.submittedAtMs ?? 0)),
+    reviewedAtMs,
+    reviewedByUid,
+    reviewedByEmail,
+    updatedAtMs,
+    isServerConfirmed,
+  };
+}
+
+export function subscribeMyIdentityVerification(
+  ownerUid: string,
+  onData: (record: CloudIdentityVerification | null) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const cleanUid = sanitizeAuthUid(ownerUid);
+  if (!cleanUid) {
+    onData(null);
+    return () => {};
+  }
+  const path = `${IDENTITY_VERIFICATIONS_COLLECTION}/${cleanUid}`;
+  return onSnapshot(
+    doc(db, IDENTITY_VERIFICATIONS_COLLECTION, cleanUid),
+    (docSnap) => {
+      if (!docSnap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(
+        mapIdentityVerificationDoc(
+          docSnap.id,
+          docSnap.data() as Record<string, unknown>,
+          docSnap.metadata.hasPendingWrites
+        )
+      );
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export function subscribeAdminIdentityVerifications(
+  onData: (records: CloudIdentityVerification[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(collection(db, IDENTITY_VERIFICATIONS_COLLECTION), limit(150));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: CloudIdentityVerification[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(
+          mapIdentityVerificationDoc(
+            docSnap.id,
+            docSnap.data() as Record<string, unknown>,
+            snapshot.metadata.hasPendingWrites
+          )
+        );
+      });
+      list.sort((a, b) => (b.submittedAtMs || b.updatedAtMs) - (a.submittedAtMs || a.updatedAtMs));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, IDENTITY_VERIFICATIONS_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export function subscribeAdminIdentityVerificationLogs(
+  onData: (logs: CloudIdentityVerificationLog[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(collection(db, IDENTITY_VERIFICATION_LOGS_COLLECTION), limit(150));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: CloudIdentityVerificationLog[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        const rawAction = String(d.action ?? 'submitted');
+        const action: CloudIdentityVerificationLog['action'] =
+          rawAction === 'resubmitted' ||
+          rawAction === 'approved' ||
+          rawAction === 'rejected'
+            ? rawAction
+            : 'submitted';
+        list.push({
+          logId: String(d.logId ?? docSnap.id),
+          targetOwnerUid: String(d.targetOwnerUid ?? ''),
+          targetAccountUid: String(d.targetAccountUid ?? ''),
+          targetEmail: String(d.targetEmail ?? ''),
+          action,
+          attemptNumber: Math.max(1, Math.min(50, Math.round(Number(d.attemptNumber ?? 1)))),
+          actorUid: String(d.actorUid ?? ''),
+          actorEmail: String(d.actorEmail ?? ''),
+          rejectionReason: typeof d.rejectionReason === 'string' ? d.rejectionReason : '',
+          createdAtMs: Math.max(0, Number(d.createdAtMs ?? 0)),
+        });
+      });
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, IDENTITY_VERIFICATION_LOGS_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+function makeVerificationLogId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8).replace(/[^a-z0-9]/g, 'x');
+  return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+export async function submitMyIdentityVerification(input: {
+  accountUid: string;
+  userEmail: string;
+  firstName: string;
+  lastName: string;
+  dob: string;
+  country: string;
+  address: string;
+  documentType: IdentityDocumentType;
+  frontImageData: string;
+  backImageData: string;
+  frontFileName: string;
+  backFileName: string;
+}): Promise<CloudIdentityVerification> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('AUTH_REQUIRED');
+  }
+
+  const ownerUid = user.uid;
+  const cleanAccountUid = sanitizeDocId(input.accountUid, '91973015');
+  const cleanEmail = (user.email || input.userEmail || 'user@quotex.local')
+    .trim()
+    .toLowerCase()
+    .slice(0, 160);
+  const cleanFirst = input.firstName.trim().slice(0, 60);
+  const cleanLast = input.lastName.trim().slice(0, 60);
+  const cleanFull = (`${cleanFirst} ${cleanLast}`.trim() || cleanEmail.split('@')[0] || 'Trader').slice(
+    0,
+    120
+  );
+  const cleanDob = input.dob.trim().slice(0, 16);
+  const cleanCountry = (input.country.trim().length >= 2 ? input.country.trim() : 'Bangladesh').slice(
+    0,
+    64
+  );
+  const cleanAddress = input.address.trim().slice(0, 200);
+  const cleanDocType: IdentityDocumentType = VALID_IDENTITY_DOC_TYPES.has(input.documentType)
+    ? input.documentType
+    : 'national_id';
+  const frontImageData = input.frontImageData;
+  const backImageData = cleanDocType === 'passport' ? '' : input.backImageData;
+  const frontFileName = input.frontFileName.trim().slice(0, 160);
+  const backFileName = cleanDocType === 'passport' ? '' : input.backFileName.trim().slice(0, 160);
+
+  if (
+    !frontImageData ||
+    frontImageData.length > 320000 ||
+    !/^data:image\/(jpeg|jpg|png|webp);base64,/.test(frontImageData)
+  ) {
+    throw new Error('INVALID_FRONT_IMAGE');
+  }
+  if (
+    backImageData &&
+    (backImageData.length > 320000 ||
+      !/^data:image\/(jpeg|jpg|png|webp);base64,/.test(backImageData))
+  ) {
+    throw new Error('INVALID_BACK_IMAGE');
+  }
+
+  const verRef = doc(db, IDENTITY_VERIFICATIONS_COLLECTION, ownerUid);
+  const verPath = `${IDENTITY_VERIFICATIONS_COLLECTION}/${ownerUid}`;
+  const existingSnap = await getDoc(verRef);
+  let nextAttempt = 1;
+  let isResubmission = false;
+  if (existingSnap.exists()) {
+    const existingData = existingSnap.data();
+    const existingStatus = String(existingData?.verificationStatus ?? '');
+    if (existingStatus === 'approved') {
+      throw new Error('ALREADY_APPROVED');
+    }
+    if (existingStatus === 'pending') {
+      throw new Error('ALREADY_PENDING');
+    }
+    nextAttempt = Math.min(50, Math.max(1, Math.round(Number(existingData?.attemptNumber ?? 1))) + 1);
+    isResubmission = true;
+  }
+
+  const nowMs = Date.now();
+  const payload = {
+    ownerUid,
+    accountUid: cleanAccountUid,
+    userEmail: cleanEmail,
+    fullName: cleanFull,
+    firstName: cleanFirst,
+    lastName: cleanLast,
+    dob: cleanDob,
+    country: cleanCountry,
+    address: cleanAddress,
+    documentType: cleanDocType,
+    frontImageData,
+    backImageData,
+    frontFileName,
+    backFileName,
+    verificationStatus: 'pending' as IdentityVerificationStatus,
+    rejectionReason: '',
+    rejectedSides: [] as IdentityRejectedSide[],
+    rejectedSidesCount: 0,
+    attemptNumber: nextAttempt,
+    submittedAtMs: nowMs,
+    reviewedAtMs: 0,
+    reviewedByUid: '',
+    reviewedByEmail: '',
+    updatedAt: serverTimestamp(),
+  };
+
+  const logId = makeVerificationLogId(isResubmission ? 'ivl_resub' : 'ivl_sub');
+  const logRef = doc(db, IDENTITY_VERIFICATION_LOGS_COLLECTION, logId);
+  const logPayload = {
+    logId,
+    targetOwnerUid: ownerUid,
+    targetAccountUid: cleanAccountUid,
+    targetEmail: cleanEmail,
+    action: isResubmission ? 'resubmitted' : 'submitted',
+    attemptNumber: nextAttempt,
+    actorUid: ownerUid,
+    actorEmail: cleanEmail,
+    rejectionReason: '',
+    createdAtMs: nowMs,
+    createdAt: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    if (existingSnap.exists()) {
+      batch.update(verRef, payload);
+    } else {
+      batch.set(verRef, payload);
+    }
+    batch.set(logRef, logPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, verPath);
+  }
+
+  return {
+    ...payload,
+    updatedAtMs: nowMs,
+    isServerConfirmed: false,
+  };
+}
+
+export async function adminReviewIdentityVerification(input: {
+  targetOwnerUid: string;
+  targetAccountUid: string;
+  targetEmail: string;
+  attemptNumber: number;
+  decision: 'approved' | 'rejected';
+  rejectionReason?: string;
+  rejectedSides?: IdentityRejectedSide[];
+  snapshot?: CloudIdentityVerification;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('AUTH_REQUIRED');
+  }
+  const actorEmail = normalizeEmailId(user.email || '').slice(0, 160);
+  if (!actorEmail) {
+    throw new Error('AUTH_REQUIRED');
+  }
+  const targetOwnerUid = sanitizeAuthUid(input.targetOwnerUid);
+  if (!targetOwnerUid) {
+    throw new Error('INVALID_OWNER_UID');
+  }
+  const nowMs = Date.now();
+  const isReject = input.decision === 'rejected';
+  const cleanReason = isReject
+    ? (input.rejectionReason || '').trim().slice(0, 1000) ||
+      'The details on your document are not readable. Upload a clearer photo or a different document. Make sure all corners of the document are visible.'
+    : '';
+  const cleanSides: IdentityRejectedSide[] = isReject
+    ? Array.from(
+        new Set(
+          (input.rejectedSides ?? []).filter((s): s is IdentityRejectedSide =>
+            VALID_REJECTED_SIDES.has(s)
+          )
+        )
+      ).slice(0, 3)
+    : [];
+
+  const verRef = doc(db, IDENTITY_VERIFICATIONS_COLLECTION, targetOwnerUid);
+  const verPath = `${IDENTITY_VERIFICATIONS_COLLECTION}/${targetOwnerUid}`;
+  const logId = makeVerificationLogId(isReject ? 'ivl_rej' : 'ivl_app');
+  const logRef = doc(db, IDENTITY_VERIFICATION_LOGS_COLLECTION, logId);
+  const vaultRef = doc(db, VERIFIED_DOCUMENT_VAULT_COLLECTION, targetOwnerUid);
+
+  try {
+    // Only on approval do we archive the confirmed snapshot permanently into Service Access vault.
+    let approvalSnapshot: CloudIdentityVerification | null = null;
+    if (!isReject) {
+      if (input.snapshot && input.snapshot.frontImageData) {
+        approvalSnapshot = input.snapshot;
+      } else {
+        const snap = await getDoc(verRef);
+        if (snap.exists()) {
+          approvalSnapshot = mapIdentityVerificationDoc(
+            snap.id,
+            snap.data() as Record<string, unknown>,
+            snap.metadata.hasPendingWrites
+          );
+        }
+      }
+      if (!approvalSnapshot || !approvalSnapshot.frontImageData) {
+        throw new Error('VERIFICATION_SNAPSHOT_MISSING');
+      }
+    }
+
+    const existingVaultSnap = !isReject ? await getDoc(vaultRef) : null;
+
+    const batch = writeBatch(db);
+    batch.update(verRef, {
+      verificationStatus: input.decision,
+      rejectionReason: cleanReason,
+      rejectedSides: cleanSides,
+      rejectedSidesCount: cleanSides.length,
+      reviewedAtMs: nowMs,
+      reviewedByUid: user.uid,
+      reviewedByEmail: actorEmail,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(logRef, {
+      logId,
+      targetOwnerUid,
+      targetAccountUid: sanitizeDocId(input.targetAccountUid, '0'),
+      targetEmail: (input.targetEmail || 'user@quotex.local').trim().toLowerCase().slice(0, 160),
+      action: input.decision,
+      attemptNumber: Math.max(1, Math.min(50, Math.round(input.attemptNumber || 1))),
+      actorUid: user.uid,
+      actorEmail,
+      rejectionReason: cleanReason,
+      createdAtMs: nowMs,
+      createdAt: serverTimestamp(),
+    });
+
+    if (!isReject && approvalSnapshot && (!existingVaultSnap || !existingVaultSnap.exists())) {
+      batch.set(
+        vaultRef,
+        buildVerifiedVaultCreatePayload(approvalSnapshot, {
+          approvedByUid: user.uid,
+          approvedByEmail: actorEmail,
+          approvedAtMs: nowMs,
+        })
+      );
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, verPath);
+  }
+}
+
+function buildVerifiedVaultCreatePayload(
+  rec: CloudIdentityVerification,
+  meta: { approvedByUid: string; approvedByEmail: string; approvedAtMs: number }
+) {
+  const cleanDocType: IdentityDocumentType = VALID_IDENTITY_DOC_TYPES.has(rec.documentType)
+    ? rec.documentType
+    : 'national_id';
+  const cleanEmail = (rec.userEmail || 'user@quotex.local').trim().toLowerCase().slice(0, 160);
+  const cleanFirst = (rec.firstName || '').trim().slice(0, 60);
+  const cleanLast = (rec.lastName || '').trim().slice(0, 60);
+  const cleanFull = (
+    (rec.fullName || '').trim() ||
+    `${cleanFirst} ${cleanLast}`.trim() ||
+    cleanEmail.split('@')[0] ||
+    'Trader'
+  ).slice(0, 120);
+  const cleanCountry = (
+    (rec.country || '').trim().length >= 2 ? rec.country.trim() : 'Bangladesh'
+  ).slice(0, 64);
+
+  return {
+    ownerUid: sanitizeAuthUid(rec.ownerUid),
+    accountUid: sanitizeDocId(rec.accountUid, '0'),
+    userEmail: cleanEmail,
+    fullName: cleanFull,
+    firstName: cleanFirst,
+    lastName: cleanLast,
+    dob: (rec.dob || '').trim().slice(0, 16),
+    country: cleanCountry,
+    address: (rec.address || '').trim().slice(0, 200),
+    documentType: cleanDocType,
+    frontImageData: rec.frontImageData,
+    backImageData: cleanDocType === 'passport' ? '' : rec.backImageData || '',
+    frontFileName: (rec.frontFileName || '').trim().slice(0, 160),
+    backFileName: cleanDocType === 'passport' ? '' : (rec.backFileName || '').trim().slice(0, 160),
+    attemptNumber: Math.max(1, Math.min(50, Math.round(rec.attemptNumber || 1))),
+    submittedAtMs: Math.max(0, Number(rec.submittedAtMs || 0)),
+    approvedAtMs: Math.max(1, Number(meta.approvedAtMs || Date.now())),
+    approvedByUid: sanitizeAuthUid(meta.approvedByUid),
+    approvedByEmail: normalizeEmailId(meta.approvedByEmail).slice(0, 160),
+    caseStatus: 'archived' as VaultCaseStatus,
+    adminNotes: '',
+    noteUpdatedAtMs: 0,
+    noteUpdatedByEmail: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function mapVerifiedDocumentVaultDoc(
+  docId: string,
+  d: Record<string, unknown>
+): CloudVerifiedDocumentVault {
+  const createdAtRaw = d.createdAt as { toMillis?: () => number } | undefined;
+  const updatedAtRaw = d.updatedAt as { toMillis?: () => number } | undefined;
+  const createdAtMs =
+    createdAtRaw && typeof createdAtRaw.toMillis === 'function' ? createdAtRaw.toMillis() : 0;
+  const updatedAtMs =
+    updatedAtRaw && typeof updatedAtRaw.toMillis === 'function' ? updatedAtRaw.toMillis() : 0;
+  const rawDocType = String(d.documentType ?? 'national_id') as IdentityDocumentType;
+  const documentType: IdentityDocumentType = VALID_IDENTITY_DOC_TYPES.has(rawDocType)
+    ? rawDocType
+    : 'national_id';
+  const rawCaseStatus = String(d.caseStatus ?? 'archived') as VaultCaseStatus;
+  const caseStatus: VaultCaseStatus = VALID_VAULT_CASE_STATUSES.has(rawCaseStatus)
+    ? rawCaseStatus
+    : 'archived';
+
+  return {
+    ownerUid: String(d.ownerUid ?? docId),
+    accountUid: String(d.accountUid ?? ''),
+    userEmail: String(d.userEmail ?? ''),
+    fullName: String(d.fullName ?? ''),
+    firstName: String(d.firstName ?? ''),
+    lastName: String(d.lastName ?? ''),
+    dob: String(d.dob ?? ''),
+    country: String(d.country ?? 'Bangladesh'),
+    address: String(d.address ?? ''),
+    documentType,
+    frontImageData: typeof d.frontImageData === 'string' ? d.frontImageData : '',
+    backImageData: typeof d.backImageData === 'string' ? d.backImageData : '',
+    frontFileName: typeof d.frontFileName === 'string' ? d.frontFileName : '',
+    backFileName: typeof d.backFileName === 'string' ? d.backFileName : '',
+    attemptNumber: Math.max(1, Math.min(50, Math.round(Number(d.attemptNumber ?? 1)))),
+    submittedAtMs: Math.max(0, Number(d.submittedAtMs ?? 0)),
+    approvedAtMs: Math.max(0, Number(d.approvedAtMs ?? 0)),
+    approvedByUid: typeof d.approvedByUid === 'string' ? d.approvedByUid : '',
+    approvedByEmail: typeof d.approvedByEmail === 'string' ? d.approvedByEmail : '',
+    caseStatus,
+    adminNotes: typeof d.adminNotes === 'string' ? d.adminNotes : '',
+    noteUpdatedAtMs: Math.max(0, Number(d.noteUpdatedAtMs ?? 0)),
+    noteUpdatedByEmail: typeof d.noteUpdatedByEmail === 'string' ? d.noteUpdatedByEmail : '',
+    createdAtMs,
+    updatedAtMs,
+  };
+}
+
+export function subscribeAdminVerifiedDocumentVault(
+  onData: (records: CloudVerifiedDocumentVault[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(collection(db, VERIFIED_DOCUMENT_VAULT_COLLECTION), limit(150));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: CloudVerifiedDocumentVault[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(
+          mapVerifiedDocumentVaultDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+        );
+      });
+      list.sort((a, b) => (b.approvedAtMs || b.createdAtMs) - (a.approvedAtMs || a.createdAtMs));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, VERIFIED_DOCUMENT_VAULT_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function adminUpdateVerifiedVaultNote(input: {
+  targetOwnerUid: string;
+  caseStatus: VaultCaseStatus;
+  adminNotes: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('AUTH_REQUIRED');
+  }
+  const actorEmail = normalizeEmailId(user.email || '').slice(0, 160);
+  if (!actorEmail) {
+    throw new Error('AUTH_REQUIRED');
+  }
+  const targetOwnerUid = sanitizeAuthUid(input.targetOwnerUid);
+  if (!targetOwnerUid) {
+    throw new Error('INVALID_OWNER_UID');
+  }
+  const cleanCaseStatus: VaultCaseStatus = VALID_VAULT_CASE_STATUSES.has(input.caseStatus)
+    ? input.caseStatus
+    : 'archived';
+  const cleanNotes = (input.adminNotes || '').trim().slice(0, 1500);
+  const path = `${VERIFIED_DOCUMENT_VAULT_COLLECTION}/${targetOwnerUid}`;
+
+  try {
+    await updateDoc(doc(db, VERIFIED_DOCUMENT_VAULT_COLLECTION, targetOwnerUid), {
+      caseStatus: cleanCaseStatus,
+      adminNotes: cleanNotes,
+      noteUpdatedAtMs: Date.now(),
+      noteUpdatedByEmail: actorEmail,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminArchiveExistingApprovedToVault(
+  rec: CloudIdentityVerification
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('AUTH_REQUIRED');
+  }
+  if (rec.verificationStatus !== 'approved') {
+    throw new Error('ONLY_APPROVED_CAN_ARCHIVE');
+  }
+  const actorEmail = normalizeEmailId(user.email || '').slice(0, 160);
+  if (!actorEmail) {
+    throw new Error('AUTH_REQUIRED');
+  }
+  const targetOwnerUid = sanitizeAuthUid(rec.ownerUid);
+  if (!targetOwnerUid) {
+    throw new Error('INVALID_OWNER_UID');
+  }
+  const vaultRef = doc(db, VERIFIED_DOCUMENT_VAULT_COLLECTION, targetOwnerUid);
+  const path = `${VERIFIED_DOCUMENT_VAULT_COLLECTION}/${targetOwnerUid}`;
+
+  try {
+    const existing = await getDoc(vaultRef);
+    if (existing.exists()) return;
+    await setDoc(
+      vaultRef,
+      buildVerifiedVaultCreatePayload(rec, {
+        approvedByUid: user.uid,
+        approvedByEmail: actorEmail,
+        approvedAtMs: rec.reviewedAtMs > 0 ? rec.reviewedAtMs : Date.now(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}

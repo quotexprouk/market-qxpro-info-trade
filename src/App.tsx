@@ -82,6 +82,11 @@ import {
   saveDemoAuthSession,
   touchDemoAuthSession,
 } from './components/AuthPage';
+import {
+  VerifiedWelcomeModal,
+  hasSeenWelcomeForUser,
+  markWelcomeSeenForUser,
+} from './components/VerifiedWelcomeModal';
 import { SettingsProvider, useSettings } from './context/SettingsContext';
 import {
   AccountPage,
@@ -118,17 +123,23 @@ import {
 import { TIMEFRAME_MOTION_PROFILE, TIMEFRAME_MS, createIndicatorInstance } from './data/chartTools';
 import {
   addVipAdminEmail,
+  adminArchiveExistingApprovedToVault,
+  adminReviewIdentityVerification,
   adminSetCloudUserClosed,
   adminSetCloudUserLiveBalance,
   adminSetCloudUserLock,
   adminSaveUserLeaderboardOverride,
   adminSetCloudUserReminder,
   adminSetCloudUserVipIndicators,
+  adminUpdateVerifiedVaultNote,
   auth,
   checkIsCloudAdmin,
   CLOUD_ADMIN_EMAIL,
+  CloudIdentityVerification,
+  CloudIdentityVerificationLog,
   CloudTradeRecord,
   CloudUserProfile,
+  CloudVerifiedDocumentVault,
   CloudWalletAccount,
   CloudWithdrawalRequest,
   createCloudWithdrawalRequest,
@@ -137,6 +148,8 @@ import {
   GLOBAL_REFRESH_ACCOUNT_MARKER,
   GlobalNotificationAction,
   GlobalNotificationRecord,
+  IdentityRejectedSide,
+  getMyAccountOnboardingStatus,
   isVerifiedSuperAdmin,
   PublicLeaderboardOverride,
   publishGlobalLeaderboardRefreshSignal,
@@ -144,14 +157,19 @@ import {
   removeVipAdminEmail,
   sanitizeChartDrawingsList,
   sanitizeChartIndicatorsList,
+  saveMyAccountOnboardingCompleted,
   saveMyCloudChartState,
   saveMyCloudFinancialState,
   saveMyCloudTradeState,
   savePublicLeaderboardOverride,
   signInWithGooglePopup,
   signOutFirebaseAuth,
+  submitMyIdentityVerification,
   subscribeAdminCloudProfiles,
   subscribeAdminCloudWallets,
+  subscribeAdminIdentityVerificationLogs,
+  subscribeAdminIdentityVerifications,
+  subscribeAdminVerifiedDocumentVault,
   subscribeAuthUser,
   subscribeGlobalNotifications,
   subscribeMyCloudChartState,
@@ -159,10 +177,12 @@ import {
   subscribeMyCloudTradeState,
   subscribeMyCloudWallet,
   subscribeMyCloudWithdrawalRequests,
+  subscribeMyIdentityVerification,
   subscribeMyVipAdminStatus,
   subscribePublicLeaderboardOverrides,
   subscribeSuperAdminWithdrawalRequests,
   subscribeVipAdminsList,
+  VaultCaseStatus,
   superAdminDeleteWithdrawalRequest,
   superAdminEditWithdrawalRequest,
   superAdminReviewWithdrawalRequest,
@@ -1330,6 +1350,19 @@ function AppWorkspace() {
   const [notifRulesPending, setNotifRulesPending] = useState<boolean>(false);
   const [cloudWallets, setCloudWallets] = useState<CloudWalletAccount[]>([]);
   const [cloudProfiles, setCloudProfiles] = useState<CloudUserProfile[]>([]);
+  const [myIdentityVerification, setMyIdentityVerification] =
+    useState<CloudIdentityVerification | null>(null);
+  const [adminIdentityVerifications, setAdminIdentityVerifications] = useState<
+    CloudIdentityVerification[]
+  >([]);
+  const [adminIdentityVerificationLogs, setAdminIdentityVerificationLogs] = useState<
+    CloudIdentityVerificationLog[]
+  >([]);
+  const [adminVerifiedVaultRecords, setAdminVerifiedVaultRecords] = useState<
+    CloudVerifiedDocumentVault[]
+  >([]);
+  const [showVerifiedWelcome, setShowVerifiedWelcome] = useState<boolean>(false);
+  const [welcomeUserKey, setWelcomeUserKey] = useState<string>('');
   const lastAppliedAdminBalanceSetAtMsRef = useRef<number>(0);
   const lastAppliedAdminVipUpdatedAtMsRef = useRef<number>(0);
   const lastAppliedAdminMessageAtMsRef = useRef<number>(0);
@@ -1384,7 +1417,7 @@ function AppWorkspace() {
       };
     });
 
-    if (!isCloudAdmin || cloudWallets.length === 0) return baseList;
+    if (!isCloudAdmin || (cloudWallets.length === 0 && cloudProfiles.length === 0)) return baseList;
 
     const profileByOwner = new Map<string, CloudUserProfile>();
     for (const p of cloudProfiles) {
@@ -1522,6 +1555,46 @@ function AppWorkspace() {
         lastAdminMessageAtMs: cw.lastAdminMessageAtMs ?? 0,
         lastAdminLockUpdatedAtMs: cw.lastAdminLockUpdatedAtMs ?? 0,
         lastAdminCloseUpdatedAtMs: cw.lastAdminCloseUpdatedAtMs ?? 0,
+      });
+    }
+
+    const seenOwnerUids = new Set<string>(cloudWallets.map((w) => w.ownerUid));
+    for (const cp of cloudProfiles) {
+      if (seenOwnerUids.has(cp.ownerUid)) continue;
+      if (cp.accountUid && matchedUids.has(cp.accountUid)) continue;
+      seenOwnerUids.add(cp.ownerUid);
+      const fallbackUid = cp.accountUid || cp.ownerUid.slice(0, 8);
+      extras.push({
+        id: `cloud-${fallbackUid}`,
+        uid: fallbackUid,
+        nickname: cp.nickname || `#${fallbackUid}`,
+        email: cp.email || `uid-${fallbackUid}@cloud.user`,
+        firstName: '',
+        lastName: '',
+        dob: '',
+        country: cp.country || 'Bangladesh',
+        address: '',
+        avatarUrl: null,
+        liveBalance: 0,
+        demoBalance: 10000,
+        currency: (cp.currency || 'USD') as CurrencyCode,
+        isOnline: true,
+        lastSeenLabel: 'Cloud active',
+        licenseKey: null,
+        vipIndicatorsEnabled: false,
+        vipMembersEnabled: false,
+        reminderMessage: null,
+        lockState: null,
+        isClosed: false,
+        closedReason: '',
+        closedAtMs: null,
+        cloudOwnerUid: cp.ownerUid,
+        isCloudSynced: true,
+        lastAdminBalanceSetAtMs: 0,
+        lastAdminVipUpdatedAtMs: 0,
+        lastAdminMessageAtMs: 0,
+        lastAdminLockUpdatedAtMs: 0,
+        lastAdminCloseUpdatedAtMs: 0,
       });
     }
 
@@ -1829,6 +1902,20 @@ function AppWorkspace() {
         setDemoBalance(userRecord.demoBalance);
         setAccountCurrency(userRecord.currency);
         setAccountMode(userRecord.liveBalance > 0 ? 'live' : 'demo');
+        if (mode === 'register' || activeManagedUserId !== userRecord.id) {
+          setTrades([]);
+          setDepositHistory([]);
+          setDeletedHistoryIds([]);
+          didHydrateTradesUidRef.current = null;
+          didHydrateWalletUidRef.current = null;
+          setCloudTradesHydratedForUid(null);
+          lastCloudTradeStateSigRef.current = '';
+          try {
+            localStorage.removeItem('qx_user_trades_v1');
+          } catch {
+            // Ignore storage error
+          }
+        }
         if (mode === 'register') {
           clearVipIndicatorsSession();
           setVipIndicatorsSession(null);
@@ -1876,10 +1963,17 @@ function AppWorkspace() {
         setModal(null);
         setActiveSidebarSection('trade');
         setAuthTransition(null);
+        const nextWelcomeKey = userRecord.cloudOwnerUid || userRecord.id;
+        if (mode === 'register' && nextWelcomeKey && !hasSeenWelcomeForUser(nextWelcomeKey)) {
+          setWelcomeUserKey(nextWelcomeKey);
+          setShowVerifiedWelcome(true);
+        } else {
+          setShowVerifiedWelcome(false);
+        }
         triggerLoading(220);
       }, delayMs);
     },
-    [triggerLoading, disableVipIndicatorCompletely]
+    [triggerLoading, disableVipIndicatorCompletely, activeManagedUserId]
   );
 
   // Stay logged in while active; auto-logout after 3 days (72h) of inactivity
@@ -1902,6 +1996,7 @@ function AppWorkspace() {
         const current = loadDemoAuthSession();
         if (!current || isDemoAuthSessionExpired(current)) {
           clearDemoAuthSession();
+          void signOutFirebaseAuth();
           setDemoAuthSession(null);
         } else {
           lastTouchMs = Date.now();
@@ -1914,6 +2009,7 @@ function AppWorkspace() {
       const current = loadDemoAuthSession();
       if (!current || isDemoAuthSessionExpired(current)) {
         clearDemoAuthSession();
+        void signOutFirebaseAuth();
         setDemoAuthSession(null);
       }
     }, 5 * 60 * 1000);
@@ -1950,6 +2046,119 @@ function AppWorkspace() {
   // Shared Firebase Leaderboard & Auth State
   const [authUid, setAuthUid] = useState<string | null>(() => auth.currentUser?.uid ?? null);
   const [authEmail, setAuthEmail] = useState<string | null>(() => auth.currentUser?.email ?? null);
+  const [authEmailVerified, setAuthEmailVerified] = useState<boolean>(() =>
+    Boolean(auth.currentUser?.emailVerified)
+  );
+  const lastCheckedAuthIdentityRef = useRef<string>('');
+
+  // Persistent one-time My Account onboarding tracking per unique user ID (localStorage + Firestore)
+  const myAccountOnboardingUserKey = authUid || activeAccountId;
+  const readLocalMyAccountOnboarding = useCallback((userKey: string): boolean => {
+    try {
+      return localStorage.getItem(`qx_my_account_onboarding_v1_${userKey}`) === 'true';
+    } catch {
+      return false;
+    }
+  }, []);
+  const writeLocalMyAccountOnboarding = useCallback((userKey: string) => {
+    try {
+      localStorage.setItem(`qx_my_account_onboarding_v1_${userKey}`, 'true');
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
+  const [myAccountOnboardingState, setMyAccountOnboardingState] = useState<{
+    userKey: string;
+    ready: boolean;
+    completed: boolean;
+  }>(() => {
+    const initialCompleted = (() => {
+      try {
+        return localStorage.getItem(`qx_my_account_onboarding_v1_${myAccountOnboardingUserKey}`) === 'true';
+      } catch {
+        return false;
+      }
+    })();
+    return {
+      userKey: myAccountOnboardingUserKey,
+      ready: initialCompleted || !authUid,
+      completed: initialCompleted,
+    };
+  });
+
+  useEffect(() => {
+    const userKey = myAccountOnboardingUserKey;
+    if (readLocalMyAccountOnboarding(userKey)) {
+      setMyAccountOnboardingState({ userKey, ready: true, completed: true });
+      return;
+    }
+
+    if (!authUid || !auth.currentUser?.emailVerified) {
+      setMyAccountOnboardingState({ userKey, ready: true, completed: false });
+      return;
+    }
+
+    let cancelled = false;
+    setMyAccountOnboardingState({ userKey, ready: false, completed: false });
+
+    const fallbackTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      setMyAccountOnboardingState((prev) =>
+        prev.userKey === userKey && !prev.ready
+          ? { userKey, ready: true, completed: false }
+          : prev
+      );
+    }, 1800);
+
+    void getMyAccountOnboardingStatus(authUid).then((completedInCloud) => {
+      window.clearTimeout(fallbackTimer);
+      if (cancelled) return;
+      if (completedInCloud) {
+        writeLocalMyAccountOnboarding(userKey);
+      }
+      setMyAccountOnboardingState({
+        userKey,
+        ready: true,
+        completed: completedInCloud,
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [
+    myAccountOnboardingUserKey,
+    authUid,
+    authEmailVerified,
+    readLocalMyAccountOnboarding,
+    writeLocalMyAccountOnboarding,
+  ]);
+
+  const handleCompleteMyAccountOnboarding = useCallback(() => {
+    const userKey = myAccountOnboardingUserKey;
+    writeLocalMyAccountOnboarding(userKey);
+    setMyAccountOnboardingState({ userKey, ready: true, completed: true });
+    if (authUid && auth.currentUser?.emailVerified) {
+      void saveMyAccountOnboardingCompleted({
+        accountUid: activeAccountId,
+        email: auth.currentUser.email || activeAccountEmail,
+        nickname: accountProfile.nickname.trim() || `#${activeAccountId}`,
+        country: accountProfile.country || 'Bangladesh',
+        currency: accountCurrency,
+      });
+    }
+  }, [
+    myAccountOnboardingUserKey,
+    writeLocalMyAccountOnboarding,
+    authUid,
+    activeAccountId,
+    activeAccountEmail,
+    accountProfile.nickname,
+    accountProfile.country,
+    accountCurrency,
+  ]);
   const [firestoreOverrides, setFirestoreOverrides] = useState<PublicLeaderboardOverride[]>([]);
   const [localVipOverride, setLocalVipOverride] = useState<PublicLeaderboardOverride | null>(() => {
     try {
@@ -2035,9 +2244,13 @@ function AppWorkspace() {
 
   useEffect(() => {
     const unsubAuth = subscribeAuthUser((u) => {
-      setAuthUid(u ? u.uid : null);
+      const nextUid = u ? u.uid : null;
+      const nextVerified = Boolean(u?.emailVerified);
+      setAuthUid(nextUid);
       setAuthEmail(u ? u.email ?? null : null);
+      setAuthEmailVerified(nextVerified);
       if (!u) {
+        lastCheckedAuthIdentityRef.current = '';
         setIsCloudAdmin(false);
         setIsSuperAdmin(false);
         setVipAdminsList([]);
@@ -2058,6 +2271,11 @@ function AppWorkspace() {
         setCloudWalletHydratedForUid(null);
         return;
       }
+      const identityKey = `${u.uid}|${nextVerified ? '1' : '0'}`;
+      if (lastCheckedAuthIdentityRef.current === identityKey) {
+        return;
+      }
+      lastCheckedAuthIdentityRef.current = identityKey;
       const superFlag = isVerifiedSuperAdmin(u);
       setIsSuperAdmin(superFlag);
       void checkIsCloudAdmin(u).then((ok) => {
@@ -2491,7 +2709,13 @@ function AppWorkspace() {
     return () => {
       unsubWallet();
     };
-  }, [authUid, activeManagedUserId, disableVipIndicatorCompletely, showAdminVipNotice]);
+  }, [
+    authUid,
+    authEmailVerified,
+    activeManagedUserId,
+    disableVipIndicatorCompletely,
+    showAdminVipNotice,
+  ]);
 
   // Real-time private Trade History, Analytics source data, Demo/Live Balance & Mode sync
   useEffect(() => {
@@ -2506,16 +2730,20 @@ function AppWorkspace() {
           if (isFirstHydration) {
             didHydrateTradesUidRef.current = authUid;
             setCloudTradesHydratedForUid(authUid);
-            const realLocal = latestTradesRef.current.filter(
-              (t) => !INITIAL_SEEDED_TRADE_IDS.has(t.id)
-            );
-            const initSig = `${buildTradeSyncSignature(realLocal)}|${liveBalanceRef.current.toFixed(
+            // Brand-new cloud account: always start with zero trade history (never inherit seeded/previous local trades).
+            setTrades([]);
+            try {
+              localStorage.removeItem('qx_user_trades_v1');
+            } catch {
+              // Ignore storage error
+            }
+            const initSig = `|${liveBalanceRef.current.toFixed(
               2
             )}|${demoBalanceRef.current.toFixed(2)}|${accountCurrencyRef.current}|${accountModeRef.current}`;
             lastCloudTradeStateSigRef.current = initSig;
             void saveMyCloudTradeState({
               accountUid: initialWalletSyncPayloadRef.current.accountUid,
-              trades: realLocal,
+              trades: [],
               liveBalance: liveBalanceRef.current,
               demoBalance: demoBalanceRef.current,
               currency: accountCurrencyRef.current,
@@ -2530,7 +2758,10 @@ function AppWorkspace() {
           return;
         }
 
-        const merged = mergeCloudAndLocalTrades(cloudState.trades, latestTradesRef.current);
+        const cloudOnlyTrades: TradeOrder[] = cloudState.trades.map((ct) => ({ ...ct }));
+        const merged = isFirstHydration
+          ? cloudOnlyTrades
+          : mergeCloudAndLocalTrades(cloudState.trades, latestTradesRef.current);
         const cloudOnlySig = buildTradeSyncSignature(cloudState.trades);
         const mergedSig = buildTradeSyncSignature(merged);
         const currentLocalSig = buildTradeSyncSignature(latestTradesRef.current);
@@ -2595,11 +2826,32 @@ function AppWorkspace() {
     return () => {
       unsubTradeState();
     };
+  }, [authUid, authEmailVerified]);
+
+  // Current user real-time identity verification status listener
+  useEffect(() => {
+    if (!authUid) {
+      setMyIdentityVerification(null);
+      return;
+    }
+    const unsubMyVerification = subscribeMyIdentityVerification(
+      authUid,
+      (rec) => setMyIdentityVerification(rec),
+      (err) => console.error('My identity verification listener warning:', err)
+    );
+    return () => {
+      unsubMyVerification();
+    };
   }, [authUid]);
 
-  // Admin real-time subscriptions for all cloud wallets & private user profiles (cross-device control)
+  // Admin real-time subscriptions for all cloud wallets, profiles & identity verifications (cross-device control)
   useEffect(() => {
-    if (!isCloudAdmin || !authUid) return;
+    if (!isCloudAdmin || !authUid) {
+      setAdminIdentityVerifications([]);
+      setAdminIdentityVerificationLogs([]);
+      setAdminVerifiedVaultRecords([]);
+      return;
+    }
     const unsubWallets = subscribeAdminCloudWallets(
       (list) => {
         setCloudWallets((prev) => {
@@ -2657,11 +2909,26 @@ function AppWorkspace() {
       },
       (err) => console.error('Admin profiles listener warning:', err)
     );
+    const unsubIdentityVerifications = subscribeAdminIdentityVerifications(
+      (list) => setAdminIdentityVerifications(list),
+      (err) => console.error('Admin identity verifications listener warning:', err)
+    );
+    const unsubIdentityLogs = subscribeAdminIdentityVerificationLogs(
+      (list) => setAdminIdentityVerificationLogs(list),
+      (err) => console.error('Admin identity verification logs listener warning:', err)
+    );
+    const unsubVerifiedVault = subscribeAdminVerifiedDocumentVault(
+      (list) => setAdminVerifiedVaultRecords(list),
+      (err) => console.error('Admin verified document vault listener warning:', err)
+    );
     return () => {
       unsubWallets();
       unsubProfiles();
+      unsubIdentityVerifications();
+      unsubIdentityLogs();
+      unsubVerifiedVault();
     };
-  }, [isCloudAdmin, authUid]);
+  }, [isCloudAdmin, authUid, authEmailVerified]);
 
   useEffect(() => {
     if (!demoAuthSession) return;
@@ -3293,13 +3560,13 @@ function AppWorkspace() {
       if (raw) {
         const parsed = JSON.parse(raw) as TradeOrder[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          return parsed.filter((t) => t && !INITIAL_SEEDED_TRADE_IDS.has(t.id));
         }
       }
     } catch {
       // Ignore storage error
     }
-    return INITIAL_SEEDED_TRADES;
+    return [];
   });
 
   const latestTradesRef = useRef(trades);
@@ -3917,7 +4184,7 @@ function AppWorkspace() {
     return () => {
       unsubChartState();
     };
-  }, [authUid, applyRemoteChartState]);
+  }, [authUid, authEmailVerified, applyRemoteChartState]);
 
   // Save chart workspace locally immediately, and debounce Firestore writes (>= 1.2s)
   useEffect(() => {
@@ -4134,7 +4401,7 @@ function AppWorkspace() {
     return () => {
       unsubFinancial();
     };
-  }, [authUid, buildFinancialSyncSig]);
+  }, [authUid, authEmailVerified, buildFinancialSyncSig]);
 
   useEffect(() => {
     if (!authUid || !auth.currentUser?.emailVerified) return;
@@ -5648,6 +5915,7 @@ function AppWorkspace() {
     return () => window.clearTimeout(timer);
   }, [
     authUid,
+    authEmailVerified,
     hasManualVipOverride,
     currentLbCycleIndex,
     currentCycleLiveTradeStats,
@@ -5694,6 +5962,7 @@ function AppWorkspace() {
     return () => window.clearTimeout(timer);
   }, [
     authUid,
+    authEmailVerified,
     cloudWalletHydratedForUid,
     hasOpenLiveTrade,
     activeAccountId,
@@ -5737,6 +6006,7 @@ function AppWorkspace() {
     return () => window.clearTimeout(timer);
   }, [
     authUid,
+    authEmailVerified,
     cloudTradesHydratedForUid,
     activeAccountId,
     trades,
@@ -5754,6 +6024,8 @@ function AppWorkspace() {
       }
       setAuthUid(user.uid);
       setAuthEmail(user.email ?? null);
+      setAuthEmailVerified(Boolean(user.emailVerified));
+      lastCheckedAuthIdentityRef.current = `${user.uid}|${user.emailVerified ? '1' : '0'}`;
       const superFlag = isVerifiedSuperAdmin(user);
       setIsSuperAdmin(superFlag);
       const ok = await checkIsCloudAdmin(user);
@@ -5779,6 +6051,8 @@ function AppWorkspace() {
     await signOutFirebaseAuth();
     setAuthUid(null);
     setAuthEmail(null);
+    setAuthEmailVerified(false);
+    lastCheckedAuthIdentityRef.current = '';
     setIsCloudAdmin(false);
     setIsSuperAdmin(false);
     setVipAdminsList([]);
@@ -6647,10 +6921,44 @@ function AppWorkspace() {
                   currencySymbol={currencyCfg.symbol}
                   liveBalance={liveBalance}
                   profile={accountProfile}
+                  onboardingUserKey={myAccountOnboardingUserKey}
+                  onboardingStatusReady={
+                    myAccountOnboardingState.userKey === myAccountOnboardingUserKey &&
+                    myAccountOnboardingState.ready
+                  }
+                  onboardingCompleted={
+                    myAccountOnboardingState.userKey === myAccountOnboardingUserKey &&
+                    myAccountOnboardingState.completed
+                  }
+                  onCompleteOnboarding={handleCompleteMyAccountOnboarding}
                   onSaveProfile={handleSaveProfile}
                   onNavigateTab={handleSubNavTab}
                   onOpenExchangeCurrency={() => setModal({ type: 'exchangeCurrency' })}
                   onDeleteAccountClick={() => setModal({ type: 'logout' })}
+                  verificationRecord={myIdentityVerification}
+                  isCloudSignedIn={Boolean(auth.currentUser && auth.currentUser.emailVerified)}
+                  onRequestGoogleSignIn={() => {
+                    void signInWithGooglePopup().catch((err) => {
+                      console.error('Google sign-in error:', err);
+                    });
+                  }}
+                  onSubmitVerification={async (payload) => {
+                    const saved = await submitMyIdentityVerification({
+                      accountUid: activeAccountId,
+                      userEmail: activeAccountEmail,
+                      firstName: accountProfile.firstName,
+                      lastName: accountProfile.lastName,
+                      dob: accountProfile.dob,
+                      country: accountProfile.country || 'Bangladesh',
+                      address: accountProfile.address,
+                      documentType: payload.documentType,
+                      frontImageData: payload.frontImageData,
+                      backImageData: payload.backImageData,
+                      frontFileName: payload.frontFileName,
+                      backFileName: payload.backFileName,
+                    });
+                    setMyIdentityVerification(saved);
+                  }}
                 />
               )}
 
@@ -7051,6 +7359,95 @@ function AppWorkspace() {
                   }}
                   onSwitchToLive={() => setAccountMode('live')}
                   onOpenMyAccount={() => handleSidebarSelect('account')}
+                  identityVerifications={adminIdentityVerifications}
+                  identityVerificationLogs={adminIdentityVerificationLogs}
+                  verifiedVaultRecords={adminVerifiedVaultRecords}
+                  onReviewIdentityVerification={async (req, decision, options) => {
+                    if (!isCloudAdmin || !auth.currentUser?.emailVerified) {
+                      return {
+                        ok: false,
+                        message: 'Only authorized Cloud Admin accounts can review documents.',
+                      };
+                    }
+                    try {
+                      await adminReviewIdentityVerification({
+                        targetOwnerUid: req.ownerUid,
+                        targetAccountUid: req.accountUid,
+                        targetEmail: req.userEmail,
+                        attemptNumber: req.attemptNumber,
+                        decision,
+                        rejectionReason: options?.rejectionReason,
+                        rejectedSides: options?.rejectedSides,
+                        snapshot: req,
+                      });
+                      return {
+                        ok: true,
+                        message:
+                          decision === 'approved'
+                            ? `${req.userEmail} is now permanently marked Verified and saved to Service Access.`
+                            : `${req.userEmail} was rejected and prompted to resubmit.`,
+                      };
+                    } catch (err) {
+                      console.error('Review identity verification error:', err);
+                      return {
+                        ok: false,
+                        message:
+                          'Could not save verification decision. Please verify your admin session and try again.',
+                      };
+                    }
+                  }}
+                  onUpdateVaultNote={async (input: {
+                    targetOwnerUid: string;
+                    caseStatus: VaultCaseStatus;
+                    adminNotes: string;
+                  }) => {
+                    if (!isCloudAdmin || !auth.currentUser?.emailVerified) {
+                      return {
+                        ok: false,
+                        message: 'Only authorized Cloud Admin accounts can update Service Access notes.',
+                      };
+                    }
+                    try {
+                      await adminUpdateVerifiedVaultNote(input);
+                      return {
+                        ok: true,
+                        message: 'Service Access note and case status saved permanently.',
+                      };
+                    } catch (err) {
+                      console.error('Update vault note error:', err);
+                      return {
+                        ok: false,
+                        message: 'Could not save note. Please verify your admin session and try again.',
+                      };
+                    }
+                  }}
+                  onArchiveExistingApproved={async (records: CloudIdentityVerification[]) => {
+                    if (!isCloudAdmin || !auth.currentUser?.emailVerified) {
+                      return {
+                        ok: false,
+                        message: 'Only authorized Cloud Admin accounts can sync verified documents.',
+                      };
+                    }
+                    try {
+                      let synced = 0;
+                      for (const rec of records) {
+                        if (rec.verificationStatus === 'approved' && rec.frontImageData) {
+                          await adminArchiveExistingApprovedToVault(rec);
+                          synced += 1;
+                        }
+                      }
+                      return {
+                        ok: true,
+                        message: `${synced} verified ${synced === 1 ? 'document' : 'documents'} archived into Service Access.`,
+                      };
+                    } catch (err) {
+                      console.error('Archive existing approved error:', err);
+                      return {
+                        ok: false,
+                        message: 'Could not sync all approved documents. Please try again.',
+                      };
+                    }
+                  }}
                   onCreateOwnTransaction={(input) => {
                     if (!isSuperAdmin && !isCloudAdmin) {
                       return {
@@ -8065,10 +8462,44 @@ function AppWorkspace() {
             ) {
               setActiveSidebarSection('trade');
             }
+            setTrades([]);
+            setDepositHistory([]);
+            setDeletedHistoryIds([]);
+            setMyIdentityVerification(null);
+            didHydrateTradesUidRef.current = null;
+            didHydrateWalletUidRef.current = null;
+            setCloudTradesHydratedForUid(null);
+            lastCloudTradeStateSigRef.current = '';
+            try {
+              localStorage.removeItem('qx_user_trades_v1');
+            } catch {
+              // Ignore storage error
+            }
             clearDemoAuthSession();
+            void signOutFirebaseAuth();
             setDemoAuthSession(null);
+            setShowVerifiedWelcome(false);
+            setWelcomeUserKey('');
             setAuthTransition(null);
           }, 1500);
+        }}
+      />
+
+      {/* One-time Official Welcome Message after Email Verification */}
+      <VerifiedWelcomeModal
+        open={Boolean(demoAuthSession && showVerifiedWelcome)}
+        accountEmail={activeAccountEmail}
+        accountId={activeAccountId}
+        demoBalance={demoBalance}
+        currencySymbol={currencyCfg.symbol}
+        onClose={() => {
+          if (welcomeUserKey) markWelcomeSeenForUser(welcomeUserKey);
+          setShowVerifiedWelcome(false);
+        }}
+        onOpenMyAccount={() => {
+          if (welcomeUserKey) markWelcomeSeenForUser(welcomeUserKey);
+          setShowVerifiedWelcome(false);
+          handleSidebarSelect('account');
         }}
       />
 
