@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: quotex-pro
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm run start:render
+    healthCheckPath: /api/time
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: BINANCE_API_KEY
+        sync: false
+      - key: BINANCE_API_SECRET
+        sync: false
+      - key: BINANCE_PAY_ID
+        sync: false
+      - key: BINANCE_PAY_QR_URL
+        sync: false
+      - key: FIREBASE_API_KEY
+        sync: false
