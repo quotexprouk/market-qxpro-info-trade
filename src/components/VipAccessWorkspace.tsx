@@ -15,11 +15,13 @@ import {
   Cloud,
   CloudOff,
   Copy,
+  CreditCard,
   Eye,
   EyeOff,
   FileCheck2,
   FileX2,
   Globe,
+  Headphones,
   ImagePlus,
   KeyRound,
   Landmark,
@@ -29,12 +31,15 @@ import {
   MessageSquarePlus,
   Percent,
   Power,
+  QrCode,
   RefreshCw,
   Search,
   Send,
+  Server,
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  SlidersHorizontal,
   Trash2,
   Trophy,
   Unlock,
@@ -57,18 +62,24 @@ import {
   CloudDepositRequest,
   CloudIdentityVerification,
   CloudIdentityVerificationLog,
+  CloudPaymentPolicy,
   CloudVerifiedDocumentVault,
   CloudWithdrawalRequest,
+  DEFAULT_PAYMENT_POLICY,
   DepositRequestStatus,
   GlobalNotificationAction,
   GlobalNotificationRecord,
   IdentityRejectedSide,
+  subscribeAllSupportChats,
+  subscribePaymentPolicy,
   SuperAdminEditDepositInput,
   SuperAdminEditWithdrawalInput,
   VaultCaseStatus,
   VipAdminRecord,
   WithdrawalRequestStatus,
 } from '../firebase';
+import { EpaySupportOverlay } from './EpaySupportWorkspace';
+import { PaymentPolicyOverlay, PaymentPolicyTab } from './PaymentPolicyWorkspace';
 import { DepositServiceOverlay } from './DepositServiceWorkspace';
 import { WithdrawalFeeOverlay } from './WithdrawalFeeWorkspace';
 import { WithdrawalServiceOverlay } from './WithdrawalServiceWorkspace';
@@ -1599,6 +1610,79 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   const [adminPermPageOpen, setAdminPermPageOpen] = useState(false);
   const [notifPageOpen, setNotifPageOpen] = useState(false);
   const [licensePageOpen, setLicensePageOpen] = useState(false);
+  const [expandedSection, setExpandedSection] = useState<
+    null | 'website' | 'financial' | 'users' | 'documents' | 'paymentPolicy' | 'support'
+  >(null);
+  const toggleSection = (
+    key: 'website' | 'financial' | 'users' | 'documents' | 'paymentPolicy' | 'support'
+  ) => {
+    setExpandedSection((prev) => (prev === key ? null : key));
+  };
+  const [paymentPolicy, setPaymentPolicy] = useState<CloudPaymentPolicy>(DEFAULT_PAYMENT_POLICY);
+  const [paymentPolicyOpen, setPaymentPolicyOpen] = useState(false);
+  const [paymentPolicyTab, setPaymentPolicyTab] = useState<PaymentPolicyTab>('binance');
+  const [epaySupportOpen, setEpaySupportOpen] = useState(false);
+  const [epaySupportStats, setEpaySupportStats] = useState({ total: 0, open: 0, unread: 0 });
+  const [binanceServerStatus, setBinanceServerStatus] = useState({
+    loaded: false,
+    configured: false,
+    payId: '',
+    qrUrl: '',
+    pollIntervalMs: 6000,
+  });
+
+  useEffect(() => {
+    const unsub = subscribeAllSupportChats(
+      (list) => {
+        setEpaySupportStats({
+          total: list.length,
+          open: list.filter((c) => c.status === 'open').length,
+          unread: list.filter((c) => c.unreadByAdmin > 0).length,
+        });
+      },
+      () => {
+        // Keep silent if non-admin or rules are syncing
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const unsub = subscribePaymentPolicy(
+      (nextPolicy) => setPaymentPolicy(nextPolicy),
+      () => {
+        // Keep safe defaults if rules are still pending deployment
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/binance/config', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setBinanceServerStatus({
+          loaded: true,
+          configured: Boolean(data.configured),
+          payId: typeof data.payId === 'string' ? data.payId : '',
+          qrUrl: typeof data.qrUrl === 'string' ? data.qrUrl : '',
+          pollIntervalMs:
+            typeof data.pollIntervalMs === 'number' && data.pollIntervalMs >= 4000
+              ? data.pollIntervalMs
+              : 6000,
+        });
+      })
+      .catch(() => {
+        if (active) {
+          setBinanceServerStatus((prev) => ({ ...prev, loaded: true, configured: false }));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [panelSearchOpen, setPanelSearchOpen] = useState(false);
   const [panelSearchQuery, setPanelSearchQuery] = useState('');
   const [recentPanelIds, setRecentPanelIds] = useState<string[]>(() => {
@@ -2473,606 +2557,990 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
           </div>
         </section>
 
-        {/* SECTION 1: WEBSITE CONTROL (Separate Card with Icon + Original 6 Box Buttons) */}
-        <section className="bg-[#212636] border border-[#2E354B] rounded-[10px] p-4 sm:p-6 flex flex-col gap-4 sm:gap-5 shadow-[0_10px_30px_rgba(0,0,0,0.28)]">
-          {/* Website Control Section Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[#2C3348]">
-            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-              <div className="w-[46px] h-[46px] rounded-[9px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
-                <Globe className="w-5 h-5 text-[#4DB8FF]" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-[17px] sm:text-[18px] font-extrabold text-white leading-snug">
-                    Website Control
-                  </h2>
-                  <span className="px-2 py-[2px] rounded-[4px] bg-[#0095FF]/18 border border-[#0095FF]/45 text-[#4DB8FF] text-[10px] font-extrabold uppercase">
-                    6 Controls
-                  </span>
-                </div>
-                <p className="text-[12px] text-[#8E96B0] mt-0.5 leading-relaxed">
-                  Open any core website admin workspace directly from the 6 control boxes below.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* 6 Interactive Box Buttons Grid (Balanced 1 / 2 / 3 columns across mobile -> tablet -> Windows) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-3.5">
-            {/* BOX 1: ADMIN EMAIL + Right-side Switch Gmail */}
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={() => {
-                if (onSwitchGoogleAccount && cloudAuthEmail) {
-                  void onSwitchGoogleAccount();
-                } else if (onConnectCloudAdmin) {
-                  void handleCloudConnectClick();
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  if (onSwitchGoogleAccount && cloudAuthEmail) {
-                    void onSwitchGoogleAccount();
-                  } else if (onConnectCloudAdmin) {
-                    void handleCloudConnectClick();
-                  }
-                }
-              }}
-              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0FAF59]/60 flex items-center justify-between gap-3 cursor-pointer transition-all"
+        {/* COLLAPSIBLE SECTION LIST (Icon + Name Only by Default; Click to Expand Options) */}
+        <div className="flex flex-col gap-3">
+          {/* SECTION 1: WEBSITE CONTROL */}
+          <section
+            className={`bg-[#212636] border rounded-[10px] shadow-[0_10px_30px_rgba(0,0,0,0.28)] overflow-hidden transition-colors ${
+              expandedSection === 'website'
+                ? 'border-[#0095FF]/55'
+                : 'border-[#2E354B] hover:border-[#0095FF]/45'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => toggleSection('website')}
+              aria-expanded={expandedSection === 'website'}
+              className="w-full px-4 py-3.5 sm:px-6 sm:py-4 flex items-center justify-between gap-3 cursor-pointer text-left hover:bg-[#252B3D]/60 transition-colors"
             >
-              <div className="flex items-center gap-3 min-w-0 flex-1">
-                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/45 flex items-center justify-center shrink-0">
-                  <Mail className="w-[18px] h-[18px] text-[#2CE07F]" />
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-[42px] h-[42px] sm:w-[46px] sm:h-[46px] rounded-[9px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
+                  <Globe className="w-5 h-5 text-[#4DB8FF]" />
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[10.5px] font-extrabold text-[#8E96B0] uppercase tracking-[0.04em]">
-                    {isBn ? 'অ্যাডমিন ইমেইল' : 'ADMIN EMAIL'}
-                  </div>
-                  <div className="text-[13px] font-bold text-[#2CE07F] truncate mt-0.5">
-                    {cloudAuthEmail || session.email}
-                  </div>
-                </div>
+                <h2 className="text-[16px] sm:text-[17.5px] font-extrabold text-white leading-snug truncate">
+                  Website Control
+                </h2>
               </div>
+              <ChevronDown
+                className={`w-5 h-5 text-[#8E96B0] shrink-0 transition-transform duration-200 ${
+                  expandedSection === 'website' ? 'rotate-180 text-[#4DB8FF]' : ''
+                }`}
+              />
+            </button>
 
-              {cloudAuthEmail && onSwitchGoogleAccount ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void onSwitchGoogleAccount();
-                  }}
-                  title={cloudAuthEmail}
-                  className="h-[32px] px-2.5 rounded-[6px] bg-[#211836] hover:bg-[#2C2047] border border-[#6E34BC]/75 text-[#D8B8FF] text-[10.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+            <AnimatePresence initial={false}>
+              {expandedSection === 'website' && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
+                  className="overflow-hidden"
                 >
-                  <LogOut className="w-3 h-3 shrink-0" />
-                  <span>{isBn ? 'সুইচ জিমেইল' : 'Switch Gmail'}</span>
-                </button>
-              ) : onConnectCloudAdmin ? (
-                <button
-                  type="button"
-                  disabled={connectingCloud}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleCloudConnectClick();
-                  }}
-                  className="h-[32px] px-2.5 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] disabled:opacity-60 text-white text-[10.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
-                >
-                  <Cloud className="w-3 h-3 shrink-0" />
-                  <span>{isBn ? 'কানেক্ট' : 'Connect'}</span>
-                </button>
-              ) : null}
-            </div>
-
-            {/* BOX 2: LEADERBOARD CONTROL (formerly VIP MEMBERS) */}
-            <button
-              type="button"
-              onClick={() => onOpenVipMembers?.()}
-              disabled={!onOpenVipMembers}
-              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] disabled:opacity-60 border border-[#2C3348] hover:border-[#0FAF59]/60 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/45 flex items-center justify-center shrink-0">
-                  <Trophy className="w-[18px] h-[18px] text-[#2CE07F]" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
-                    LEADERBOARD CONTROL
-                  </div>
-                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
-                    My &amp; user leaderboard manager
-                  </div>
-                </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#2CE07F] group-hover:translate-x-0.5 transition-all shrink-0" />
-            </button>
-
-            {/* BOX 3: TRADE TERMINAL */}
-            <button
-              type="button"
-              onClick={onBackToTrade}
-              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0095FF]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#16263A] border border-[#0095FF]/45 flex items-center justify-center shrink-0">
-                  <ArrowLeft className="w-[18px] h-[18px] text-[#4DB8FF]" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
-                    {isBn ? 'ট্রেড টার্মিনাল' : 'TRADE TERMINAL'}
-                  </div>
-                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
-                    {isBn ? 'লাইভ ট্রেডিং চার্টে ফিরে যান' : 'Return to live trading chart'}
-                  </div>
-                </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#4DB8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
-            </button>
-
-            {/* BOX 4: ADMIN PERMISSION (Opens Dedicated Sub-Admin Tab/Page) */}
-            <button
-              type="button"
-              onClick={() => setAdminPermPageOpen(true)}
-              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#8F4DFF]/75 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#211836] border border-[#6E34BC]/70 flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-[18px] h-[18px] text-[#D8B8FF]" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
-                      {isBn ? 'অ্যাডমিন পারমিশন' : 'ADMIN PERMISSION'}
-                    </span>
-                  </div>
-                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
-                    {isSuperAdmin
-                      ? `${vipAdminsList.length} ${isBn ? 'সাব-অ্যাডমিন' : 'sub-admins'}`
-                      : isBn
-                      ? 'সাব-অ্যাডমিন স্ট্যাটাস দেখুন'
-                      : 'View sub-admin access'}
-                  </div>
-                </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#D8B8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
-            </button>
-
-            {/* BOX 5: NOTIFICATION (NEW — Broadcast Update to All Users) */}
-            <button
-              type="button"
-              onClick={() => setNotifPageOpen(true)}
-              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F5A623]/75 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2B2214] border border-[#F5A623]/55 flex items-center justify-center shrink-0">
-                  <Bell className="w-[18px] h-[18px] text-[#FFC470]" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
-                    {isBn ? 'নোটিফিকেশন' : 'NOTIFICATION'}
-                  </div>
-                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
-                    {globalNotifications.length}{' '}
-                    {isBn ? 'টি আপডেট পাঠানো হয়েছে' : 'published updates'}
-                  </div>
-                </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
-            </button>
-
-            {/* BOX 6: GENERATE LICENSE (Opens Dedicated License Generator Tab/Page) */}
-            <button
-              type="button"
-              onClick={() => setLicensePageOpen(true)}
-              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0095FF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#14253B] border border-[#0095FF]/50 flex items-center justify-center shrink-0">
-                  <KeyRound className="w-[18px] h-[18px] text-[#4DB8FF]" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
-                    {isBn ? 'লাইসেন্স জেনারেট' : 'GENERATE LICENSE'}
-                  </div>
-                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
-                    {demoLicenses.length} {isBn ? 'টি লাইসেন্স সেভ আছে' : 'saved licenses'}
-                  </div>
-                </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#4DB8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
-            </button>
-          </div>
-
-          {/* Compact Session Metadata Strip */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 border-t border-[#2C3348] text-[11px] text-[#8E96B0]">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="font-bold uppercase text-[#6B7490]">
-                {isBn ? 'লাইসেন্স:' : 'License:'}
-              </span>
-              <span className="font-mono-num font-bold text-[#C89BFF] truncate">
-                {session.licenseKey}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-bold uppercase text-[#6B7490]">UID:</span>
-              <span className="font-mono-num font-bold text-white">{accountId}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-bold uppercase text-[#6B7490]">
-                {isBn ? 'কারেন্সি:' : 'Currency:'}
-              </span>
-              <span className="font-bold text-white">
-                {accountCurrency} ({currencyCfg.symbol})
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 ml-auto min-w-0">
-              <span className="truncate font-medium text-[#9BA3BC]">{accountEmail}</span>
-            </div>
-          </div>
-        </section>
-
-        {/* SECTION 2 (SUPER ADMIN ONLY): FINANCIAL CONTROL — Matching Broker Control Style */}
-        {isSuperAdmin && (() => {
-          const pendingDepositCount = depositRequests.filter((r) => r.status === 'pending').length;
-          const pendingWithdrawCount = withdrawalRequests.filter((r) => r.status === 'pending').length;
-          const succeededWithdrawCount = withdrawalRequests.filter((r) => r.status === 'succeeded').length;
-          const failedWithdrawCount = withdrawalRequests.filter((r) => r.status === 'failed').length;
-          return (
-            <section className="bg-[#212636] border border-[#2E354B] rounded-[10px] p-4 sm:p-6 flex flex-col gap-4 sm:gap-5 shadow-[0_10px_30px_rgba(0,0,0,0.28)]">
-              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5 pb-4 border-b border-[#2C3348]">
-                <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                  <div className="w-[46px] h-[46px] rounded-[9px] bg-[#132920] border border-[#0FAF59]/60 flex items-center justify-center shrink-0">
-                    <Landmark className="w-5 h-5 text-[#2CE07F]" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-[17px] sm:text-[18px] font-extrabold text-white leading-snug">
-                        Financial Control
-                      </h2>
-                      <span className="px-2 py-[2px] rounded-[4px] bg-[#8F4DFF]/20 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10px] font-extrabold uppercase">
-                        Super Admin Only
+                  <div className="px-4 pb-4 pt-3 sm:px-6 sm:pb-6 sm:pt-4 border-t border-[#2C3348] flex flex-col gap-4 sm:gap-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[12px] text-[#8E96B0] leading-relaxed">
+                        Open any core website admin workspace directly from the 6 control boxes below.
+                      </p>
+                      <span className="px-2 py-[2px] rounded-[4px] bg-[#0095FF]/18 border border-[#0095FF]/45 text-[#4DB8FF] text-[10px] font-extrabold uppercase shrink-0">
+                        6 Controls
                       </span>
-                      {(pendingDepositCount + pendingWithdrawCount) > 0 && (
-                        <span className="px-2 py-[2px] rounded-[4px] bg-[#F5A623]/20 border border-[#F5A623]/55 text-[#FFC470] text-[10px] font-extrabold">
-                          {pendingDepositCount + pendingWithdrawCount} PENDING
+                    </div>
+
+                    {/* 6 Interactive Box Buttons Grid (Balanced 1 / 2 / 3 columns across mobile -> tablet -> Windows) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-3.5">
+                      {/* BOX 1: ADMIN EMAIL + Right-side Switch Gmail */}
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          if (onSwitchGoogleAccount && cloudAuthEmail) {
+                            void onSwitchGoogleAccount();
+                          } else if (onConnectCloudAdmin) {
+                            void handleCloudConnectClick();
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            if (onSwitchGoogleAccount && cloudAuthEmail) {
+                              void onSwitchGoogleAccount();
+                            } else if (onConnectCloudAdmin) {
+                              void handleCloudConnectClick();
+                            }
+                          }
+                        }}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0FAF59]/60 flex items-center justify-between gap-3 cursor-pointer transition-all"
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/45 flex items-center justify-center shrink-0">
+                            <Mail className="w-[18px] h-[18px] text-[#2CE07F]" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[10.5px] font-extrabold text-[#8E96B0] uppercase tracking-[0.04em]">
+                              {isBn ? 'অ্যাডমিন ইমেইল' : 'ADMIN EMAIL'}
+                            </div>
+                            <div className="text-[13px] font-bold text-[#2CE07F] truncate mt-0.5">
+                              {cloudAuthEmail || session.email}
+                            </div>
+                          </div>
+                        </div>
+
+                        {cloudAuthEmail && onSwitchGoogleAccount ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onSwitchGoogleAccount();
+                            }}
+                            title={cloudAuthEmail}
+                            className="h-[32px] px-2.5 rounded-[6px] bg-[#211836] hover:bg-[#2C2047] border border-[#6E34BC]/75 text-[#D8B8FF] text-[10.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+                          >
+                            <LogOut className="w-3 h-3 shrink-0" />
+                            <span>{isBn ? 'সুইচ জিমেইল' : 'Switch Gmail'}</span>
+                          </button>
+                        ) : onConnectCloudAdmin ? (
+                          <button
+                            type="button"
+                            disabled={connectingCloud}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleCloudConnectClick();
+                            }}
+                            className="h-[32px] px-2.5 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] disabled:opacity-60 text-white text-[10.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+                          >
+                            <Cloud className="w-3 h-3 shrink-0" />
+                            <span>{isBn ? 'কানেক্ট' : 'Connect'}</span>
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {/* BOX 2: LEADERBOARD CONTROL (formerly VIP MEMBERS) */}
+                      <button
+                        type="button"
+                        onClick={() => onOpenVipMembers?.()}
+                        disabled={!onOpenVipMembers}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] disabled:opacity-60 border border-[#2C3348] hover:border-[#0FAF59]/60 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/45 flex items-center justify-center shrink-0">
+                            <Trophy className="w-[18px] h-[18px] text-[#2CE07F]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                              LEADERBOARD CONTROL
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                              My &amp; user leaderboard manager
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#2CE07F] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      {/* BOX 3: TRADE TERMINAL */}
+                      <button
+                        type="button"
+                        onClick={onBackToTrade}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0095FF]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#16263A] border border-[#0095FF]/45 flex items-center justify-center shrink-0">
+                            <ArrowLeft className="w-[18px] h-[18px] text-[#4DB8FF]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                              {isBn ? 'ট্রেড টার্মিনাল' : 'TRADE TERMINAL'}
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                              {isBn ? 'লাইভ ট্রেডিং চার্টে ফিরে যান' : 'Return to live trading chart'}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#4DB8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      {/* BOX 4: ADMIN PERMISSION (Opens Dedicated Sub-Admin Tab/Page) */}
+                      <button
+                        type="button"
+                        onClick={() => setAdminPermPageOpen(true)}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#8F4DFF]/75 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#211836] border border-[#6E34BC]/70 flex items-center justify-center shrink-0">
+                            <ShieldCheck className="w-[18px] h-[18px] text-[#D8B8FF]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                                {isBn ? 'অ্যাডমিন পারমিশন' : 'ADMIN PERMISSION'}
+                              </span>
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                              {isSuperAdmin
+                                ? `${vipAdminsList.length} ${isBn ? 'সাব-অ্যাডমিন' : 'sub-admins'}`
+                                : isBn
+                                ? 'সাব-অ্যাডমিন স্ট্যাটাস দেখুন'
+                                : 'View sub-admin access'}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#D8B8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      {/* BOX 5: NOTIFICATION (NEW — Broadcast Update to All Users) */}
+                      <button
+                        type="button"
+                        onClick={() => setNotifPageOpen(true)}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F5A623]/75 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2B2214] border border-[#F5A623]/55 flex items-center justify-center shrink-0">
+                            <Bell className="w-[18px] h-[18px] text-[#FFC470]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                              {isBn ? 'নোটিফিকেশন' : 'NOTIFICATION'}
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                              {globalNotifications.length}{' '}
+                              {isBn ? 'টি আপডেট পাঠানো হয়েছে' : 'published updates'}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      {/* BOX 6: GENERATE LICENSE (Opens Dedicated License Generator Tab/Page) */}
+                      <button
+                        type="button"
+                        onClick={() => setLicensePageOpen(true)}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0095FF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#14253B] border border-[#0095FF]/50 flex items-center justify-center shrink-0">
+                            <KeyRound className="w-[18px] h-[18px] text-[#4DB8FF]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                              {isBn ? 'লাইসেন্স জেনারেট' : 'GENERATE LICENSE'}
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                              {demoLicenses.length} {isBn ? 'টি লাইসেন্স সেভ আছে' : 'saved licenses'}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#4DB8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+                    </div>
+
+                    {/* Compact Session Metadata Strip */}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 border-t border-[#2C3348] text-[11px] text-[#8E96B0]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-bold uppercase text-[#6B7490]">
+                          {isBn ? 'লাইসেন্স:' : 'License:'}
                         </span>
-                      )}
+                        <span className="font-mono-num font-bold text-[#C89BFF] truncate">
+                          {session.licenseKey}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold uppercase text-[#6B7490]">UID:</span>
+                        <span className="font-mono-num font-bold text-white">{accountId}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold uppercase text-[#6B7490]">
+                          {isBn ? 'কারেন্সি:' : 'Currency:'}
+                        </span>
+                        <span className="font-bold text-white">
+                          {accountCurrency} ({currencyCfg.symbol})
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 ml-auto min-w-0">
+                        <span className="truncate font-medium text-[#9BA3BC]">{accountEmail}</span>
+                      </div>
                     </div>
-                    <p className="text-[12px] text-[#8E96B0] mt-0.5 leading-relaxed">
-                      Manage financial services directly from the control boxes below.
-                    </p>
                   </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
+
+          {/* SECTION 2 (SUPER ADMIN ONLY): FINANCIAL CONTROL */}
+          {isSuperAdmin && (() => {
+            const pendingDepositCount = depositRequests.filter((r) => r.status === 'pending').length;
+            const pendingWithdrawCount = withdrawalRequests.filter((r) => r.status === 'pending').length;
+            const succeededWithdrawCount = withdrawalRequests.filter((r) => r.status === 'succeeded').length;
+            const failedWithdrawCount = withdrawalRequests.filter((r) => r.status === 'failed').length;
+            const isOpen = expandedSection === 'financial';
+            return (
+              <section
+                className={`bg-[#212636] border rounded-[10px] shadow-[0_10px_30px_rgba(0,0,0,0.28)] overflow-hidden transition-colors ${
+                  isOpen
+                    ? 'border-[#0FAF59]/60'
+                    : 'border-[#2E354B] hover:border-[#0FAF59]/45'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleSection('financial')}
+                  aria-expanded={isOpen}
+                  className="w-full px-4 py-3.5 sm:px-6 sm:py-4 flex items-center justify-between gap-3 cursor-pointer text-left hover:bg-[#252B3D]/60 transition-colors"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-[42px] h-[42px] sm:w-[46px] sm:h-[46px] rounded-[9px] bg-[#132920] border border-[#0FAF59]/60 flex items-center justify-center shrink-0">
+                      <Landmark className="w-5 h-5 text-[#2CE07F]" />
+                    </div>
+                    <h2 className="text-[16px] sm:text-[17.5px] font-extrabold text-white leading-snug truncate">
+                      Financial Control
+                    </h2>
+                  </div>
+                  <ChevronDown
+                    className={`w-5 h-5 text-[#8E96B0] shrink-0 transition-transform duration-200 ${
+                      isOpen ? 'rotate-180 text-[#2CE07F]' : ''
+                    }`}
+                  />
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {isOpen && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.2, ease: 'easeOut' }}
+                      className="overflow-hidden"
+                    >
+                      <div className="px-4 pb-4 pt-3 sm:px-6 sm:pb-6 sm:pt-4 border-t border-[#2C3348] flex flex-col gap-4 sm:gap-5">
+                        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-2 py-[2px] rounded-[4px] bg-[#8F4DFF]/20 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10px] font-extrabold uppercase">
+                                Super Admin Only
+                              </span>
+                              {(pendingDepositCount + pendingWithdrawCount) > 0 && (
+                                <span className="px-2 py-[2px] rounded-[4px] bg-[#F5A623]/20 border border-[#F5A623]/55 text-[#FFC470] text-[10px] font-extrabold">
+                                  {pendingDepositCount + pendingWithdrawCount} PENDING
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[12px] text-[#8E96B0] mt-1 leading-relaxed">
+                              Manage financial services directly from the control boxes below.
+                            </p>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 text-center shrink-0">
+                            <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                              <div className="text-[9.5px] font-bold text-[#FFC470] uppercase">Pending</div>
+                              <div className="text-[13.5px] font-extrabold font-mono-num text-[#F5A623]">
+                                {pendingDepositCount + pendingWithdrawCount}
+                              </div>
+                            </div>
+                            <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                              <div className="text-[9.5px] font-bold text-[#2CE07F] uppercase">Success</div>
+                              <div className="text-[13.5px] font-extrabold font-mono-num text-[#0FAF59]">
+                                {depositRequests.filter((r) => r.status === 'succeeded').length + succeededWithdrawCount}
+                              </div>
+                            </div>
+                            <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                              <div className="text-[9.5px] font-bold text-[#FF8C82] uppercase">Failed</div>
+                              <div className="text-[13.5px] font-extrabold font-mono-num text-[#EC5543]">
+                                {depositRequests.filter((r) => r.status === 'failed').length + failedWithdrawCount}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 4 Box Buttons Grid: Deposit Service, Withdrawal Service, Financial Access, Withdrawal Fee */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5">
+                          {/* BOX 1: DEPOSIT SERVICE (Opens 6-box Deposit Service workspace) */}
+                          <button
+                            type="button"
+                            onClick={() => setDepositServiceOpen(true)}
+                            className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0095FF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-[40px] h-[40px] rounded-[8px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
+                                <ArrowDownToLine className="w-[18px] h-[18px] text-[#4DB8FF]" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                                  DEPOSIT SERVICE
+                                </div>
+                                <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                                  {pendingDepositCount} waiting &bull; {depositRequests.length} total
+                                </div>
+                              </div>
+                            </div>
+                            <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#4DB8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+                          </button>
+
+                          {/* BOX 2: WITHDRAWAL SERVICE (Opens 6-box Withdrawal Service tab) */}
+                          <button
+                            type="button"
+                            onClick={() => setWithdrawalServiceOpen(true)}
+                            className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0FAF59]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/55 flex items-center justify-center shrink-0">
+                                <ArrowUpFromLine className="w-[18px] h-[18px] text-[#2CE07F]" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                                  WITHDRAWAL SERVICE
+                                </div>
+                                <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                                  {pendingWithdrawCount} pending &bull; {withdrawalRequests.length} total
+                                </div>
+                              </div>
+                            </div>
+                            <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#2CE07F] group-hover:translate-x-0.5 transition-all shrink-0" />
+                          </button>
+
+                          {/* BOX 3: FINANCIAL ACCESS (Opens 4-box Financial Access workspace) */}
+                          <button
+                            type="button"
+                            onClick={() => setFinancialAccessOpen(true)}
+                            className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#A36BFF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-[40px] h-[40px] rounded-[8px] bg-[#211836] border border-[#A36BFF]/55 flex items-center justify-center shrink-0">
+                                <KeyRound className="w-[18px] h-[18px] text-[#D8B8FF]" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                                  FINANCIAL ACCESS
+                                </div>
+                                <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                                  {ownTransactions.length} records &bull; Balance &amp; history
+                                </div>
+                              </div>
+                            </div>
+                            <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#D8B8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+                          </button>
+
+                          {/* BOX 4: WITHDRAWAL FEE (Opens Withdrawal Fee 10% control workspace) */}
+                          <button
+                            type="button"
+                            onClick={() => setWithdrawalFeeOpen(true)}
+                            className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F5A623]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2A2112] border border-[#F5A623]/55 flex items-center justify-center shrink-0">
+                                <Percent className="w-[18px] h-[18px] text-[#FFC470]" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                                  WITHDRAWAL FEE
+                                </div>
+                                <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                                  10% fee &bull; $
+                                  {withdrawalRequests
+                                    .filter((r) => r.status === 'pending')
+                                    .reduce((sum, r) => sum + calculateWithdrawalFee(r.amount).feeAmount, 0)
+                                    .toLocaleString('en-US', {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 2,
+                                    })}{' '}
+                                  pending
+                                </div>
+                              </div>
+                            </div>
+                            <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
+                          </button>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </section>
+            );
+          })()}
+
+          {/* SECTION 3: ALL ACTIVE USER */}
+          <section
+            className={`bg-[#212636] border rounded-[10px] shadow-[0_8px_28px_rgba(0,0,0,0.25)] overflow-hidden transition-colors ${
+              expandedSection === 'users'
+                ? 'border-[#6E34BC]'
+                : 'border-[#2E354B] hover:border-[#6E34BC]/65'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => toggleSection('users')}
+              aria-expanded={expandedSection === 'users'}
+              className="w-full px-4 py-3.5 sm:px-6 sm:py-4 flex items-center justify-between gap-3 cursor-pointer text-left hover:bg-[#252B3D]/60 transition-colors"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-[42px] h-[42px] sm:w-[46px] sm:h-[46px] rounded-[9px] bg-[#211836] border border-[#6E34BC] flex items-center justify-center shrink-0">
+                  <Users className="w-5 h-5 text-[#D8B8FF]" />
                 </div>
-
-                <div className="grid grid-cols-3 gap-2 text-center shrink-0">
-                  <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
-                    <div className="text-[9.5px] font-bold text-[#FFC470] uppercase">Pending</div>
-                    <div className="text-[13.5px] font-extrabold font-mono-num text-[#F5A623]">
-                      {pendingDepositCount + pendingWithdrawCount}
-                    </div>
-                  </div>
-                  <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
-                    <div className="text-[9.5px] font-bold text-[#2CE07F] uppercase">Success</div>
-                    <div className="text-[13.5px] font-extrabold font-mono-num text-[#0FAF59]">
-                      {depositRequests.filter((r) => r.status === 'succeeded').length + succeededWithdrawCount}
-                    </div>
-                  </div>
-                  <div className="px-3 py-1.5 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
-                    <div className="text-[9.5px] font-bold text-[#FF8C82] uppercase">Failed</div>
-                    <div className="text-[13.5px] font-extrabold font-mono-num text-[#EC5543]">
-                      {depositRequests.filter((r) => r.status === 'failed').length + failedWithdrawCount}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 4 Box Buttons Grid: Deposit Service, Withdrawal Service, Financial Access, Withdrawal Fee */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5">
-                {/* BOX 1: DEPOSIT SERVICE (Opens 6-box Deposit Service workspace) */}
-                <button
-                  type="button"
-                  onClick={() => setDepositServiceOpen(true)}
-                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0095FF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
-                      <ArrowDownToLine className="w-[18px] h-[18px] text-[#4DB8FF]" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
-                        DEPOSIT SERVICE
-                      </div>
-                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
-                        {pendingDepositCount} waiting &bull; {depositRequests.length} total
-                      </div>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#4DB8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
-                </button>
-
-                {/* BOX 2: WITHDRAWAL SERVICE (Opens 6-box Withdrawal Service tab) */}
-                <button
-                  type="button"
-                  onClick={() => setWithdrawalServiceOpen(true)}
-                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0FAF59]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/55 flex items-center justify-center shrink-0">
-                      <ArrowUpFromLine className="w-[18px] h-[18px] text-[#2CE07F]" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
-                        WITHDRAWAL SERVICE
-                      </div>
-                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
-                        {pendingWithdrawCount} pending &bull; {withdrawalRequests.length} total
-                      </div>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#2CE07F] group-hover:translate-x-0.5 transition-all shrink-0" />
-                </button>
-
-                {/* BOX 3: FINANCIAL ACCESS (Opens 4-box Financial Access workspace) */}
-                <button
-                  type="button"
-                  onClick={() => setFinancialAccessOpen(true)}
-                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#A36BFF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#211836] border border-[#A36BFF]/55 flex items-center justify-center shrink-0">
-                      <KeyRound className="w-[18px] h-[18px] text-[#D8B8FF]" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
-                        FINANCIAL ACCESS
-                      </div>
-                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
-                        {ownTransactions.length} records &bull; Balance &amp; history
-                      </div>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#D8B8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
-                </button>
-
-                {/* BOX 4: WITHDRAWAL FEE (Opens Withdrawal Fee 10% control workspace) */}
-                <button
-                  type="button"
-                  onClick={() => setWithdrawalFeeOpen(true)}
-                  className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F5A623]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2A2112] border border-[#F5A623]/55 flex items-center justify-center shrink-0">
-                      <Percent className="w-[18px] h-[18px] text-[#FFC470]" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
-                        WITHDRAWAL FEE
-                      </div>
-                      <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
-                        10% fee &bull; $
-                        {withdrawalRequests
-                          .filter((r) => r.status === 'pending')
-                          .reduce((sum, r) => sum + calculateWithdrawalFee(r.amount).feeAmount, 0)
-                          .toLocaleString('en-US', {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          })}{' '}
-                        pending
-                      </div>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
-                </button>
-              </div>
-            </section>
-          );
-        })()}
-
-        {/* Option Entry Card: ALL ACTIVE USER */}
-        <div
-          onClick={openUsersFullscreen}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              openUsersFullscreen();
-            }
-          }}
-          className="group bg-[#212636] hover:bg-[#252B3D] border border-[#2E354B] hover:border-[#6E34BC] rounded-[10px] p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-5 cursor-pointer transition-all shadow-[0_8px_28px_rgba(0,0,0,0.25)]"
-        >
-          <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0">
-            <div className="w-[48px] h-[48px] sm:w-[52px] sm:h-[52px] rounded-[10px] bg-[#211836] border border-[#6E34BC] flex items-center justify-center shrink-0">
-              <Users className="w-5 h-5 sm:w-6 sm:h-6 text-[#D8B8FF]" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[16px] sm:text-[17px] font-extrabold text-white">
+                <h2 className="text-[16px] sm:text-[17.5px] font-extrabold text-white leading-snug truncate">
                   {isBn ? 'অল অ্যাক্টিভ ইউজার' : 'All Active User'}
-                </h3>
-                <span className="px-2 py-[2px] rounded-[4px] bg-[#0FAF59]/18 border border-[#0FAF59]/40 text-[#2CE07F] text-[10.5px] font-extrabold">
-                  {onlineUsersCount} {isBn ? 'অনলাইন' : 'ONLINE'}
-                </span>
-                <span className="px-2 py-[2px] rounded-[4px] bg-[#282F44] text-[#AEB6CC] text-[10.5px] font-bold">
-                  {totalUsersCount} {isBn ? 'মোট ইউজার' : 'TOTAL'}
-                </span>
+                </h2>
               </div>
-              <p className="text-[12px] sm:text-[12.5px] text-[#9BA3BC] mt-1 leading-relaxed">
-                {isBn
-                  ? 'ক্লিক করলে ফুল-স্ক্রিন ইউজার লিস্ট ওপেন হবে — ইমেইল সার্চ, শর্ট ইনফো ও বিস্তারিত কন্ট্রোল দেখতে পারবেন।'
-                  : 'Open full-screen All Active Users workspace with 6 control sections: All User Details, Manage Balance, VIP Access, Message User, Lock User, and Close User.'}
-              </p>
-            </div>
-          </div>
+              <ChevronDown
+                className={`w-5 h-5 text-[#8E96B0] shrink-0 transition-transform duration-200 ${
+                  expandedSection === 'users' ? 'rotate-180 text-[#D8B8FF]' : ''
+                }`}
+              />
+            </button>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
-                <div className="text-[10px] font-bold text-[#8E96B0] uppercase">VIP</div>
-                <div className="text-[14px] font-extrabold font-mono-num text-[#D8B8FF]">
-                  {vipEnabledCount}
-                </div>
-              </div>
-              <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
-                <div className="text-[10px] font-bold text-[#8E96B0] uppercase">Locked</div>
-                <div className="text-[14px] font-extrabold font-mono-num text-[#FFC470]">
-                  {lockedUsersCount}
-                </div>
-              </div>
-              <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
-                <div className="text-[10px] font-bold text-[#8E96B0] uppercase">Closed</div>
-                <div className="text-[14px] font-extrabold font-mono-num text-[#FF7A70]">
-                  {closedUsersCount}
-                </div>
-              </div>
-            </div>
+            <AnimatePresence initial={false}>
+              {expandedSection === 'users' && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
+                  className="overflow-hidden"
+                >
+                  <div className="px-4 pb-4 pt-3 sm:px-6 sm:pb-6 sm:pt-4 border-t border-[#2C3348] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-5">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-[2px] rounded-[4px] bg-[#0FAF59]/18 border border-[#0FAF59]/40 text-[#2CE07F] text-[10.5px] font-extrabold">
+                          {onlineUsersCount} {isBn ? 'অনলাইন' : 'ONLINE'}
+                        </span>
+                        <span className="px-2 py-[2px] rounded-[4px] bg-[#282F44] text-[#AEB6CC] text-[10.5px] font-bold">
+                          {totalUsersCount} {isBn ? 'মোট ইউজার' : 'TOTAL'}
+                        </span>
+                      </div>
+                      <p className="text-[12px] sm:text-[12.5px] text-[#9BA3BC] mt-1.5 leading-relaxed">
+                        {isBn
+                          ? 'ক্লিক করলে ফুল-স্ক্রিন ইউজার লিস্ট ওপেন হবে — ইমেইল সার্চ, শর্ট ইনফো ও বিস্তারিত কন্ট্রোল দেখতে পারবেন।'
+                          : 'Open full-screen All Active Users workspace with 6 control sections: All User Details, Manage Balance, VIP Access, Message User, Lock User, and Close User.'}
+                      </p>
+                    </div>
 
-            <div className="h-[42px] px-5 rounded-[6px] bg-[#0095FF] group-hover:bg-[#1AA1FF] text-white text-[13px] font-extrabold inline-flex items-center gap-2 transition-colors">
-              <span>{isBn ? 'অল অ্যাক্টিভ ইউজার ওপেন' : 'All Active User'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </div>
-          </div>
-        </div>
+                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                      <div className="grid grid-cols-3 gap-2 text-center">
+                        <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                          <div className="text-[10px] font-bold text-[#8E96B0] uppercase">VIP</div>
+                          <div className="text-[14px] font-extrabold font-mono-num text-[#D8B8FF]">
+                            {vipEnabledCount}
+                          </div>
+                        </div>
+                        <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                          <div className="text-[10px] font-bold text-[#8E96B0] uppercase">Locked</div>
+                          <div className="text-[14px] font-extrabold font-mono-num text-[#FFC470]">
+                            {lockedUsersCount}
+                          </div>
+                        </div>
+                        <div className="px-3 py-2 rounded-[6px] bg-[#181C29] border border-[#2C3348]">
+                          <div className="text-[10px] font-bold text-[#8E96B0] uppercase">Closed</div>
+                          <div className="text-[14px] font-extrabold font-mono-num text-[#FF7A70]">
+                            {closedUsersCount}
+                          </div>
+                        </div>
+                      </div>
 
-        {/* SECTION: DOCUMENT VERIFICATION — Matching Financial Control & Broker Control Style */}
-        <section className="bg-[#212636] border border-[#2E354B] rounded-[10px] p-4 sm:p-6 flex flex-col gap-4 sm:gap-5 shadow-[0_10px_30px_rgba(0,0,0,0.28)]">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5 pb-4 border-b border-[#2C3348]">
-            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-              <div className="w-[46px] h-[46px] rounded-[9px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
-                <FileCheck2 className="w-5 h-5 text-[#4DB8FF]" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-[17px] sm:text-[18px] font-extrabold text-white uppercase leading-snug tracking-[0.02em]">
-                    DOCUMENT VERIFICATION
-                  </h2>
-                  <span className="px-2 py-[2px] rounded-[4px] bg-[#0095FF]/18 border border-[#0095FF]/45 text-[#4DB8FF] text-[10px] font-extrabold uppercase">
-                    Manual Review
-                  </span>
-                </div>
-                <p className="text-[12px] text-[#8E96B0] mt-0.5 leading-relaxed">
-                  {isBn
-                    ? 'ইউজারদের ম্যানুয়াল ডকুমেন্ট ভেরিফিকেশন পরিচালনা করুন নিচের চারটি কন্ট্রোল বক্স থেকে।'
-                    : 'Manage manual user document verification directly from the control boxes below.'}
-                </p>
-              </div>
-            </div>
-          </div>
+                      <button
+                        type="button"
+                        onClick={openUsersFullscreen}
+                        className="h-[42px] px-5 rounded-[6px] bg-[#0095FF] hover:bg-[#1AA1FF] text-white text-[13px] font-extrabold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <span>{isBn ? 'অল অ্যাক্টিভ ইউজার ওপেন' : 'All Active User'}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
 
-          {/* 4 Box Buttons Grid: Pending Verification, All Verified User, All Reject verification, Service Access */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5">
-            {/* BOX 1: Pending Verification */}
+          {/* SECTION 4: DOCUMENT VERIFICATION */}
+          <section
+            className={`bg-[#212636] border rounded-[10px] shadow-[0_10px_30px_rgba(0,0,0,0.28)] overflow-hidden transition-colors ${
+              expandedSection === 'documents'
+                ? 'border-[#0095FF]/55'
+                : 'border-[#2E354B] hover:border-[#0095FF]/45'
+            }`}
+          >
             <button
               type="button"
-              onClick={() => setDocVerificationTab('pending')}
-              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F5A623]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+              onClick={() => toggleSection('documents')}
+              aria-expanded={expandedSection === 'documents'}
+              className="w-full px-4 py-3.5 sm:px-6 sm:py-4 flex items-center justify-between gap-3 cursor-pointer text-left hover:bg-[#252B3D]/60 transition-colors"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2A2112] border border-[#F5A623]/50 flex items-center justify-center shrink-0">
-                  <Clock className="w-[18px] h-[18px] text-[#FFC470]" />
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-[42px] h-[42px] sm:w-[46px] sm:h-[46px] rounded-[9px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
+                  <FileCheck2 className="w-5 h-5 text-[#4DB8FF]" />
                 </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
-                      Pending Verification
-                    </span>
-                    {docVerificationCounts.pending > 0 && (
-                      <span className="px-1.5 py-[1px] rounded-[4px] bg-[#F5A623]/22 border border-[#F5A623]/55 text-[#FFC470] text-[10px] font-extrabold font-mono-num shrink-0">
-                        {docVerificationCounts.pending}
+                <h2 className="text-[16px] sm:text-[17.5px] font-extrabold text-white leading-snug truncate">
+                  Document Verification
+                </h2>
+              </div>
+              <ChevronDown
+                className={`w-5 h-5 text-[#8E96B0] shrink-0 transition-transform duration-200 ${
+                  expandedSection === 'documents' ? 'rotate-180 text-[#4DB8FF]' : ''
+                }`}
+              />
+            </button>
+
+            <AnimatePresence initial={false}>
+              {expandedSection === 'documents' && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
+                  className="overflow-hidden"
+                >
+                  <div className="px-4 pb-4 pt-3 sm:px-6 sm:pb-6 sm:pt-4 border-t border-[#2C3348] flex flex-col gap-4 sm:gap-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[12px] text-[#8E96B0] leading-relaxed">
+                        {isBn
+                          ? 'ইউজারদের ম্যানুয়াল ডকুমেন্ট ভেরিফিকেশন পরিচালনা করুন নিচের চারটি কন্ট্রোল বক্স থেকে।'
+                          : 'Manage manual user document verification directly from the control boxes below.'}
+                      </p>
+                      <span className="px-2 py-[2px] rounded-[4px] bg-[#0095FF]/18 border border-[#0095FF]/45 text-[#4DB8FF] text-[10px] font-extrabold uppercase shrink-0">
+                        Manual Review
                       </span>
-                    )}
-                  </div>
-                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
-                    Review submitted verification requests
-                  </div>
-                </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
-            </button>
+                    </div>
 
-            {/* BOX 2: All Verified User */}
+                    {/* 4 Box Buttons Grid: Pending Verification, All Verified User, All Reject verification, Service Access */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5">
+                      {/* BOX 1: Pending Verification */}
+                      <button
+                        type="button"
+                        onClick={() => setDocVerificationTab('pending')}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F5A623]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2A2112] border border-[#F5A623]/50 flex items-center justify-center shrink-0">
+                            <Clock className="w-[18px] h-[18px] text-[#FFC470]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
+                                Pending Verification
+                              </span>
+                              {docVerificationCounts.pending > 0 && (
+                                <span className="px-1.5 py-[1px] rounded-[4px] bg-[#F5A623]/22 border border-[#F5A623]/55 text-[#FFC470] text-[10px] font-extrabold font-mono-num shrink-0">
+                                  {docVerificationCounts.pending}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                              Review submitted verification requests
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      {/* BOX 2: All Verified User */}
+                      <button
+                        type="button"
+                        onClick={() => setDocVerificationTab('approved')}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0FAF59]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/55 flex items-center justify-center shrink-0">
+                            <UserCheck className="w-[18px] h-[18px] text-[#2CE07F]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
+                                All Verified User
+                              </span>
+                              <span className="px-1.5 py-[1px] rounded-[4px] bg-[#0FAF59]/18 border border-[#0FAF59]/45 text-[#2CE07F] text-[10px] font-extrabold font-mono-num shrink-0">
+                                {docVerificationCounts.approved}
+                              </span>
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                              Approved &amp; verified accounts
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#2CE07F] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      {/* BOX 3: All Reject verification */}
+                      <button
+                        type="button"
+                        onClick={() => setDocVerificationTab('rejected')}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#EC5543]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2D181B] border border-[#EC5543]/55 flex items-center justify-center shrink-0">
+                            <FileX2 className="w-[18px] h-[18px] text-[#FF8C82]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
+                                All Reject verification
+                              </span>
+                              <span className="px-1.5 py-[1px] rounded-[4px] bg-[#EC5543]/18 border border-[#EC5543]/45 text-[#FF8C82] text-[10px] font-extrabold font-mono-num shrink-0">
+                                {docVerificationCounts.rejected}
+                              </span>
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                              Declined verification submissions
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FF8C82] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      {/* BOX 4: Service Access (Standalone Verified Document Vault) */}
+                      <button
+                        type="button"
+                        onClick={() => setServiceAccessVaultOpen(true)}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#A36BFF]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#211836] border border-[#A36BFF]/55 flex items-center justify-center shrink-0">
+                            <KeyRound className="w-[18px] h-[18px] text-[#D8B8FF]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
+                                Service Access
+                              </span>
+                              <span className="px-1.5 py-[1px] rounded-[4px] bg-[#A36BFF]/18 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10px] font-extrabold font-mono-num shrink-0">
+                                {docVerificationCounts.vault}
+                              </span>
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                              Permanent vault of verified documents
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#D8B8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
+
+          {/* SECTION 5: PAYMENT POLICY (Placed directly above Support Center) */}
+          <section
+            className={`bg-[#212636] border rounded-[10px] shadow-[0_10px_30px_rgba(0,0,0,0.28)] overflow-hidden transition-colors ${
+              expandedSection === 'paymentPolicy'
+                ? 'border-[#0095FF]/55'
+                : 'border-[#2E354B] hover:border-[#0095FF]/45'
+            }`}
+          >
             <button
               type="button"
-              onClick={() => setDocVerificationTab('approved')}
-              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0FAF59]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+              onClick={() => toggleSection('paymentPolicy')}
+              aria-expanded={expandedSection === 'paymentPolicy'}
+              className="w-full px-4 py-3.5 sm:px-6 sm:py-4 flex items-center justify-between gap-3 cursor-pointer text-left hover:bg-[#252B3D]/60 transition-colors"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/55 flex items-center justify-center shrink-0">
-                  <UserCheck className="w-[18px] h-[18px] text-[#2CE07F]" />
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-[42px] h-[42px] sm:w-[46px] sm:h-[46px] rounded-[9px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
+                  <CreditCard className="w-5 h-5 text-[#4DB8FF]" />
                 </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
-                      All Verified User
-                    </span>
-                    <span className="px-1.5 py-[1px] rounded-[4px] bg-[#0FAF59]/18 border border-[#0FAF59]/45 text-[#2CE07F] text-[10px] font-extrabold font-mono-num shrink-0">
-                      {docVerificationCounts.approved}
-                    </span>
-                  </div>
-                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
-                    Approved &amp; verified accounts
-                  </div>
-                </div>
+                <h2 className="text-[16px] sm:text-[17.5px] font-extrabold text-white leading-snug truncate">
+                  Payment Policy
+                </h2>
               </div>
-              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#2CE07F] group-hover:translate-x-0.5 transition-all shrink-0" />
+              <ChevronDown
+                className={`w-5 h-5 text-[#8E96B0] shrink-0 transition-transform duration-200 ${
+                  expandedSection === 'paymentPolicy' ? 'rotate-180 text-[#4DB8FF]' : ''
+                }`}
+              />
             </button>
 
-            {/* BOX 3: All Reject verification */}
+            <AnimatePresence initial={false}>
+              {expandedSection === 'paymentPolicy' && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
+                  className="overflow-hidden"
+                >
+                  <div className="px-4 pb-4 pt-3 sm:px-6 sm:pb-6 sm:pt-4 border-t border-[#2C3348] flex flex-col gap-4 sm:gap-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[12px] text-[#8E96B0] leading-relaxed">
+                        Full control over Binance Pay QR rules, payment limits, fees, verification server settings, and channel availability.
+                      </p>
+                      <span
+                        className={`px-2 py-[2px] rounded-[4px] border text-[10px] font-extrabold uppercase shrink-0 ${
+                          isSuperAdmin
+                            ? 'bg-[#8F4DFF]/20 border-[#A36BFF]/45 text-[#D8B8FF]'
+                            : 'bg-[#282F44] border-[#3A4360] text-[#AEB6CC]'
+                        }`}
+                      >
+                        {isSuperAdmin ? 'Full Control' : 'Read Only'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentPolicyTab('binance');
+                          setPaymentPolicyOpen(true);
+                        }}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0095FF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#14253B] border border-[#0095FF]/55 flex items-center justify-center shrink-0">
+                            <QrCode className="w-[18px] h-[18px] text-[#4DB8FF]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                              BINANCE PAY &amp; QR RULES
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                              {paymentPolicy.qrRules.filter((r) => r.enabled).length} active QR rules &bull; Pay ID{' '}
+                              {paymentPolicy.binancePayId || binanceServerStatus.payId || 'Default'}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#4DB8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentPolicyTab('limits');
+                          setPaymentPolicyOpen(true);
+                        }}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#0FAF59]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#132920] border border-[#0FAF59]/55 flex items-center justify-center shrink-0">
+                            <SlidersHorizontal className="w-[18px] h-[18px] text-[#2CE07F]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                              LIMITS &amp; FEES
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                              Dep ${paymentPolicy.minDepositAmount}–${paymentPolicy.maxDepositAmount} &bull; Fee{' '}
+                              {paymentPolicy.withdrawalFeePercent}%
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#2CE07F] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentPolicyTab('server');
+                          setPaymentPolicyOpen(true);
+                        }}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#A36BFF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#211836] border border-[#A36BFF]/55 flex items-center justify-center shrink-0">
+                            <Server className="w-[18px] h-[18px] text-[#D8B8FF]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                              SERVER &amp; AUTO-VERIFY
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                              {binanceServerStatus.configured ? 'API Connected' : 'API Not Set'} &bull; Auto-Verify{' '}
+                              {paymentPolicy.autoVerifyEnabled ? 'ON' : 'OFF'}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#D8B8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentPolicyTab('availability');
+                          setPaymentPolicyOpen(true);
+                        }}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F5A623]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2A2112] border border-[#F5A623]/55 flex items-center justify-center shrink-0">
+                            <ShieldAlert className="w-[18px] h-[18px] text-[#FFC470]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                              AVAILABILITY &amp; NOTICE
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
+                              {paymentPolicy.maintenanceMode
+                                ? 'Maintenance Mode ON'
+                                : `Deposits ${paymentPolicy.depositsEnabled ? 'ON' : 'OFF'} • Withdrawals ${
+                                    paymentPolicy.withdrawalsEnabled ? 'ON' : 'OFF'
+                                  }`}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
+
+          {/* SECTION 6: SUPPORT CENTER (Live bKash / Nagad E-Pay Support Chat) */}
+          <section
+            className={`bg-[#212636] border rounded-[10px] shadow-[0_10px_30px_rgba(0,0,0,0.28)] overflow-hidden transition-colors ${
+              expandedSection === 'support'
+                ? 'border-[#F5A623]/60'
+                : 'border-[#2E354B] hover:border-[#F5A623]/45'
+            }`}
+          >
             <button
               type="button"
-              onClick={() => setDocVerificationTab('rejected')}
-              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#EC5543]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+              onClick={() => toggleSection('support')}
+              aria-expanded={expandedSection === 'support'}
+              className="w-full px-4 py-3.5 sm:px-6 sm:py-4 flex items-center justify-between gap-3 cursor-pointer text-left hover:bg-[#252B3D]/60 transition-colors"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2D181B] border border-[#EC5543]/55 flex items-center justify-center shrink-0">
-                  <FileX2 className="w-[18px] h-[18px] text-[#FF8C82]" />
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-[42px] h-[42px] sm:w-[46px] sm:h-[46px] rounded-[9px] bg-[#2A2112] border border-[#F5A623]/55 flex items-center justify-center shrink-0 relative">
+                  <Headphones className="w-5 h-5 text-[#FFC470]" />
+                  {epaySupportStats.unread > 0 && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#F5A623] text-[#141720] text-[10px] font-extrabold flex items-center justify-center absolute -top-1.5 -right-1.5 shadow tabular-nums">
+                      {epaySupportStats.unread}
+                    </span>
+                  )}
                 </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
-                      All Reject verification
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <h2 className="text-[16px] sm:text-[17.5px] font-extrabold text-white leading-snug truncate">
+                    Support Center
+                  </h2>
+                  {epaySupportStats.unread > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#F5A623]/20 border border-[#F5A623]/55 text-[#FFC470] text-[10.5px] font-extrabold shrink-0 tabular-nums">
+                      {epaySupportStats.unread} new
                     </span>
-                    <span className="px-1.5 py-[1px] rounded-[4px] bg-[#EC5543]/18 border border-[#EC5543]/45 text-[#FF8C82] text-[10px] font-extrabold font-mono-num shrink-0">
-                      {docVerificationCounts.rejected}
-                    </span>
-                  </div>
-                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
-                    Declined verification submissions
-                  </div>
+                  )}
                 </div>
               </div>
-              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FF8C82] group-hover:translate-x-0.5 transition-all shrink-0" />
+              <ChevronDown
+                className={`w-5 h-5 text-[#8E96B0] shrink-0 transition-transform duration-200 ${
+                  expandedSection === 'support' ? 'rotate-180 text-[#FFC470]' : ''
+                }`}
+              />
             </button>
 
-            {/* BOX 4: Service Access (Standalone Verified Document Vault) */}
-            <button
-              type="button"
-              onClick={() => setServiceAccessVaultOpen(true)}
-              className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#A36BFF]/65 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-[40px] h-[40px] rounded-[8px] bg-[#211836] border border-[#A36BFF]/55 flex items-center justify-center shrink-0">
-                  <KeyRound className="w-[18px] h-[18px] text-[#D8B8FF]" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[12.5px] font-extrabold text-white tracking-[0.02em] truncate">
-                      Service Access
-                    </span>
-                    <span className="px-1.5 py-[1px] rounded-[4px] bg-[#A36BFF]/18 border border-[#A36BFF]/45 text-[#D8B8FF] text-[10px] font-extrabold font-mono-num shrink-0">
-                      {docVerificationCounts.vault}
-                    </span>
+            <AnimatePresence initial={false}>
+              {expandedSection === 'support' && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
+                  className="overflow-hidden"
+                >
+                  <div className="px-4 pb-5 pt-4 sm:px-6 sm:pb-6 sm:pt-5 border-t border-[#2C3348]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setEpaySupportOpen(true)}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F5A623]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex items-center -space-x-2 shrink-0">
+                            <div className="w-[34px] h-[34px] rounded-[8px] bg-white p-1 border border-[#2C3348] flex items-center justify-center shadow-sm relative z-10">
+                              <img
+                                src="/assets/icons/payments/bkash.png"
+                                alt="bKash"
+                                className="w-full h-full object-contain"
+                                draggable={false}
+                              />
+                            </div>
+                            <div className="w-[34px] h-[34px] rounded-[8px] bg-white p-1 border border-[#2C3348] flex items-center justify-center shadow-sm">
+                              <img
+                                src="/assets/icons/payments/nagad.png"
+                                alt="Nagad"
+                                className="w-full h-full object-contain"
+                                draggable={false}
+                              />
+                            </div>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate flex items-center gap-2">
+                              <span>BKASH / NAGAD SUPPORT</span>
+                              {epaySupportStats.unread > 0 && (
+                                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#F5A623] text-[#141720] text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                                  {epaySupportStats.unread}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                              Live E-Pay Chat &bull; {epaySupportStats.open} Open &bull;{' '}
+                              {epaySupportStats.total} Total
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5">
-                    Permanent vault of verified documents
-                  </div>
-                </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#D8B8FF] group-hover:translate-x-0.5 transition-all shrink-0" />
-            </button>
-          </div>
-        </section>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
+        </div>
 
       </div>
 
@@ -5545,6 +6013,22 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
           </div>
         )}
       </AnimatePresence>
+
+      {/* Payment Policy Fullscreen Admin Workspace */}
+      <PaymentPolicyOverlay
+        open={paymentPolicyOpen}
+        initialTab={paymentPolicyTab}
+        policy={paymentPolicy}
+        serverStatus={binanceServerStatus}
+        isSuperAdmin={isSuperAdmin}
+        onClose={() => setPaymentPolicyOpen(false)}
+      />
+
+      {/* Live E-Pay Support Center Fullscreen Admin Workspace (bKash / Nagad) */}
+      <EpaySupportOverlay
+        open={epaySupportOpen}
+        onClose={() => setEpaySupportOpen(false)}
+      />
     </div>
   );
 };

@@ -74,7 +74,7 @@ export const SelectPairPanel: React.FC<SelectPairPanelProps> = ({
 
   if (mobileModal) {
     return (
-      <div className="select-pair-panel bg-[#1B1D24] flex flex-col w-full h-[100dvh] select-none font-['Roboto',Arial,Helvetica,sans-serif] overflow-hidden">
+      <div className="mob-slide-up select-pair-panel bg-[#1B1D24] flex flex-col w-full h-[100dvh] select-none font-['Roboto',Arial,Helvetica,sans-serif] overflow-hidden">
         {/* Mobile Header */}
         <div
           className="px-4 pb-3 flex items-center justify-between shrink-0"
@@ -87,7 +87,7 @@ export const SelectPairPanel: React.FC<SelectPairPanelProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close select trade pair"
-            className="text-[#8C93A6] hover:text-white transition-colors cursor-pointer p-1 -mr-1"
+            className="mob-press text-[#8C93A6] hover:text-white transition-colors cursor-pointer p-1 -mr-1"
           >
             <X className="w-[22px] h-[22px] stroke-[2.2]" />
           </button>
@@ -105,7 +105,7 @@ export const SelectPairPanel: React.FC<SelectPairPanelProps> = ({
                   setFavoritesOnly(false);
                   setCategory(cat.key);
                 }}
-                className={`h-[30px] px-3 rounded-[6px] text-[12px] font-bold tracking-[0.02em] whitespace-nowrap transition-colors cursor-pointer flex items-center justify-center shrink-0 ${
+                className={`mob-press h-[30px] px-3 rounded-[6px] text-[12px] font-bold tracking-[0.02em] whitespace-nowrap transition-colors cursor-pointer flex items-center justify-center shrink-0 ${
                   active
                     ? 'bg-[#0095FF] text-white'
                     : 'text-white/95 hover:bg-[#2A2D37]'
@@ -123,7 +123,7 @@ export const SelectPairPanel: React.FC<SelectPairPanelProps> = ({
             type="button"
             onClick={() => setFavoritesOnly((v) => !v)}
             title="Filter favorites"
-            className={`min-w-[54px] h-[40px] px-2.5 rounded-[6px] border flex items-center justify-center gap-2 text-[13px] font-semibold tabular-nums transition-colors cursor-pointer shrink-0 ${
+            className={`mob-press min-w-[54px] h-[40px] px-2.5 rounded-[6px] border flex items-center justify-center gap-2 text-[13px] font-semibold tabular-nums transition-colors cursor-pointer shrink-0 ${
               favoritesOnly
                 ? 'border-[#0095FF] bg-[#0095FF]/15 text-white'
                 : 'border-[#3B3E4A] bg-transparent text-[#8F95A6]'
@@ -184,7 +184,7 @@ export const SelectPairPanel: React.FC<SelectPairPanelProps> = ({
           <button
             type="button"
             onClick={cycleMobileSort}
-            className="inline-flex items-center gap-1 text-[13px] font-medium text-white border-b border-dashed border-[#6E7487] pb-[1px] cursor-pointer"
+            className="mob-press inline-flex items-center gap-1 text-[13px] font-medium text-white border-b border-dashed border-[#6E7487] pb-[1px] cursor-pointer"
           >
             <span>{mobileSortLabel}</span>
             <span className="text-[9px] leading-none opacity-85">▼</span>

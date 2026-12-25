@@ -17,7 +17,12 @@ import {
   SubNavHeader,
   WorkspaceSubTab,
 } from './WorkspacePages';
-import { CloudWithdrawalRequest } from '../firebase';
+import {
+  CloudPaymentPolicy,
+  CloudWithdrawalRequest,
+  DEFAULT_PAYMENT_POLICY,
+  subscribePaymentPolicy,
+} from '../firebase';
 import {
   FinancialTransactionRecord,
   RawWithdrawalStorageItem,
@@ -352,8 +357,55 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
     [deletedIds, accountId, historyVersion]
   );
   const deletedSet = useMemo(() => new Set<string>(effectiveDeletedIds), [effectiveDeletedIds]);
+  const [paymentPolicy, setPaymentPolicy] = useState<CloudPaymentPolicy>(DEFAULT_PAYMENT_POLICY);
   const [amountInput, setAmountInput] = useState<string>('10');
   const [selectedMethodId, setSelectedMethodId] = useState<string>('binance-pay');
+
+  useEffect(() => {
+    const unsub = subscribePaymentPolicy(
+      (nextPolicy) => setPaymentPolicy(nextPolicy),
+      () => {
+        // Fallback cleanly to default policy
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  const policyMinDeposit = Math.max(1, Number(paymentPolicy.minDepositAmount) || 10);
+  const policyMinWithdrawal = Math.max(1, Number(paymentPolicy.minWithdrawalAmount) || 10);
+  const policyMaxWithdrawal = Math.max(
+    policyMinWithdrawal,
+    Number(paymentPolicy.maxWithdrawalAmount) || 100000
+  );
+  const policyWithdrawalFeePercent = Math.max(
+    0,
+    Math.min(50, Number.isFinite(Number(paymentPolicy.withdrawalFeePercent)) ? Number(paymentPolicy.withdrawalFeePercent) : 10)
+  );
+  const dynamicFaqLeft = useMemo<FaqItem[]>(() => {
+    const sampleFee = Number(((1000 * policyWithdrawalFeePercent) / 100).toFixed(2));
+    const sampleNet = Number((1000 - sampleFee).toFixed(2));
+    return FAQ_LEFT.map((item) => {
+      if (item.id === 'faq-3') {
+        return {
+          ...item,
+          answer: `The minimum withdrawal amount is ${currencySymbol}${policyMinWithdrawal.toLocaleString(
+            'en-US',
+            { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+          )} and maximum is ${currencySymbol}${policyMaxWithdrawal.toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}.`,
+        };
+      }
+      if (item.id === 'faq-4') {
+        return {
+          ...item,
+          answer: `Deposits are commission-free. A ${policyWithdrawalFeePercent}% commission fee applies to every withdrawal request. For example, withdrawing ${currencySymbol}1,000 has a ${currencySymbol}${sampleFee} fee and you receive ${currencySymbol}${sampleNet}.`,
+        };
+      }
+      return item;
+    });
+  }, [currencySymbol, policyMaxWithdrawal, policyMinWithdrawal, policyWithdrawalFeePercent]);
   const [methodOpen, setMethodOpen] = useState<boolean>(false);
   const [firstName, setFirstName] = useState<string>(profile.firstName || '');
   const [lastName, setLastName] = useState<string>(profile.lastName || '');
@@ -631,11 +683,34 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
       return;
     }
 
-    const amt = parseFloat(amountInput.replace(/[^0-9.]/g, ''));
-    if (!Number.isFinite(amt) || amt < 10) {
+    if (paymentPolicy.maintenanceMode || !paymentPolicy.withdrawalsEnabled) {
       setFeedback({
         kind: 'error',
-        text: `Minimum withdrawal amount is ${currencySymbol}10.00.`,
+        text: paymentPolicy.maintenanceMode
+          ? paymentPolicy.paymentNotice || 'Withdrawals are temporarily under maintenance.'
+          : 'Withdrawals are currently paused by Payment Policy.',
+      });
+      return;
+    }
+
+    const amt = parseFloat(amountInput.replace(/[^0-9.]/g, ''));
+    if (!Number.isFinite(amt) || amt < policyMinWithdrawal) {
+      setFeedback({
+        kind: 'error',
+        text: `Minimum withdrawal amount is ${currencySymbol}${policyMinWithdrawal.toLocaleString(
+          'en-US',
+          { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+        )}.`,
+      });
+      return;
+    }
+    if (amt > policyMaxWithdrawal) {
+      setFeedback({
+        kind: 'error',
+        text: `Maximum withdrawal amount is ${currencySymbol}${policyMaxWithdrawal.toLocaleString(
+          'en-US',
+          { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+        )}.`,
       });
       return;
     }
@@ -836,9 +911,9 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
 
   return (
     <div className="flex-1 w-full h-full overflow-y-auto lg:overflow-hidden dark-scroll bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] text-white">
-      <div className="m-[10px] p-[10px] sm:p-[12px] lg:p-[10px] xl:p-[14px] bg-[#212634] rounded-[4px] min-h-[calc(100%-20px)] lg:h-[calc(100%-20px)] flex flex-col">
-        {/* Top Sub-Navigation Header */}
-        <div className="mb-[18px] lg:mb-[12px] xl:mb-[18px] min-h-[46px] shrink-0">
+      <div className="m-[8px] md:m-[10px] px-[10px] pt-[8px] pb-[14px] sm:p-[12px] lg:p-[10px] xl:p-[14px] bg-[#212634] rounded-[6px] md:rounded-[4px] min-h-[calc(100%-16px)] md:min-h-[calc(100%-20px)] lg:h-[calc(100%-20px)] flex flex-col">
+        {/* Top Sub-Navigation Header (mobile uses FloatingOverlayPortal downward fade-in) */}
+        <div className="mb-[2px] md:mb-[14px] lg:mb-[12px] xl:mb-[18px] min-h-[46px] shrink-0">
           <SubNavHeader
             activeTab="withdrawal"
             accountCurrency={accountCurrency}
@@ -857,23 +932,23 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
             {/* Row 1: Account (1/3) + Withdrawal Form (2/3) */}
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(170px,1fr)_minmax(0,2.05fr)]">
               {/* Account Summary */}
-              <div className="px-[12px] sm:px-[20px] lg:pl-[4px] lg:pr-[18px] xl:pr-[22px] py-[10px] lg:py-[4px] lg:border-r lg:border-[#2C3346] flex flex-col">
-                <h2 className="text-[15.5px] font-bold text-white mb-[20px] lg:mb-[24px] xl:mb-[30px] leading-tight">
+              <div className="px-[6px] sm:px-[16px] lg:pl-[4px] lg:pr-[18px] xl:pr-[22px] pt-[2px] pb-[10px] lg:py-[4px] lg:border-r lg:border-[#2C3346] flex flex-col">
+                <h2 className="text-[16px] md:text-[15.5px] font-bold text-white mb-[10px] md:mb-[20px] lg:mb-[24px] xl:mb-[30px] leading-tight">
                   Account:
                 </h2>
 
-                <div className="pb-[16px] xl:pb-[20px] border-b border-[#2C3346]">
+                <div className="pb-[10px] md:pb-[16px] xl:pb-[20px] border-b border-[#2C3346]">
                   <div className="text-[12px] text-[#848CA6] font-normal">In the account:</div>
-                  <div className="text-[18.5px] font-extrabold text-white tabular-nums mt-[4px] leading-tight">
+                  <div className="text-[18.5px] font-extrabold text-white tabular-nums mt-[2px] md:mt-[4px] leading-tight">
                     {formattedBalance}
                   </div>
                 </div>
 
-                <div className="pt-[16px] xl:pt-[20px]">
+                <div className="pt-[10px] md:pt-[16px] xl:pt-[20px]">
                   <div className="text-[12px] text-[#848CA6] font-normal">
                     Available for withdrawal:
                   </div>
-                  <div className="text-[18.5px] font-extrabold text-white tabular-nums mt-[4px] leading-tight">
+                  <div className="text-[18.5px] font-extrabold text-white tabular-nums mt-[2px] md:mt-[4px] leading-tight">
                     {formattedBalance}
                   </div>
                 </div>
@@ -881,8 +956,8 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
 
               {/* Withdrawal Form / Post-OTP Confirmation Banner / Active Pending Alert */}
               {withdrawalSuccessVisible ? (
-                <div className="px-[12px] sm:px-[20px] lg:pl-[20px] xl:pl-[24px] lg:pr-[4px] py-[10px] lg:py-[4px] mt-[20px] lg:mt-0 flex flex-col">
-                  <h2 className="text-[15.5px] font-bold text-white mb-[14px] lg:mb-[18px] xl:mb-[22px] leading-tight">
+                <div className="px-[6px] sm:px-[16px] lg:pl-[20px] xl:pl-[24px] lg:pr-[4px] py-[8px] lg:py-[4px] mt-[10px] lg:mt-0 flex flex-col">
+                  <h2 className="text-[16px] md:text-[15.5px] font-bold text-white mb-[10px] md:mb-[14px] lg:mb-[18px] xl:mb-[22px] leading-tight">
                     Withdrawal:
                   </h2>
                   <div
@@ -919,40 +994,50 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
               ) : (
                 <form
                   onSubmit={handleSubmit}
-                  className="px-[12px] sm:px-[20px] lg:pl-[20px] xl:pl-[24px] lg:pr-[4px] py-[10px] lg:py-[4px] mt-[20px] lg:mt-0 flex flex-col"
+                  className="px-[6px] sm:px-[16px] lg:pl-[20px] xl:pl-[24px] lg:pr-[4px] pt-[8px] pb-[6px] lg:py-[4px] mt-[8px] lg:mt-0 flex flex-col"
                 >
-                  <h2 className="text-[15.5px] font-bold text-white mb-[14px] lg:mb-[10px] xl:mb-[16px] leading-tight">
-                    Withdrawal:
-                  </h2>
+                  <div className="flex items-center justify-between gap-2 mb-[10px] lg:mb-[10px] xl:mb-[16px]">
+                    <h2 className="text-[16px] md:text-[15.5px] font-bold text-white leading-tight">
+                      Withdrawal:
+                    </h2>
+                    <span className="sm:hidden text-[10.5px] text-[#7E869E] tabular-nums whitespace-nowrap">
+                      Min {currencySymbol}{policyMinWithdrawal} · Max {currencySymbol}{policyMaxWithdrawal.toLocaleString('en-US')}
+                    </span>
+                  </div>
 
                   {/* Amount + Payment Method Row */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-[14px] xl:gap-[16px]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-[9px] sm:gap-[14px] xl:gap-[16px]">
                   {/* Amount Input */}
-                  <div className="relative pt-[7px]">
+                  <div className="relative pt-[6px] md:pt-[7px]">
                     <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                       Amount
                     </span>
-                    <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center justify-between gap-2 bg-[#212634] cursor-text">
+                    <label className="w-full h-[42px] md:h-[46px] lg:h-[42px] xl:h-[46px] px-[12px] rounded-[6px] md:rounded-[4px] border border-[#4A5064] md:border-[#3E455C] focus-within:border-[#026FD3] transition-colors flex items-center justify-between gap-2 bg-[#212634] cursor-text">
                       <input
                         type="text"
                         inputMode="decimal"
                         value={amountInput}
                         onChange={(e) => setAmountInput(e.target.value.replace(/[^0-9.]/g, ''))}
-                        className="w-full bg-transparent text-[14px] font-medium text-white tabular-nums focus:outline-none"
+                        className="w-full bg-transparent text-[14.5px] md:text-[14px] font-medium text-white tabular-nums focus:outline-none"
                       />
                       <span className="text-[13.5px] font-medium text-[#7E869E] shrink-0">
                         {accountCurrency}
                       </span>
                     </label>
+                    <div className="hidden sm:flex mt-[4px] flex-wrap items-center justify-between gap-1 text-[10px] text-[#7E869E] tabular-nums">
+                      <span>Min: {currencySymbol}{policyMinWithdrawal}</span>
+                      <span>Max: {currencySymbol}{policyMaxWithdrawal.toLocaleString('en-US')}</span>
+                    </div>
                     {(() => {
                       const parsed = Number(amountInput);
                       if (!Number.isFinite(parsed) || parsed <= 0) return null;
-                      const fee = calculateWithdrawalFee(parsed);
+                      const fee = calculateWithdrawalFee(parsed, policyWithdrawalFeePercent);
                       return (
-                        <div className="mt-[6px] flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] text-[#9BA3BC]">
+                        <div className="hidden sm:flex mt-[4px] flex-wrap items-center justify-between gap-1.5 text-[10.5px] text-[#9BA3BC]">
                           <WithdrawalFeeBadge
                             amount={parsed}
                             currencySymbol={currencySymbol}
+                            feePercent={policyWithdrawalFeePercent}
                             align="left"
                           />
                           <span className="tabular-nums">
@@ -967,7 +1052,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                   </div>
 
                   {/* Payment Method Dropdown (Locked strictly to user's deposit method) */}
-                  <div className="relative pt-[7px]" ref={methodMenuRef}>
+                  <div className="relative pt-[6px] md:pt-[7px]" ref={methodMenuRef}>
                     <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                       Payment method
                     </span>
@@ -977,8 +1062,8 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                         setReceiveTypeOpen(false);
                         setMethodOpen((v) => !v);
                       }}
-                      className={`w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border transition-colors flex items-center justify-between gap-2 bg-[#212634] cursor-pointer ${
-                        methodOpen ? 'border-[#0088F0]' : 'border-[#3E455C] hover:border-[#525B78]'
+                      className={`w-full h-[42px] md:h-[46px] lg:h-[42px] xl:h-[46px] px-[12px] rounded-[6px] md:rounded-[4px] border transition-colors flex items-center justify-between gap-2 bg-[#212634] cursor-pointer ${
+                        methodOpen ? 'border-[#026FD3]' : 'border-[#4A5064] md:border-[#3E455C] hover:border-[#5E6680]'
                       }`}
                     >
                       {selectedMethod ? (
@@ -1048,39 +1133,39 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                 </div>
 
                 {/* First name */}
-                <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]">
+                <div className="relative pt-[6px] md:pt-[7px] mt-[9px] md:mt-[12px] lg:mt-[9px] xl:mt-[12px]">
                   <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                     First name
                   </span>
-                  <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#212634] cursor-text">
+                  <label className="w-full h-[42px] md:h-[46px] lg:h-[42px] xl:h-[46px] px-[12px] rounded-[6px] md:rounded-[4px] border border-[#4A5064] md:border-[#3E455C] focus-within:border-[#026FD3] transition-colors flex items-center bg-[#212634] cursor-text">
                     <input
                       type="text"
                       value={firstName}
                       onChange={(e) => setFirstName(e.target.value)}
                       placeholder="Enter first name"
-                      className="w-full bg-transparent text-[14px] font-medium text-white placeholder:text-[#5B637A] focus:outline-none"
+                      className="w-full bg-transparent text-[14.5px] md:text-[14px] font-medium text-white placeholder:text-[#5B637A] focus:outline-none"
                     />
                   </label>
                 </div>
 
                 {/* Last name */}
-                <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]">
+                <div className="relative pt-[6px] md:pt-[7px] mt-[9px] md:mt-[12px] lg:mt-[9px] xl:mt-[12px]">
                   <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                     Last name
                   </span>
-                  <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#212634] cursor-text">
+                  <label className="w-full h-[42px] md:h-[46px] lg:h-[42px] xl:h-[46px] px-[12px] rounded-[6px] md:rounded-[4px] border border-[#4A5064] md:border-[#3E455C] focus-within:border-[#026FD3] transition-colors flex items-center bg-[#212634] cursor-text">
                     <input
                       type="text"
                       value={lastName}
                       onChange={(e) => setLastName(e.target.value)}
                       placeholder="Enter last name"
-                      className="w-full bg-transparent text-[14px] font-medium text-white placeholder:text-[#5B637A] focus:outline-none"
+                      className="w-full bg-transparent text-[14.5px] md:text-[14px] font-medium text-white placeholder:text-[#5B637A] focus:outline-none"
                     />
                   </label>
                 </div>
 
                 {/* Receive type Dropdown */}
-                <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]" ref={receiveMenuRef}>
+                <div className="relative pt-[6px] md:pt-[7px] mt-[9px] md:mt-[12px] lg:mt-[9px] xl:mt-[12px]" ref={receiveMenuRef}>
                   <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                     Receive type
                   </span>
@@ -1092,15 +1177,15 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                       setMethodOpen(false);
                       setReceiveTypeOpen((v) => !v);
                     }}
-                    className={`w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border transition-colors flex items-center justify-between bg-[#212634] ${
+                    className={`w-full h-[42px] md:h-[46px] lg:h-[42px] xl:h-[46px] px-[12px] rounded-[6px] md:rounded-[4px] border transition-colors flex items-center justify-between bg-[#212634] ${
                       !selectedMethod
                         ? 'border-[#33394D] opacity-65 cursor-not-allowed'
                         : receiveTypeOpen
-                        ? 'border-[#0088F0] cursor-pointer'
-                        : 'border-[#3E455C] hover:border-[#525B78] cursor-pointer'
+                        ? 'border-[#026FD3] cursor-pointer'
+                        : 'border-[#4A5064] md:border-[#3E455C] hover:border-[#5E6680] cursor-pointer'
                     }`}
                   >
-                    <span className={`text-[14px] font-medium ${selectedMethod ? 'text-white' : 'text-[#7E869E]'}`}>
+                    <span className={`text-[14.5px] md:text-[14px] font-medium ${selectedMethod ? 'text-white' : 'text-[#7E869E]'}`}>
                       {receiveType || 'Select'}
                     </span>
                     <ChevronDown
@@ -1111,7 +1196,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                   </button>
 
                   {receiveTypeOpen && selectedMethod && (
-                    <div className="absolute left-0 right-0 top-[54px] xl:top-[58px] bg-[#363C4E] border border-[#454C61] rounded-[6px] shadow-[0_18px_40px_rgba(0,0,0,0.75)] overflow-hidden z-30">
+                    <div className="absolute left-0 right-0 top-[50px] md:top-[54px] xl:top-[58px] bg-[#363C4E] border border-[#454C61] rounded-[6px] shadow-[0_18px_40px_rgba(0,0,0,0.75)] overflow-hidden z-30">
                       {selectedMethod.receiveTypes.map((opt) => (
                         <button
                           key={opt}
@@ -1136,36 +1221,59 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
 
                 {/* Optional dynamic receiving details input once Receive type is selected */}
                 {receiveType && (
-                  <div className="relative pt-[7px] mt-[12px] lg:mt-[9px] xl:mt-[12px]">
+                  <div className="relative pt-[6px] md:pt-[7px] mt-[9px] md:mt-[12px] lg:mt-[9px] xl:mt-[12px]">
                     <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                       {receiveType}
                     </span>
-                    <label className="w-full h-[46px] lg:h-[42px] xl:h-[46px] px-[11px] rounded-[4px] border border-[#3E455C] focus-within:border-[#0088F0] transition-colors flex items-center bg-[#212634] cursor-text">
+                    <label className="w-full h-[42px] md:h-[46px] lg:h-[42px] xl:h-[46px] px-[12px] rounded-[6px] md:rounded-[4px] border border-[#4A5064] md:border-[#3E455C] focus-within:border-[#026FD3] transition-colors flex items-center bg-[#212634] cursor-text">
                       <input
                         type="text"
                         value={accountDetails}
                         onChange={(e) => setAccountDetails(e.target.value)}
                         placeholder={`Enter your ${receiveType.toLowerCase()}`}
-                        className="w-full bg-transparent text-[14px] font-medium text-white placeholder:text-[#5B637A] focus:outline-none"
+                        className="w-full bg-transparent text-[14.5px] md:text-[14px] font-medium text-white placeholder:text-[#5B637A] focus:outline-none"
                       />
                     </label>
                   </div>
                 )}
 
-                {/* Submit Row */}
-                <div className="mt-[16px] lg:mt-[12px] xl:mt-[18px] min-h-[40px] flex flex-wrap items-center gap-3">
+                {/* Mobile fee preview compact row */}
+                {(() => {
+                  const parsed = Number(amountInput);
+                  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+                  const fee = calculateWithdrawalFee(parsed, policyWithdrawalFeePercent);
+                  return (
+                    <div className="flex sm:hidden mt-[8px] flex-wrap items-center justify-between gap-1.5 text-[11px] text-[#9BA3BC]">
+                      <WithdrawalFeeBadge
+                        amount={parsed}
+                        currencySymbol={currencySymbol}
+                        feePercent={policyWithdrawalFeePercent}
+                        align="left"
+                      />
+                      <span className="tabular-nums">
+                        Receive:{' '}
+                        <strong className="text-[#2CE07F] font-semibold">
+                          {formatCurrencyFull(fee.netReceiveAmount, currencySymbol)}
+                        </strong>
+                      </span>
+                    </div>
+                  );
+                })()}
+
+                {/* Submit Row (mobile: feedback above full-width blue Confirm button matching screenshot) */}
+                <div className="mt-[12px] md:mt-[16px] lg:mt-[12px] xl:mt-[18px] min-h-[40px] flex flex-col-reverse sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3">
                   <button
                     type="submit"
-                    className="keep-light-text h-[42px] lg:h-[38px] xl:h-[42px] min-w-[148px] xl:min-w-[162px] px-[18px] rounded-[4px] bg-gradient-to-r from-[#0082EE] to-[#0094FF] hover:from-[#0E8FF6] hover:to-[#1DA1FF] active:scale-[0.985] transition-all text-white text-[13.5px] font-bold flex items-center justify-between gap-4 cursor-pointer shadow-[0_6px_18px_rgba(0,130,238,0.28)]"
+                    className="keep-light-text w-full sm:w-auto h-[44px] sm:h-[42px] lg:h-[38px] xl:h-[42px] sm:min-w-[148px] xl:min-w-[162px] px-[18px] rounded-[6px] sm:rounded-[4px] bg-[#026FD3] hover:bg-[#0D7DE5] sm:bg-gradient-to-r sm:from-[#0082EE] sm:to-[#0094FF] sm:hover:from-[#0E8FF6] sm:hover:to-[#1DA1FF] active:scale-[0.985] transition-all text-white text-[14.5px] sm:text-[13.5px] font-bold flex items-center justify-between gap-4 cursor-pointer shadow-[0_2px_8px_rgba(2,111,211,0.22)] sm:shadow-[0_6px_18px_rgba(0,130,238,0.28)]"
                   >
                     <span>Confirm</span>
-                    <ArrowRightCircle className="w-[17px] h-[17px] text-white/90 stroke-[1.9] shrink-0" />
+                    <ArrowRightCircle className="w-[18px] h-[18px] sm:w-[17px] sm:h-[17px] text-white/85 stroke-[1.9] shrink-0" />
                   </button>
 
                   {feedback && (
                     <span
-                      className={`text-[12px] font-medium ${
-                        feedback.kind === 'error' ? 'text-[#EC5543]' : 'text-[#0FAF59]'
+                      className={`text-[12px] font-normal sm:font-medium leading-snug ${
+                        feedback.kind === 'error' ? 'text-[#DB4635] sm:text-[#EC5543]' : 'text-[#0FAF59]'
                       }`}
                     >
                       {feedback.text}
@@ -1177,8 +1285,8 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
             </div>
 
             {/* Row 2 (Under Account + Withdrawal): Some of your latest requests */}
-            <div className="mt-[20px] lg:mt-[16px] xl:mt-[24px] pt-[18px] lg:pt-[14px] xl:pt-[20px] px-[12px] sm:px-[20px] lg:pl-[4px] lg:pr-[16px] pb-[8px] border-t border-dashed border-[#343B50]">
-              <div className="flex items-center justify-between gap-3 pr-[8px] sm:pr-[12px] mb-[12px] lg:mb-[8px] xl:mb-[12px]">
+            <div className="mt-[20px] lg:mt-[16px] xl:mt-[24px] pt-[18px] lg:pt-[14px] xl:pt-[20px] px-[6px] sm:px-[16px] lg:pl-[4px] lg:pr-[16px] pb-[8px] border-t border-dashed border-[#343B50]">
+              <div className="flex items-center justify-between gap-3 md:pr-[8px] sm:pr-[12px] mb-[10px] lg:mb-[8px] xl:mb-[12px]">
                 <h2 className="text-[15.5px] font-bold text-white leading-tight">
                   Some of your latest requests:
                 </h2>
@@ -1189,23 +1297,177 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                       ? onOpenAllFinancialHistory()
                       : onNavigateTab('payments')
                   }
-                  className="inline-flex items-center gap-[8px] text-[12.5px] font-semibold text-[#0088F0] hover:text-[#3AA8FF] transition-colors cursor-pointer whitespace-nowrap"
+                  aria-label="All financial history"
+                  className="inline-flex items-center gap-[8px] text-[12.5px] font-semibold text-[#026FD3] md:text-[#0088F0] hover:text-[#3AA8FF] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <span>All financial history</span>
-                  <span className="w-[18px] h-[18px] rounded-full bg-[#0088F0] text-white flex items-center justify-center shrink-0">
-                    <ChevronRight className="w-[12px] h-[12px] stroke-[2.8]" />
+                  <span className="hidden md:inline">All financial history</span>
+                  <span className="w-[22px] h-[22px] md:w-[18px] md:h-[18px] rounded-full bg-[#026FD3] md:bg-[#0088F0] text-white flex items-center justify-center shrink-0">
+                    <ChevronRight className="w-[13px] h-[13px] md:w-[12px] md:h-[12px] stroke-[2.8]" />
                   </span>
                 </button>
               </div>
 
-              <div className="w-full overflow-x-auto lg:overflow-y-auto lg:max-h-[260px] xl:max-h-[300px] dark-scroll pr-[8px] sm:pr-[12px]">
+              {/* Mobile Compact Vertical Request Rows (ZERO horizontal scroll, exact match to screenshot) */}
+              <div className="md:hidden w-full flex flex-col">
+                {combinedHistory.length === 0 ? (
+                  <div className="min-h-[72px] flex items-center justify-center text-[12.5px] font-normal text-[#7F88A3] border-b border-[#2A3042]">
+                    No financial transactions yet.
+                  </div>
+                ) : (
+                  combinedHistory.slice(0, 3).map((item) => {
+                    const isDeposit = item.type === 'deposit';
+                    const isPendingWithdrawal = !isDeposit && item.status === 'pending';
+                    const isCanceledWithdrawal =
+                      !isDeposit && item.status === 'failed' && Boolean(item.canceledByUser);
+                    const formattedAmount = item.amount.toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    });
+                    const advStatus = item.advanceFeeStatus || 'none';
+                    const feeAmt =
+                      typeof item.feeAmount === 'number' && item.feeAmount > 0
+                        ? item.feeAmount
+                        : calculateWithdrawalFee(item.amount, policyWithdrawalFeePercent).feeAmount;
+
+                    return (
+                      <div
+                        key={`mob-${item.type}-${item.id}`}
+                        className="py-[11px] border-b border-[#2C3346] last:border-b-0 flex flex-col gap-[6px]"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex flex-col gap-[3px]">
+                            <span className="text-[13px] font-medium text-white tabular-nums truncate">
+                              {item.id}
+                            </span>
+                            <span className="text-[11.5px] font-normal text-[#6D758C] tabular-nums">
+                              {item.dateStr}
+                              {item.timeStr ? <span className="ml-1.5">{item.timeStr}</span> : null}
+                            </span>
+                            <span
+                              className={`text-[12.5px] font-medium leading-tight mt-[1px] ${
+                                item.status === 'succeeded'
+                                  ? 'text-[#0FAF59]'
+                                  : item.status === 'failed'
+                                  ? 'text-[#DB4635]'
+                                  : 'text-white'
+                              }`}
+                            >
+                              {item.status === 'succeeded'
+                                ? 'Succeeded'
+                                : item.status === 'failed'
+                                ? isCanceledWithdrawal
+                                  ? 'Canceled'
+                                  : 'Failed'
+                                : 'Waiting confirmation'}
+                            </span>
+                          </div>
+
+                          <div className="shrink-0 flex flex-col items-end gap-[3px] text-right">
+                            <span
+                              className={`text-[13.5px] font-semibold tabular-nums whitespace-nowrap ${
+                                isDeposit ? 'text-[#0FAF59]' : 'text-[#DB4635]'
+                              }`}
+                            >
+                              {isDeposit ? '+' : '-'}
+                              {formattedAmount} {currencySymbol}
+                            </span>
+                            <span className="text-[12.5px] font-normal text-white whitespace-nowrap">
+                              {item.method}
+                            </span>
+                            {!isDeposit && (
+                              <WithdrawalFeeBadge
+                                amount={item.amount}
+                                currencySymbol={currencySymbol}
+                                feePercent={policyWithdrawalFeePercent}
+                                align="right"
+                              />
+                            )}
+                          </div>
+                        </div>
+
+                        {isPendingWithdrawal && (
+                          <div className="mt-[4px] flex flex-col items-start gap-[8px]">
+                            {advStatus === 'approved' ? (
+                              <div className="w-full px-[12px] py-[10px] rounded-[7px] bg-[#0FAF59]/12 border border-[#0FAF59]/35 text-[11.5px] leading-[1.45] text-[#DCE1EE]">
+                                <div className="text-[#2ED17B] font-semibold mb-[3px]">
+                                  Advance fee verified
+                                </div>
+                                The withdrawal is currently being processed on the side of the
+                                financial operator. Your advance fee has been verified. Please
+                                wait - the funds should be received within{' '}
+                                <strong className="text-white">3 hours</strong>.
+                              </div>
+                            ) : advStatus === 'submitted' ? (
+                              <>
+                                <div className="w-full px-[12px] py-[10px] rounded-[7px] bg-[#0099FA]/12 border border-[#0099FA]/35 text-[11.5px] leading-[1.45] text-[#DCE1EE]">
+                                  Your advance fee payment proof has been submitted. Our team is
+                                  verifying it now.
+                                </div>
+                                <span className="inline-flex items-center gap-[5px] px-[10px] py-[4px] rounded-[5px] bg-[#0099FA]/18 border border-[#0099FA]/40 text-[#5CC0FF] text-[11px] font-semibold">
+                                  Fee submitted — waiting for verification
+                                </span>
+                              </>
+                            ) : advStatus === 'requested' ? (
+                              <>
+                                <div className="w-full px-[12px] py-[10px] rounded-[7px] bg-[#F0B90B]/12 border border-[#F0B90B]/40 text-[11.5px] leading-[1.45] text-[#DCE1EE]">
+                                  To receive your full withdrawal amount without deduction,
+                                  please easily pay your {policyWithdrawalFeePercent}% withdrawal fee (
+                                  <strong className="text-[#F8D159]">
+                                    {formatCurrencyFull(feeAmt, currencySymbol)}
+                                  </strong>
+                                  ) in advance to complete your withdrawal.
+                                </div>
+                                {onOpenPayFee && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenPayFee(item)}
+                                    className="h-[32px] px-[16px] rounded-[5px] bg-[#0FAF59] hover:bg-[#13C264] border border-[#22CE72]/60 text-white text-[12px] font-semibold cursor-pointer transition-colors"
+                                  >
+                                    Pay Fee
+                                  </button>
+                                )}
+                              </>
+                            ) : advStatus === 'rejected_unpaid' ? (
+                              <div className="w-full px-[12px] py-[10px] rounded-[7px] bg-[#EC5543]/12 border border-[#EC5543]/40 text-[11.5px] leading-[1.45] text-[#DCE1EE]">
+                                <div className="text-[#FF8577] font-semibold mb-[3px]">
+                                  Advance fee not verified (Unpaid)
+                                </div>
+                                We could not verify your advance fee payment. Please contact
+                                support to request a retry link and complete your withdrawal.
+                              </div>
+                            ) : (
+                              <>
+                                <div className="w-full px-[12px] py-[10px] rounded-[7px] bg-[#2C313E] text-[11.5px] leading-[1.45] text-[#DCE1EE]">
+                                  The withdrawal is currently being processed on the side of the
+                                  financial operator. Please wait - the funds should be received
+                                  within 48 hours.
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCancelPendingWithdrawal(item)}
+                                  className="h-[32px] px-[16px] rounded-[5px] bg-[#33394A] hover:bg-[#41485D] border border-[#454C61] text-white text-[12px] font-medium cursor-pointer transition-colors"
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Desktop Table (unchanged) */}
+              <div className="hidden md:block w-full overflow-x-auto lg:overflow-y-auto lg:max-h-[260px] xl:max-h-[300px] dark-scroll pr-[8px] sm:pr-[12px]">
                 {combinedHistory.length === 0 ? (
                   <div className="min-h-[76px] xl:min-h-[92px] flex items-center justify-center text-[12.5px] font-normal text-[#7F88A3] border-b border-[#2A3042]">
                     No financial transactions yet.
                   </div>
                 ) : (
                   <div className="min-w-[560px] lg:min-w-0 text-[12px] font-normal">
-                    {combinedHistory.map((item) => {
+                    {combinedHistory.slice(0, 3).map((item) => {
                       const isDeposit = item.type === 'deposit';
                       const isPendingWithdrawal = !isDeposit && item.status === 'pending';
                       const isCanceledWithdrawal =
@@ -1247,7 +1509,11 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                                   <Clock className="w-[10px] h-[10px] stroke-[2.4]" />
                                 </span>
                               )}
-                              <span className="font-normal text-[#DCE1EE]">
+                              <span
+                                className={`font-normal ${
+                                  item.status === 'pending' ? 'text-white' : 'text-[#DCE1EE]'
+                                }`}
+                              >
                                 {item.status === 'succeeded'
                                   ? 'Succeeded'
                                   : item.status === 'failed'
@@ -1263,7 +1529,8 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                               const feeAmt =
                                 typeof item.feeAmount === 'number' && item.feeAmount > 0
                                   ? item.feeAmount
-                                  : calculateWithdrawalFee(item.amount).feeAmount;
+                                  : calculateWithdrawalFee(item.amount, policyWithdrawalFeePercent)
+                                      .feeAmount;
 
                               if (advStatus === 'approved') {
                                 return (
@@ -1298,7 +1565,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                                   <>
                                     <div className="w-full max-w-[215px] px-[12px] py-[10px] rounded-[7px] bg-[#F0B90B]/12 border border-[#F0B90B]/40 text-[11.5px] leading-[1.45] text-[#DCE1EE]">
                                       To receive your full withdrawal amount without deduction,
-                                      please easily pay your 10% withdrawal fee (
+                                      please easily pay your {policyWithdrawalFeePercent}% withdrawal fee (
                                       <strong className="text-[#F8D159]">
                                         {formatCurrencyFull(feeAmt, currencySymbol)}
                                       </strong>
@@ -1364,6 +1631,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
                               <WithdrawalFeeBadge
                                 amount={item.amount}
                                 currencySymbol={currencySymbol}
+                                feePercent={policyWithdrawalFeePercent}
                                 align="right"
                               />
                             )}
@@ -1378,60 +1646,87 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
           </div>
 
           {/* RIGHT COLUMN (Top-Right on desktop): FAQ 2-column Accordion */}
-          <div className="min-w-0 mt-[20px] lg:mt-0 pt-[22px] lg:pt-[4px] px-[12px] sm:px-[20px] lg:pl-[22px] xl:pl-[28px] lg:pr-[4px] pb-[12px] border-t border-[#2A3042] lg:border-t-0">
-            <div className="flex items-center justify-between gap-3 mb-[14px] xl:mb-[18px]">
+          <div className="min-w-0 mt-[16px] lg:mt-0 pt-[18px] lg:pt-[4px] px-[6px] sm:px-[16px] lg:pl-[22px] xl:pl-[28px] lg:pr-[4px] pb-[12px] border-t border-dashed md:border-solid border-[#343B50] md:border-[#2A3042] lg:border-t-0">
+            <div className="flex items-center justify-between gap-3 mb-[12px] md:mb-[14px] xl:mb-[18px]">
               <h2 className="text-[15.5px] font-bold text-white leading-tight">FAQ:</h2>
               <button
                 type="button"
                 onClick={onOpenFullFaq}
-                className="inline-flex items-center gap-[8px] text-[12.5px] font-semibold text-[#0088F0] hover:text-[#3AA8FF] transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-[8px] text-[13px] md:text-[12.5px] font-semibold text-[#026FD3] md:text-[#0088F0] hover:text-[#3AA8FF] transition-colors cursor-pointer whitespace-nowrap"
               >
                 <span>Check out full FAQ</span>
-                <span className="w-[18px] h-[18px] rounded-full bg-[#0088F0] text-white flex items-center justify-center shrink-0">
-                  <ChevronRight className="w-[12px] h-[12px] stroke-[2.8]" />
+                <span className="w-[22px] h-[22px] md:w-[18px] md:h-[18px] rounded-full bg-[#026FD3] md:bg-[#0088F0] text-white flex items-center justify-center shrink-0">
+                  <ChevronRight className="w-[13px] h-[13px] md:w-[12px] md:h-[12px] stroke-[2.8]" />
                 </span>
               </button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-x-[24px] xl:gap-x-[36px] gap-y-[2px]">
-              {renderFaqColumn(FAQ_LEFT)}
+              {renderFaqColumn(dynamicFaqLeft)}
               {renderFaqColumn(FAQ_RIGHT)}
             </div>
           </div>
         </div>
 
-        {/* Bottom Full-Width Footer: Advantages + 5 Trust Badges */}
-        <div className="mt-[20px] lg:mt-[12px] xl:mt-[18px] shrink-0 min-h-[108px] lg:min-h-[94px] xl:min-h-[118px] p-[16px] lg:px-[20px] lg:py-[14px] xl:py-[18px] rounded-[6px] bg-[#026FD3]/[0.05] flex flex-col lg:flex-row lg:items-center gap-[18px] lg:gap-[24px]">
-          <div className="flex flex-col gap-[6px] xl:gap-[7px] text-[12px] xl:text-[12.5px] shrink-0 lg:min-w-[360px] xl:min-w-[390px]">
-            <div className="flex items-center gap-[10px]">
-              <Landmark className="w-[14px] h-[14px] text-[#0FAF59] shrink-0 stroke-[2]" />
-              <span className="text-[#C7CEE0]">
+        {/* Bottom Full-Width Footer: Advantages + 5 Trust Badges (2x2 + SSL on mobile matching screenshot) */}
+        <div className="mt-[16px] md:mt-[20px] lg:mt-[12px] xl:mt-[18px] shrink-0 min-h-[108px] lg:min-h-[94px] xl:min-h-[118px] px-[14px] py-[18px] lg:px-[20px] lg:py-[14px] xl:py-[18px] rounded-[8px] md:rounded-[6px] bg-[#1F2A3C] md:bg-[#026FD3]/[0.05] flex flex-col lg:flex-row lg:items-center gap-[20px] lg:gap-[24px]">
+          <div className="flex flex-col gap-[10px] md:gap-[6px] xl:gap-[7px] text-[13px] md:text-[12px] xl:text-[12.5px] shrink-0 lg:min-w-[360px] xl:min-w-[390px]">
+            <div className="flex items-start md:items-center gap-[10px]">
+              <Landmark className="w-[15px] h-[15px] md:w-[14px] md:h-[14px] text-[#0FAF59] shrink-0 stroke-[2] mt-[2px] md:mt-0" />
+              <span className="text-[#DCE1EE] md:text-[#C7CEE0]">
                 Minimum deposit amount:{' '}
-                <strong className="text-[#0FAF59] font-bold">$10</strong>
+                <strong className="text-[#0FAF59] font-bold">
+                  {currencySymbol}{policyMinDeposit}
+                </strong>
               </span>
             </div>
-            <div className="flex items-center gap-[10px]">
-              <CreditCard className="w-[14px] h-[14px] text-[#0FAF59] shrink-0 stroke-[2]" />
-              <span className="text-[#C7CEE0]">
+            <div className="flex items-start md:items-center gap-[10px]">
+              <CreditCard className="w-[15px] h-[15px] md:w-[14px] md:h-[14px] text-[#0FAF59] shrink-0 stroke-[2] mt-[2px] md:mt-0" />
+              <span className="text-[#DCE1EE] md:text-[#C7CEE0]">
                 Minimum withdrawal amount:{' '}
-                <strong className="text-[#0FAF59] font-bold">$10</strong>
+                <strong className="text-[#0FAF59] font-bold">
+                  {currencySymbol}{policyMinWithdrawal}
+                </strong>
               </span>
             </div>
-            <div className="flex items-center gap-[10px]">
-              <ChevronsRight className="w-[14px] h-[14px] text-[#0FAF59] shrink-0 stroke-[2.4]" />
-              <span className="text-[#C7CEE0]">Quick withdrawal from your account</span>
+            <div className="flex items-start md:items-center gap-[10px]">
+              <ChevronsRight className="w-[15px] h-[15px] md:w-[14px] md:h-[14px] text-[#0FAF59] shrink-0 stroke-[2.4] mt-[2px] md:mt-0" />
+              <span className="text-[#DCE1EE] md:text-[#C7CEE0]">Quick withdrawal from your account</span>
             </div>
-            <div className="flex items-center gap-[10px]">
-              <Percent className="w-[14px] h-[14px] text-[#0FAF59] shrink-0 stroke-[2.4]" />
-              <span className="text-[#C7CEE0]">
-                10% commission fee applies to every withdrawal (you receive 90% net payout)
+            <div className="flex items-start md:items-center gap-[10px]">
+              <Percent className="w-[15px] h-[15px] md:w-[14px] md:h-[14px] text-[#0FAF59] shrink-0 stroke-[2.4] mt-[2px] md:mt-0" />
+              <span className="text-[#DCE1EE] md:text-[#C7CEE0] leading-[1.35]">
+                {policyWithdrawalFeePercent}% commission fee applies to every withdrawal (you receive{' '}
+                {Number(Math.max(0, 100 - policyWithdrawalFeePercent).toFixed(2))}% net payout)
               </span>
             </div>
           </div>
 
           <div className="hidden lg:block w-[1px] self-stretch bg-[#2C3447] shrink-0" />
 
-          <div className="flex-1 flex flex-wrap items-center justify-around gap-x-[12px] gap-y-[14px]">
+          {/* Mobile 2x2 grid + centered SSL badge matching screenshot */}
+          <div className="grid md:hidden grid-cols-2 place-items-center gap-x-[16px] gap-y-[20px] pt-[6px]">
+            {TRUST_BADGES.slice(0, 4).map((badge) => (
+              <img
+                key={badge.alt}
+                src={badge.src}
+                alt={badge.alt}
+                draggable={false}
+                className="h-[34px] w-auto max-w-[130px] object-contain opacity-95 select-none"
+              />
+            ))}
+            {TRUST_BADGES[4] && (
+              <img
+                src={TRUST_BADGES[4].src}
+                alt={TRUST_BADGES[4].alt}
+                draggable={false}
+                className="col-span-2 h-[34px] w-auto max-w-[150px] object-contain opacity-95 select-none mt-[2px]"
+              />
+            )}
+          </div>
+
+          {/* Desktop horizontal row (unchanged) */}
+          <div className="hidden md:flex flex-1 flex-wrap items-center justify-around gap-x-[12px] gap-y-[14px]">
             {TRUST_BADGES.map((badge, idx) => (
               <React.Fragment key={badge.alt}>
                 {idx > 0 && (

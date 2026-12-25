@@ -7078,7 +7078,7 @@ function AppWorkspace() {
         onOpenPayments={() => {
           handleSubNavTab('payments');
         }}
-        onOpenTrades={() => setModal({ type: 'mobileOrders' })}
+        onOpenTrades={() => handleSubNavTab('trades')}
         onOpenMyAccount={() => handleSidebarSelect('account')}
         onOpenVipIndicators={() => handleSidebarSelect('vipIndicators')}
         onOpenVipMembers={() => handleSidebarSelect('vipMembers')}
@@ -7252,7 +7252,7 @@ function AppWorkspace() {
             onOpenPayments={() => {
               handleSubNavTab('payments');
             }}
-            onOpenTrades={() => setModal({ type: 'mobileOrders' })}
+            onOpenTrades={() => handleSubNavTab('trades')}
             onOpenSettings={() => handleSidebarSelect('settings')}
             onOpenLogout={() => setModal({ type: 'logout' })}
             onOpenJoinUs={() => handleSidebarSelect('joinus')}
@@ -9286,7 +9286,7 @@ function AppWorkspace() {
         onOpenTransactions={() => {
           handleSubNavTab('payments');
         }}
-        onOpenTrades={() => setModal({ type: 'mobileOrders' })}
+        onOpenTrades={() => handleSubNavTab('trades')}
         onOpenAbout={() => {
           triggerLoading(150);
           setModal({ type: 'about' });

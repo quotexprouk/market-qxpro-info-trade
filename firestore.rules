@@ -1648,5 +1648,390 @@ service cloud.firestore {
 
       allow delete: if false;
     }
+
+    function isValidPaymentPolicy(data, policyId) {
+      return data.keys().hasAll([
+        'policyId',
+        'binancePayId',
+        'binanceDefaultQrUrl',
+        'binanceQrRulesJson',
+        'autoVerifyEnabled',
+        'pollIntervalSec',
+        'orderExpiryMinutes',
+        'minDepositAmount',
+        'maxDepositAmount',
+        'minWithdrawalAmount',
+        'maxWithdrawalAmount',
+        'withdrawalFeePercent',
+        'depositsEnabled',
+        'withdrawalsEnabled',
+        'binancePayEnabled',
+        'maintenanceMode',
+        'paymentNotice',
+        'updatedByEmail',
+        'updatedAtMs',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'policyId',
+        'binancePayId',
+        'binanceDefaultQrUrl',
+        'binanceQrRulesJson',
+        'autoVerifyEnabled',
+        'pollIntervalSec',
+        'orderExpiryMinutes',
+        'minDepositAmount',
+        'maxDepositAmount',
+        'minWithdrawalAmount',
+        'maxWithdrawalAmount',
+        'withdrawalFeePercent',
+        'depositsEnabled',
+        'withdrawalsEnabled',
+        'binancePayEnabled',
+        'maintenanceMode',
+        'paymentNotice',
+        'updatedByEmail',
+        'updatedAtMs',
+        'updatedAt'
+      ]) &&
+      isValidId(data.policyId) &&
+      data.policyId == policyId &&
+      data.policyId == 'global' &&
+      data.binancePayId is string &&
+      data.binancePayId.size() <= 64 &&
+      data.binanceDefaultQrUrl is string &&
+      data.binanceDefaultQrUrl.size() <= 500 &&
+      (data.binanceDefaultQrUrl == '' || data.binanceDefaultQrUrl.matches('^(https://|/assets/).*$')) &&
+      data.binanceQrRulesJson is string &&
+      data.binanceQrRulesJson.size() <= 25000 &&
+      data.autoVerifyEnabled is bool &&
+      (data.pollIntervalSec is int || data.pollIntervalSec is float) &&
+      data.pollIntervalSec >= 4 &&
+      data.pollIntervalSec <= 60 &&
+      (data.orderExpiryMinutes is int || data.orderExpiryMinutes is float) &&
+      data.orderExpiryMinutes >= 15 &&
+      data.orderExpiryMinutes <= 360 &&
+      (data.minDepositAmount is int || data.minDepositAmount is float) &&
+      data.minDepositAmount >= 1 &&
+      data.minDepositAmount <= 100000 &&
+      (data.maxDepositAmount is int || data.maxDepositAmount is float) &&
+      data.maxDepositAmount >= data.minDepositAmount &&
+      data.maxDepositAmount <= 1000000 &&
+      (data.minWithdrawalAmount is int || data.minWithdrawalAmount is float) &&
+      data.minWithdrawalAmount >= 1 &&
+      data.minWithdrawalAmount <= 100000 &&
+      (data.maxWithdrawalAmount is int || data.maxWithdrawalAmount is float) &&
+      data.maxWithdrawalAmount >= data.minWithdrawalAmount &&
+      data.maxWithdrawalAmount <= 1000000 &&
+      (data.withdrawalFeePercent is int || data.withdrawalFeePercent is float) &&
+      data.withdrawalFeePercent >= 0 &&
+      data.withdrawalFeePercent <= 50 &&
+      data.depositsEnabled is bool &&
+      data.withdrawalsEnabled is bool &&
+      data.binancePayEnabled is bool &&
+      data.maintenanceMode is bool &&
+      data.paymentNotice is string &&
+      data.paymentNotice.size() <= 400 &&
+      isValidEmailId(data.updatedByEmail) &&
+      data.updatedByEmail == request.auth.token.email.lower() &&
+      (data.updatedAtMs is int || data.updatedAtMs is float) &&
+      data.updatedAtMs >= 0 &&
+      data.updatedAt is timestamp;
+    }
+
+    match /paymentPolicies/{policyId} {
+      allow get: if isValidId(policyId) && policyId == 'global';
+      allow list: if false;
+
+      allow create: if isSuperAdmin()
+        && isValidId(policyId)
+        && policyId == 'global'
+        && isValidPaymentPolicy(incoming(), policyId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(policyId)
+        && policyId == 'global'
+        && isValidPaymentPolicy(incoming(), policyId)
+        && incoming().policyId == existing().policyId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'binancePayId',
+          'binanceDefaultQrUrl',
+          'binanceQrRulesJson',
+          'autoVerifyEnabled',
+          'pollIntervalSec',
+          'orderExpiryMinutes',
+          'minDepositAmount',
+          'maxDepositAmount',
+          'minWithdrawalAmount',
+          'maxWithdrawalAmount',
+          'withdrawalFeePercent',
+          'depositsEnabled',
+          'withdrawalsEnabled',
+          'binancePayEnabled',
+          'maintenanceMode',
+          'paymentNotice',
+          'updatedByEmail',
+          'updatedAtMs',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    function isValidSupportChat(data, chatId) {
+      return data.keys().hasAll([
+        'chatId',
+        'ownerUid',
+        'accountUid',
+        'userEmail',
+        'userName',
+        'channel',
+        'methodId',
+        'methodName',
+        'orderId',
+        'amount',
+        'currency',
+        'status',
+        'lastMessageText',
+        'lastMessageSenderRole',
+        'lastMessageAtMs',
+        'unreadByAdmin',
+        'unreadByUser',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'chatId',
+        'ownerUid',
+        'accountUid',
+        'userEmail',
+        'userName',
+        'channel',
+        'methodId',
+        'methodName',
+        'orderId',
+        'amount',
+        'currency',
+        'status',
+        'lastMessageText',
+        'lastMessageSenderRole',
+        'lastMessageAtMs',
+        'unreadByAdmin',
+        'unreadByUser',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.chatId) &&
+      data.chatId == chatId &&
+      isValidId(data.ownerUid) &&
+      data.ownerUid == chatId &&
+      isValidId(data.accountUid) &&
+      data.accountUid.size() <= 32 &&
+      data.userEmail is string &&
+      data.userEmail.size() >= 3 &&
+      data.userEmail.size() <= 160 &&
+      data.userName is string &&
+      data.userName.size() >= 1 &&
+      data.userName.size() <= 80 &&
+      data.channel is string &&
+      data.channel == 'epay' &&
+      isValidId(data.methodId) &&
+      data.methodId.size() <= 64 &&
+      data.methodName is string &&
+      data.methodName.size() >= 1 &&
+      data.methodName.size() <= 48 &&
+      data.orderId is string &&
+      data.orderId.size() <= 32 &&
+      (data.amount is int || data.amount is float) &&
+      data.amount >= 0 &&
+      data.amount <= 1000000 &&
+      data.currency is string &&
+      data.currency.size() >= 2 &&
+      data.currency.size() <= 8 &&
+      data.currency.matches('^[A-Z]{2,8}$') &&
+      data.status is string &&
+      data.status in ['open', 'closed'] &&
+      data.lastMessageText is string &&
+      data.lastMessageText.size() <= 500 &&
+      data.lastMessageSenderRole is string &&
+      data.lastMessageSenderRole in ['', 'user', 'admin'] &&
+      (data.lastMessageAtMs is int || data.lastMessageAtMs is float) &&
+      data.lastMessageAtMs >= 0 &&
+      data.unreadByAdmin is int &&
+      data.unreadByAdmin >= 0 &&
+      data.unreadByAdmin <= 999 &&
+      data.unreadByUser is int &&
+      data.unreadByUser >= 0 &&
+      data.unreadByUser <= 999 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSupportMessage(data, chatId, messageId) {
+      return data.keys().hasAll([
+        'messageId',
+        'chatId',
+        'senderUid',
+        'senderRole',
+        'senderName',
+        'senderEmail',
+        'text',
+        'orderId',
+        'methodName',
+        'amount',
+        'currency',
+        'createdAtMs',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'messageId',
+        'chatId',
+        'senderUid',
+        'senderRole',
+        'senderName',
+        'senderEmail',
+        'text',
+        'orderId',
+        'methodName',
+        'amount',
+        'currency',
+        'createdAtMs',
+        'createdAt'
+      ]) &&
+      isValidId(data.messageId) &&
+      data.messageId == messageId &&
+      data.messageId.size() <= 64 &&
+      isValidId(data.chatId) &&
+      data.chatId == chatId &&
+      isValidId(data.senderUid) &&
+      data.senderUid == request.auth.uid &&
+      data.senderRole is string &&
+      data.senderRole in ['user', 'admin'] &&
+      data.senderName is string &&
+      data.senderName.size() >= 1 &&
+      data.senderName.size() <= 80 &&
+      data.senderEmail is string &&
+      data.senderEmail.size() >= 3 &&
+      data.senderEmail.size() <= 160 &&
+      data.senderEmail == request.auth.token.email.lower() &&
+      data.text is string &&
+      data.text.size() >= 1 &&
+      data.text.size() <= 2000 &&
+      data.orderId is string &&
+      data.orderId.size() <= 32 &&
+      data.methodName is string &&
+      data.methodName.size() <= 48 &&
+      (data.amount is int || data.amount is float) &&
+      data.amount >= 0 &&
+      data.amount <= 1000000 &&
+      data.currency is string &&
+      data.currency.size() <= 8 &&
+      (data.createdAtMs is int || data.createdAtMs is float) &&
+      data.createdAtMs >= 0 &&
+      data.createdAt is timestamp;
+    }
+
+    match /supportChats/{chatId} {
+      allow get: if isVerifiedUser()
+        && isValidId(chatId)
+        && (chatId == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(chatId)
+        && chatId == request.auth.uid
+        && isValidSupportChat(incoming(), chatId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().unreadByUser == 0
+        && incoming().unreadByAdmin >= 0
+        && incoming().unreadByAdmin <= 1
+        && incoming().lastMessageSenderRole in ['', 'user']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(chatId)
+        && isValidSupportChat(incoming(), chatId)
+        && incoming().chatId == existing().chatId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().channel == existing().channel
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'lastMessageText',
+            'lastMessageSenderRole',
+            'lastMessageAtMs',
+            'unreadByAdmin',
+            'unreadByUser',
+            'updatedAt'
+          ])) ||
+          (
+            chatId == request.auth.uid &&
+            existing().ownerUid == request.auth.uid &&
+            incoming().status == 'open' &&
+            incoming().lastMessageSenderRole in ['', 'user'] &&
+            incoming().unreadByAdmin >= existing().unreadByAdmin &&
+            incoming().unreadByAdmin <= existing().unreadByAdmin + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'accountUid',
+              'userEmail',
+              'userName',
+              'methodId',
+              'methodName',
+              'orderId',
+              'amount',
+              'currency',
+              'status',
+              'lastMessageText',
+              'lastMessageSenderRole',
+              'lastMessageAtMs',
+              'unreadByAdmin',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            chatId == request.auth.uid &&
+            existing().ownerUid == request.auth.uid &&
+            incoming().unreadByUser == 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'unreadByUser',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(chatId);
+
+      match /messages/{messageId} {
+        allow get: if isVerifiedUser()
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && (chatId == request.auth.uid || isAdmin());
+
+        allow list: if isVerifiedUser()
+          && isValidId(chatId)
+          && (chatId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && isValidSupportMessage(incoming(), chatId, messageId)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/supportChats/$(chatId))
+          && (
+            (chatId == request.auth.uid && incoming().senderRole == 'user') ||
+            (isAdmin() && incoming().senderRole == 'admin')
+          );
+
+        allow update, delete: if false;
+      }
+    }
   }
 }

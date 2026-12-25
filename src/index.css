@@ -1212,3 +1212,312 @@
 .qx-tut-dash {
   animation: qxTutDashMove 1.4s linear infinite;
 }
+
+/* ============================================================================
+   MOBILE TRADING TERMINAL ANIMATION & RESPONSIVE SYSTEM
+   Strictly scoped to mobile (< 768px) / mobile-only classes so Desktop is untouched.
+   ============================================================================ */
+
+@keyframes mobSlideUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mobDrawerUp {
+  0% {
+    opacity: 0.4;
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mobPanelSlideIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes mobNotifSlideDown {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -16px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mobFadePop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes mobNavBadgePulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.08);
+  }
+}
+
+.mob-slide-up {
+  will-change: transform, opacity;
+  animation: mobSlideUp 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mob-drawer-up {
+  will-change: transform, opacity;
+  animation: mobDrawerUp 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mob-panel-slide-in {
+  will-change: transform, opacity;
+  animation: mobPanelSlideIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mob-notif-slide {
+  will-change: transform, opacity;
+  animation: mobNotifSlideDown 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mob-fade-pop {
+  will-change: transform, opacity;
+  animation: mobFadePop 175ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes mobMoreSlideFadeIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(32px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (max-width: 767px) {
+  .mob-more-slide-fade {
+    will-change: transform, opacity;
+    animation: mobMoreSlideFadeIn 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+.mob-press {
+  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.mob-press:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.mob-press-strong {
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+  touch-action: manipulation;
+}
+
+.mob-press-strong:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.mob-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.mob-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Mobile-only smooth viewport containment & compact landscape support */
+@media (max-width: 767px) {
+  html,
+  body,
+  #root {
+    overscroll-behavior: none;
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+
+  .mob-dock-scroll {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Compact mobile landscape (iPhone / Android rotated sideways) */
+@media (max-width: 932px) and (max-height: 460px) and (orientation: landscape) {
+  .mob-header-bar {
+    height: calc(40px + env(safe-area-inset-top, 0px)) !important;
+  }
+
+  .mob-dock-inner {
+    padding-top: 6px !important;
+    padding-bottom: 6px !important;
+    gap: 5px !important;
+  }
+
+  .mob-dock-input-box {
+    height: 36px !important;
+  }
+
+  .mob-dock-action-btn {
+    height: 36px !important;
+  }
+
+  .mob-bottom-nav-btn {
+    height: 40px !important;
+  }
+}
+
+/* Accessibility: honor user reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .mob-slide-up,
+  .mob-drawer-up,
+  .mob-panel-slide-in,
+  .mob-notif-slide,
+  .mob-fade-pop,
+  .mob-more-slide-fade,
+  .modal-pop-120fps,
+  .backdrop-fade-120fps,
+  .slide-panel-120fps,
+  .page-enter-120fps,
+  .fp-dd-open-down,
+  .fp-dd-close-down,
+  .fp-dd-open-up,
+  .fp-dd-close-up {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  .mob-press,
+  .mob-press-strong {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================================
+   MY ACCOUNT FLOATING OVERLAY DROPDOWNS
+   Zero layout-shift portal panels matching reference video interaction.
+   ============================================================================ */
+
+@keyframes fpDropdownOpenDown {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scaleY(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+}
+
+@keyframes fpDropdownCloseDown {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0) scaleY(0.94);
+  }
+}
+
+@keyframes fpDropdownOpenUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scaleY(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+}
+
+@keyframes fpDropdownCloseUp {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scaleY(0.94);
+  }
+}
+
+@keyframes fpDropdownOptionIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -3px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.fp-dd-open-down {
+  transform-origin: top center;
+  will-change: transform, opacity;
+  animation: fpDropdownOpenDown 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fp-dd-close-down {
+  transform-origin: top center;
+  will-change: transform, opacity;
+  animation: fpDropdownCloseDown 155ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+.fp-dd-open-up {
+  transform-origin: bottom center;
+  will-change: transform, opacity;
+  animation: fpDropdownOpenUp 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fp-dd-close-up {
+  transform-origin: bottom center;
+  will-change: transform, opacity;
+  animation: fpDropdownCloseUp 155ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+.fp-dd-option {
+  animation: fpDropdownOptionIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fp-dd-scroll {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-dd-option {
+    animation: none !important;
+  }
+}

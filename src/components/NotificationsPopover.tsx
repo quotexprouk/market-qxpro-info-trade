@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { X } from 'lucide-react';
 import { GlobalNotificationRecord } from '../firebase';
 
 export interface NotificationItem {
@@ -67,6 +68,7 @@ interface NotificationsPopoverProps {
   onMarkAllRead: () => void;
   onMarkOneRead: (id: string) => void;
   onAction: (action: 'deposit' | 'trader2026' | 'tournaments') => void;
+  onClose?: () => void;
 }
 
 export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
@@ -78,6 +80,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
   onMarkAllRead,
   onMarkOneRead,
   onAction,
+  onClose,
 }) => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -117,17 +120,29 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
   return (
     <div className="w-full md:w-[540px] lg:w-[563px] bg-[#1D1F2D] border border-[#2C3145] rounded-[8px] shadow-[0_20px_50px_rgba(0,0,0,0.65)] overflow-hidden text-white select-none">
       {/* Top Panel Header matching screenshot */}
-      <div className="h-[60px] px-5 bg-[#212634] border-b border-[#2C3245] flex items-center justify-between">
+      <div className="h-[56px] md:h-[60px] px-4 md:px-5 bg-[#212634] border-b border-[#2C3245] flex items-center justify-between gap-3">
         <span className="text-[15px] font-bold text-white tracking-[0.01em]">
           Notifications
         </span>
-        <button
-          type="button"
-          onClick={handleMarkAll}
-          className="text-[11px] font-bold tracking-[0.04em] text-[#0095FF] hover:text-[#33ACFF] uppercase transition-colors cursor-pointer"
-        >
-          MARK ALL AS READ
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={handleMarkAll}
+            className="mob-press text-[11px] font-bold tracking-[0.04em] text-[#0095FF] hover:text-[#33ACFF] uppercase transition-colors cursor-pointer"
+          >
+            MARK ALL AS READ
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close notifications"
+              className="md:hidden mob-press w-[28px] h-[28px] rounded-[5px] bg-[#2B3144] hover:bg-[#363E56] text-[#B8C0D6] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4 stroke-[2.2]" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Scrollable Notifications List */}

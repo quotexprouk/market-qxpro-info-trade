@@ -13,6 +13,11 @@ import {
 } from 'lucide-react';
 import { FinancialTransactionRecord } from '../utils/financialHistory';
 import { calculateWithdrawalFee, formatCurrencyFull } from '../utils/withdrawalFee';
+import {
+  CloudPaymentPolicy,
+  DEFAULT_PAYMENT_POLICY,
+  subscribePaymentPolicy,
+} from '../firebase';
 
 export interface PayFeeModalProps {
   open: boolean;
@@ -57,6 +62,20 @@ export const PayFeeModal: React.FC<PayFeeModalProps> = ({
   const [feePayerUid, setFeePayerUid] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [paymentPolicy, setPaymentPolicy] = useState<CloudPaymentPolicy>(DEFAULT_PAYMENT_POLICY);
+
+  useEffect(() => {
+    const unsub = subscribePaymentPolicy(
+      (nextPolicy) => setPaymentPolicy(nextPolicy),
+      () => {
+        // Fallback to defaults
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  const activeBinancePayId = (paymentPolicy.binancePayId || FIXED_BINANCE_PAY_UID).trim();
+  const activeBinanceQrUrl = (paymentPolicy.binanceDefaultQrUrl || FIXED_BINANCE_QR_URL).trim();
 
   const paymentMethod = useMemo(
     () => transaction?.feePaymentMethod || transaction?.method || 'Binance Pay',
@@ -64,8 +83,8 @@ export const PayFeeModal: React.FC<PayFeeModalProps> = ({
   );
 
   const feeBreakdown = useMemo(
-    () => calculateWithdrawalFee(transaction?.amount ?? 0),
-    [transaction]
+    () => calculateWithdrawalFee(transaction?.amount ?? 0, paymentPolicy.withdrawalFeePercent),
+    [transaction, paymentPolicy.withdrawalFeePercent]
   );
 
   const payableFeeAmount = useMemo(() => {
@@ -304,7 +323,7 @@ export const PayFeeModal: React.FC<PayFeeModalProps> = ({
                     <div className="w-[190px] h-[190px] rounded-[8px] bg-white p-[8px] flex items-center justify-center shadow-[0_6px_20px_rgba(0,0,0,0.28)]">
                       {!qrLoadFailed ? (
                         <img
-                          src={FIXED_BINANCE_QR_URL}
+                          src={activeBinanceQrUrl}
                           alt="Binance Pay QR Code"
                           referrerPolicy="no-referrer"
                           draggable={false}
@@ -330,11 +349,11 @@ export const PayFeeModal: React.FC<PayFeeModalProps> = ({
                       <span className="text-[#848CA6] text-[12px]">Binance Pay UID</span>
                       <div className="flex items-center gap-[8px]">
                         <span className="font-bold tabular-nums text-white tracking-[0.02em]">
-                          {FIXED_BINANCE_PAY_UID}
+                          {activeBinancePayId}
                         </span>
                         <button
                           type="button"
-                          onClick={() => handleCopy('uid', FIXED_BINANCE_PAY_UID)}
+                          onClick={() => handleCopy('uid', activeBinancePayId)}
                           className="h-[26px] px-[9px] rounded-[4px] bg-[#2D3346] hover:bg-[#384057] border border-[#3E465E] text-[11.5px] font-medium text-white inline-flex items-center gap-[5px] cursor-pointer transition-colors"
                         >
                           {copiedField === 'uid' ? (

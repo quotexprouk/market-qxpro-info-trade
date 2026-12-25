@@ -1374,6 +1374,350 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PaymentPolicy": {
+      "title": "PaymentPolicy",
+      "description": "Global payment policy and server configuration managed strictly by verified Super Admins (Pay ID, amount-specific QR rules, limits, withdrawal fee %, auto-verify settings, availability flags, and payment notice).",
+      "type": "object",
+      "properties": {
+        "policyId": {
+          "type": "string",
+          "description": "Singleton document ID ('global').",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "binancePayId": {
+          "type": "string",
+          "description": "Override Binance Pay ID displayed to users (empty falls back to server config).",
+          "maxLength": 64
+        },
+        "binanceDefaultQrUrl": {
+          "type": "string",
+          "description": "Default public Binance Pay QR image URL (https:// or /assets/).",
+          "maxLength": 500
+        },
+        "binanceQrRulesJson": {
+          "type": "string",
+          "description": "Bounded JSON array of amount-specific QR rules ({ id, label, amount, qrUrl, enabled }).",
+          "maxLength": 25000
+        },
+        "autoVerifyEnabled": {
+          "type": "boolean",
+          "description": "Enables or pauses automatic Binance Pay deposit verification polling."
+        },
+        "pollIntervalSec": {
+          "type": "number",
+          "description": "Background verification polling interval in seconds (4–60)."
+        },
+        "orderExpiryMinutes": {
+          "type": "number",
+          "description": "Deposit order payment window countdown duration in minutes (15–360)."
+        },
+        "minDepositAmount": {
+          "type": "number",
+          "description": "Minimum deposit amount (1–100000)."
+        },
+        "maxDepositAmount": {
+          "type": "number",
+          "description": "Maximum deposit amount (10–1000000)."
+        },
+        "minWithdrawalAmount": {
+          "type": "number",
+          "description": "Minimum withdrawal amount (1–100000)."
+        },
+        "maxWithdrawalAmount": {
+          "type": "number",
+          "description": "Maximum withdrawal amount (10–1000000)."
+        },
+        "withdrawalFeePercent": {
+          "type": "number",
+          "description": "Withdrawal processing fee percentage (0–50)."
+        },
+        "depositsEnabled": {
+          "type": "boolean",
+          "description": "Global switch for accepting deposits."
+        },
+        "withdrawalsEnabled": {
+          "type": "boolean",
+          "description": "Global switch for accepting withdrawal requests."
+        },
+        "binancePayEnabled": {
+          "type": "boolean",
+          "description": "Global switch for Binance Pay channel."
+        },
+        "maintenanceMode": {
+          "type": "boolean",
+          "description": "Temporarily pauses payment actions with notice banner."
+        },
+        "paymentNotice": {
+          "type": "string",
+          "description": "Optional notice banner shown on the payment screen.",
+          "maxLength": 400
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "description": "Verified Super Admin email who last updated the policy.",
+          "maxLength": 160
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when the policy was last updated."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "policyId",
+        "binancePayId",
+        "binanceDefaultQrUrl",
+        "binanceQrRulesJson",
+        "autoVerifyEnabled",
+        "pollIntervalSec",
+        "orderExpiryMinutes",
+        "minDepositAmount",
+        "maxDepositAmount",
+        "minWithdrawalAmount",
+        "maxWithdrawalAmount",
+        "withdrawalFeePercent",
+        "depositsEnabled",
+        "withdrawalsEnabled",
+        "binancePayEnabled",
+        "maintenanceMode",
+        "paymentNotice",
+        "updatedByEmail",
+        "updatedAtMs",
+        "updatedAt"
+      ]
+    },
+    "SupportChat": {
+      "title": "SupportChat",
+      "description": "Real-time per-user E-Pay (bKash/Nagad) live support conversation thread readable strictly by the owning user and verified admins.",
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "description": "Support chat ID matching the owning user's Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user requesting support.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountUid": {
+          "type": "string",
+          "description": "Trader account numeric UID.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "Email address of the user requesting support.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "userName": {
+          "type": "string",
+          "description": "Display name of the user requesting support.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "channel": {
+          "type": "string",
+          "description": "Support channel category.",
+          "enum": ["epay"]
+        },
+        "methodId": {
+          "type": "string",
+          "description": "Latest deposit method ID (e.g. pop-bkash, pop-nagad).",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "methodName": {
+          "type": "string",
+          "description": "Latest deposit method display name (e.g. Bkash (P2C), Nagad (P2C)).",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "orderId": {
+          "type": "string",
+          "description": "Latest deposit order ID associated with the conversation.",
+          "maxLength": 32
+        },
+        "amount": {
+          "type": "number",
+          "description": "Latest requested deposit amount."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Currency code of the deposit request.",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[A-Z]{2,8}$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Conversation lifecycle status.",
+          "enum": ["open", "closed"]
+        },
+        "lastMessageText": {
+          "type": "string",
+          "description": "Preview of the most recent message.",
+          "maxLength": 500
+        },
+        "lastMessageSenderRole": {
+          "type": "string",
+          "description": "Role of the most recent message sender.",
+          "enum": ["", "user", "admin"]
+        },
+        "lastMessageAtMs": {
+          "type": "number",
+          "description": "Epoch ms of the latest message or order context update."
+        },
+        "unreadByAdmin": {
+          "type": "integer",
+          "description": "Count of unread user messages waiting for admin reply."
+        },
+        "unreadByUser": {
+          "type": "integer",
+          "description": "Count of unread admin replies waiting for the user."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the conversation was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last conversation update."
+        }
+      },
+      "required": [
+        "chatId",
+        "ownerUid",
+        "accountUid",
+        "userEmail",
+        "userName",
+        "channel",
+        "methodId",
+        "methodName",
+        "orderId",
+        "amount",
+        "currency",
+        "status",
+        "lastMessageText",
+        "lastMessageSenderRole",
+        "lastMessageAtMs",
+        "unreadByAdmin",
+        "unreadByUser",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Immutable live chat message inside a user's E-Pay support conversation.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "description": "Unique message ID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatId": {
+          "type": "string",
+          "description": "Parent support chat ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the message author.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderRole": {
+          "type": "string",
+          "description": "Role of the message author.",
+          "enum": ["user", "admin"]
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the sender.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "senderEmail": {
+          "type": "string",
+          "description": "Verified lowercase email of the sender.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body text.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "orderId": {
+          "type": "string",
+          "description": "Optional deposit order ID attached to this message.",
+          "maxLength": 32
+        },
+        "methodName": {
+          "type": "string",
+          "description": "Optional payment method label attached to this message.",
+          "maxLength": 48
+        },
+        "amount": {
+          "type": "number",
+          "description": "Optional deposit amount attached to this message."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Optional currency code attached to this message.",
+          "maxLength": 8
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Epoch ms when the message was created."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was created."
+        }
+      },
+      "required": [
+        "messageId",
+        "chatId",
+        "senderUid",
+        "senderRole",
+        "senderName",
+        "senderEmail",
+        "text",
+        "orderId",
+        "methodName",
+        "amount",
+        "currency",
+        "createdAtMs",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1454,6 +1798,24 @@
         "$ref": "#/entities/VerifiedDocumentVault"
       },
       "description": "Permanent admin-only Service Access vault storing approved users' verified documents and personal details for future review, matching, and troubleshooting."
+    },
+    "/paymentPolicies/{policyId}": {
+      "schema": {
+        "$ref": "#/entities/PaymentPolicy"
+      },
+      "description": "Singleton global payment policy configuration readable publicly for checkout/display and writable strictly by verified Super Admins."
+    },
+    "/supportChats/{chatId}": {
+      "schema": {
+        "$ref": "#/entities/SupportChat"
+      },
+      "description": "Real-time per-user E-Pay (bKash/Nagad) live support conversation threads."
+    },
+    "/supportChats/{chatId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/SupportMessage"
+      },
+      "description": "Immutable live chat messages inside a user's E-Pay support thread."
     }
   }
 }

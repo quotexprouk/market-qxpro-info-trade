@@ -212,10 +212,14 @@ export const PendingOrderModal: React.FC<PendingOrderModalProps> = ({
   return (
     <div
       className="backdrop-fade-120fps fixed inset-0 z-[70] bg-[#0D1018]/70 backdrop-blur-[5px] flex items-center justify-center p-3 overflow-y-auto"
+      style={{
+        paddingTop: 'max(12px, env(safe-area-inset-top, 12px))',
+        paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))',
+      }}
       onClick={onClose}
     >
       <div
-        className="modal-pop-120fps w-full max-w-[360px] my-auto bg-[#2B3040] rounded-[10px] shadow-[0_24px_64px_rgba(0,0,0,0.65)] border border-[#383F55]/70 px-4 pt-4 pb-5 text-white select-none font-['Roboto',Arial,Helvetica,sans-serif]"
+        className="mob-slide-up md:modal-pop-120fps w-full max-w-[360px] max-h-[calc(100dvh-24px)] overflow-y-auto dark-scroll my-auto bg-[#2B3040] rounded-[10px] shadow-[0_24px_64px_rgba(0,0,0,0.65)] border border-[#383F55]/70 px-4 pt-4 pb-5 text-white select-none font-['Roboto',Arial,Helvetica,sans-serif]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -227,7 +231,7 @@ export const PendingOrderModal: React.FC<PendingOrderModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close pending order"
-            className="text-[#9BA3BC] hover:text-white transition-colors p-1 -mr-1 cursor-pointer"
+            className="mob-press text-[#9BA3BC] hover:text-white transition-colors p-1 -mr-1 cursor-pointer"
           >
             <X className="w-[18px] h-[18px] stroke-[2.1]" />
           </button>
@@ -250,7 +254,7 @@ export const PendingOrderModal: React.FC<PendingOrderModalProps> = ({
           <button
             type="button"
             onClick={() => setMode('quote')}
-            className={`h-[30px] text-[12px] font-bold tracking-[0.03em] transition-colors cursor-pointer ${
+            className={`mob-press h-[30px] text-[12px] font-bold tracking-[0.03em] transition-colors cursor-pointer ${
               mode === 'quote'
                 ? 'bg-[#0095FF] text-white'
                 : 'text-[#DCE1EE] hover:text-white'
@@ -261,7 +265,7 @@ export const PendingOrderModal: React.FC<PendingOrderModalProps> = ({
           <button
             type="button"
             onClick={() => setMode('time')}
-            className={`h-[30px] text-[12px] font-bold tracking-[0.03em] transition-colors cursor-pointer ${
+            className={`mob-press h-[30px] text-[12px] font-bold tracking-[0.03em] transition-colors cursor-pointer ${
               mode === 'time'
                 ? 'bg-[#0095FF] text-white'
                 : 'text-[#DCE1EE] hover:text-white'
@@ -328,7 +332,7 @@ export const PendingOrderModal: React.FC<PendingOrderModalProps> = ({
           <button
             type="button"
             onClick={() => setPeriodOpen((v) => !v)}
-            className="w-full h-[46px] rounded-[6px] bg-transparent border border-[#565E78] hover:border-[#7B85A3] px-3.5 flex items-center justify-between text-[16px] font-medium text-white cursor-pointer"
+            className="mob-press w-full h-[46px] rounded-[6px] bg-transparent border border-[#565E78] hover:border-[#7B85A3] px-3.5 flex items-center justify-between text-[16px] font-medium text-white cursor-pointer transition-colors"
           >
             <span>{formatPeriodLabel(periodSec)}</span>
             <ChevronDown
@@ -372,7 +376,7 @@ export const PendingOrderModal: React.FC<PendingOrderModalProps> = ({
               type="button"
               onClick={() => handleInvestStep(-1)}
               aria-label="Decrease investment"
-              className="w-[26px] h-[26px] rounded-full bg-[#434A61] hover:bg-[#525A75] text-[#D8DFEE] flex items-center justify-center shrink-0 cursor-pointer active:scale-95"
+              className="mob-press-strong w-[26px] h-[26px] rounded-full bg-[#434A61] hover:bg-[#525A75] text-[#D8DFEE] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
             >
               <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
             </button>
@@ -449,7 +453,7 @@ export const PendingOrderModal: React.FC<PendingOrderModalProps> = ({
               type="button"
               onClick={() => handleInvestStep(1)}
               aria-label="Increase investment"
-              className="w-[26px] h-[26px] rounded-full bg-[#434A61] hover:bg-[#525A75] text-[#D8DFEE] flex items-center justify-center shrink-0 cursor-pointer active:scale-95"
+              className="mob-press-strong w-[26px] h-[26px] rounded-full bg-[#434A61] hover:bg-[#525A75] text-[#D8DFEE] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
             >
               <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
             </button>
@@ -480,7 +484,7 @@ export const PendingOrderModal: React.FC<PendingOrderModalProps> = ({
             type="button"
             disabled={dailyLimitBlocked}
             onClick={() => handleSubmit('buy')}
-            className="h-[44px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] transition-all px-3 flex items-center justify-between text-white font-bold text-[15px] cursor-pointer"
+            className="mob-press-strong h-[44px] rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] disabled:opacity-45 disabled:cursor-not-allowed transition-all px-3 flex items-center justify-between text-white font-bold text-[15px] cursor-pointer"
           >
             <span className="flex items-center gap-1.5">
               <Clock className="w-[16px] h-[16px] stroke-[2.2] shrink-0" />
@@ -495,7 +499,7 @@ export const PendingOrderModal: React.FC<PendingOrderModalProps> = ({
             type="button"
             disabled={dailyLimitBlocked}
             onClick={() => handleSubmit('sell')}
-            className="h-[44px] rounded-[6px] bg-[#FF6251] hover:bg-[#FF7363] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] transition-all px-3 flex items-center justify-between text-white font-bold text-[15px] cursor-pointer"
+            className="mob-press-strong h-[44px] rounded-[6px] bg-[#FF6251] hover:bg-[#FF7363] disabled:opacity-45 disabled:cursor-not-allowed transition-all px-3 flex items-center justify-between text-white font-bold text-[15px] cursor-pointer"
           >
             <span className="flex items-center gap-1.5">
               <Clock className="w-[16px] h-[16px] stroke-[2.2] shrink-0" />
@@ -518,7 +522,7 @@ export const PendingOrderModal: React.FC<PendingOrderModalProps> = ({
           </button>
 
           {howItWorksOpen && (
-            <div className="mt-2.5 p-2.5 rounded-[6px] bg-[#222634] border border-[#3C4359] text-left text-[11.5px] leading-[1.45] text-[#B4BDD4]">
+            <div className="mob-fade-pop mt-2.5 p-2.5 rounded-[6px] bg-[#222634] border border-[#3C4359] text-left text-[11.5px] leading-[1.45] text-[#B4BDD4]">
               A pending order automatically queues your trade in the Orders tab and opens it at your selected target quote price or scheduled time for the chosen period.
             </div>
           )}

@@ -4044,3 +4044,689 @@ export async function adminArchiveExistingApprovedToVault(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
+
+/* ============================================================================
+   GLOBAL PAYMENT POLICY & SERVER SETTINGS (SUPER ADMIN CONTROL)
+   ============================================================================ */
+
+const PAYMENT_POLICIES_COLLECTION = 'paymentPolicies';
+const GLOBAL_PAYMENT_POLICY_ID = 'global';
+const MAX_QR_RULES = 100;
+const MAX_QR_RULES_JSON_LENGTH = 25000;
+
+export interface PaymentQrRule {
+  id: string;
+  label: string;
+  amount: number;
+  qrUrl: string;
+  enabled: boolean;
+}
+
+export interface CloudPaymentPolicy {
+  policyId: string;
+  binancePayId: string;
+  binanceDefaultQrUrl: string;
+  qrRules: PaymentQrRule[];
+  autoVerifyEnabled: boolean;
+  pollIntervalSec: number;
+  orderExpiryMinutes: number;
+  minDepositAmount: number;
+  maxDepositAmount: number;
+  minWithdrawalAmount: number;
+  maxWithdrawalAmount: number;
+  withdrawalFeePercent: number;
+  depositsEnabled: boolean;
+  withdrawalsEnabled: boolean;
+  binancePayEnabled: boolean;
+  maintenanceMode: boolean;
+  paymentNotice: string;
+  updatedByEmail: string;
+  updatedAtMs: number;
+}
+
+export const DEFAULT_BINANCE_QR_RULES: PaymentQrRule[] = [
+  10, 15, 20, 25, 30, 35, 40, 45, 50, 55,
+  60, 65, 70, 75, 80, 85, 90, 95, 100, 105,
+  110, 115, 120, 125, 130, 135, 140, 145, 150, 155,
+  160, 165, 170, 175, 180, 185, 190, 195, 200, 205,
+  210, 215, 220, 225, 230, 235, 240, 245, 250, 255,
+  260, 265, 270, 275, 280, 285, 290, 295, 300,
+  310, 320, 330, 340, 350, 360, 370, 380, 390, 400,
+  410, 420, 430, 440, 450, 460, 470, 480, 490, 500,
+  550, 600, 650, 700, 750, 800, 850, 900, 950, 1000,
+].map((amount) => ({
+  id: `builtin_qr_${amount}_usdt`,
+  label: `${amount} USDT Binance QR`,
+  amount,
+  qrUrl: `/assets/binance-qr/qr_${amount}_usdt.png`,
+  enabled: true,
+}));
+
+export const DEFAULT_PAYMENT_POLICY: CloudPaymentPolicy = {
+  policyId: GLOBAL_PAYMENT_POLICY_ID,
+  binancePayId: '',
+  binanceDefaultQrUrl: '',
+  qrRules: DEFAULT_BINANCE_QR_RULES,
+  autoVerifyEnabled: true,
+  pollIntervalSec: 6,
+  orderExpiryMinutes: 180,
+  minDepositAmount: 10,
+  maxDepositAmount: 50000,
+  minWithdrawalAmount: 10,
+  maxWithdrawalAmount: 100000,
+  withdrawalFeePercent: 10,
+  depositsEnabled: true,
+  withdrawalsEnabled: true,
+  binancePayEnabled: true,
+  maintenanceMode: false,
+  paymentNotice: '',
+  updatedByEmail: '',
+  updatedAtMs: 0,
+};
+
+export function sanitizePublicPaymentQrUrl(raw: unknown): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed || trimmed.length > 500) return '';
+  if (trimmed.startsWith('/assets/') && !trimmed.includes('..')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString().slice(0, 500);
+    }
+  } catch {
+    // Ignore invalid URL
+  }
+  return '';
+}
+
+function sanitizePaymentQrRules(rules: unknown[]): PaymentQrRule[] {
+  const cleaned: PaymentQrRule[] = [];
+  for (let i = 0; i < Math.min(MAX_QR_RULES, rules.length); i += 1) {
+    const item = rules[i] as Record<string, unknown> | null;
+    if (!item || typeof item !== 'object') continue;
+    const rawId = typeof item.id === 'string' ? item.id.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+    const id = (rawId || `qr_${i + 1}`).slice(0, 48);
+    const label = (typeof item.label === 'string' ? item.label.trim() : '').slice(0, 60);
+    const amount = Number(item.amount);
+    const qrUrl = sanitizePublicPaymentQrUrl(item.qrUrl);
+    if (!Number.isFinite(amount) || amount < 1 || amount > 1_000_000 || !qrUrl) continue;
+    cleaned.push({
+      id,
+      label: label || `$${amount}`,
+      amount: Number(amount.toFixed(2)),
+      qrUrl,
+      enabled: item.enabled !== false,
+    });
+  }
+  cleaned.sort((a, b) => a.amount - b.amount);
+  return cleaned;
+}
+
+export function parsePaymentQrRulesJson(raw: unknown): PaymentQrRule[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizePaymentQrRules(parsed);
+  } catch {
+    return [];
+  }
+}
+
+function mapDocToPaymentPolicy(d: Record<string, unknown>): CloudPaymentPolicy {
+  const clampNum = (val: unknown, fallback: number, min: number, max: number) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  };
+  const minDepositAmount = clampNum(d.minDepositAmount, 10, 1, 100000);
+  const maxDepositAmount = clampNum(d.maxDepositAmount, 50000, minDepositAmount, 1000000);
+  const minWithdrawalAmount = clampNum(d.minWithdrawalAmount, 10, 1, 100000);
+  const maxWithdrawalAmount = clampNum(d.maxWithdrawalAmount, 100000, minWithdrawalAmount, 1000000);
+
+  return {
+    policyId: GLOBAL_PAYMENT_POLICY_ID,
+    binancePayId: typeof d.binancePayId === 'string' ? d.binancePayId.trim().slice(0, 64) : '',
+    binanceDefaultQrUrl: sanitizePublicPaymentQrUrl(d.binanceDefaultQrUrl),
+    qrRules: parsePaymentQrRulesJson(d.binanceQrRulesJson),
+    autoVerifyEnabled: d.autoVerifyEnabled !== false,
+    pollIntervalSec: Math.round(clampNum(d.pollIntervalSec, 6, 4, 60)),
+    orderExpiryMinutes: Math.round(clampNum(d.orderExpiryMinutes, 180, 15, 360)),
+    minDepositAmount,
+    maxDepositAmount,
+    minWithdrawalAmount,
+    maxWithdrawalAmount,
+    withdrawalFeePercent: Number(clampNum(d.withdrawalFeePercent, 10, 0, 50).toFixed(2)),
+    depositsEnabled: d.depositsEnabled !== false,
+    withdrawalsEnabled: d.withdrawalsEnabled !== false,
+    binancePayEnabled: d.binancePayEnabled !== false,
+    maintenanceMode: Boolean(d.maintenanceMode),
+    paymentNotice: typeof d.paymentNotice === 'string' ? d.paymentNotice.trim().slice(0, 400) : '',
+    updatedByEmail: typeof d.updatedByEmail === 'string' ? d.updatedByEmail.trim().toLowerCase() : '',
+    updatedAtMs: Math.max(0, Number(d.updatedAtMs ?? 0) || 0),
+  };
+}
+
+export function subscribePaymentPolicy(
+  onData: (policy: CloudPaymentPolicy) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const ref = doc(db, PAYMENT_POLICIES_COLLECTION, GLOBAL_PAYMENT_POLICY_ID);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(DEFAULT_PAYMENT_POLICY);
+        return;
+      }
+      onData(mapDocToPaymentPolicy(snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        onData(DEFAULT_PAYMENT_POLICY);
+        if (onError) onError(error);
+        return;
+      }
+      try {
+        handleFirestoreError(
+          error,
+          OperationType.GET,
+          `${PAYMENT_POLICIES_COLLECTION}/${GLOBAL_PAYMENT_POLICY_ID}`
+        );
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function savePaymentPolicy(
+  input: Omit<CloudPaymentPolicy, 'policyId' | 'updatedByEmail' | 'updatedAtMs'>
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  if (!isVerifiedSuperAdmin(user)) throw new Error('SUPER_ADMIN_ONLY');
+
+  const actorEmail = normalizeEmailId(user.email || '');
+  if (!isValidAdminEmailFormat(actorEmail)) throw new Error('AUTH_REQUIRED');
+
+  const minDepositAmount = Math.max(1, Math.min(100000, Number(input.minDepositAmount) || 10));
+  const maxDepositAmount = Math.max(
+    minDepositAmount,
+    Math.min(1000000, Number(input.maxDepositAmount) || 50000)
+  );
+  const minWithdrawalAmount = Math.max(
+    1,
+    Math.min(100000, Number(input.minWithdrawalAmount) || 10)
+  );
+  const maxWithdrawalAmount = Math.max(
+    minWithdrawalAmount,
+    Math.min(1000000, Number(input.maxWithdrawalAmount) || 100000)
+  );
+  const safeRules = sanitizePaymentQrRules(Array.isArray(input.qrRules) ? input.qrRules : []);
+  let qrRulesJson = JSON.stringify(safeRules);
+  while (qrRulesJson.length > MAX_QR_RULES_JSON_LENGTH && safeRules.length > 0) {
+    safeRules.pop();
+    qrRulesJson = JSON.stringify(safeRules);
+  }
+
+  const payload = {
+    policyId: GLOBAL_PAYMENT_POLICY_ID,
+    binancePayId: (input.binancePayId || '').trim().slice(0, 64),
+    binanceDefaultQrUrl: sanitizePublicPaymentQrUrl(input.binanceDefaultQrUrl),
+    binanceQrRulesJson: qrRulesJson,
+    autoVerifyEnabled: Boolean(input.autoVerifyEnabled),
+    pollIntervalSec: Math.round(Math.max(4, Math.min(60, Number(input.pollIntervalSec) || 6))),
+    orderExpiryMinutes: Math.round(
+      Math.max(15, Math.min(360, Number(input.orderExpiryMinutes) || 180))
+    ),
+    minDepositAmount,
+    maxDepositAmount,
+    minWithdrawalAmount,
+    maxWithdrawalAmount,
+    withdrawalFeePercent: Number(
+      Math.max(0, Math.min(50, Number(input.withdrawalFeePercent))).toFixed(2)
+    ),
+    depositsEnabled: Boolean(input.depositsEnabled),
+    withdrawalsEnabled: Boolean(input.withdrawalsEnabled),
+    binancePayEnabled: Boolean(input.binancePayEnabled),
+    maintenanceMode: Boolean(input.maintenanceMode),
+    paymentNotice: (input.paymentNotice || '').trim().slice(0, 400),
+    updatedByEmail: actorEmail,
+    updatedAtMs: Date.now(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `${PAYMENT_POLICIES_COLLECTION}/${GLOBAL_PAYMENT_POLICY_ID}`;
+  try {
+    await setDoc(doc(db, PAYMENT_POLICIES_COLLECTION, GLOBAL_PAYMENT_POLICY_ID), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/* ============================================================================
+   E-PAY (BKASH / NAGAD) REAL-TIME LIVE SUPPORT CHAT
+   ============================================================================ */
+
+export interface SupportChatRecord {
+  chatId: string;
+  ownerUid: string;
+  accountUid: string;
+  userEmail: string;
+  userName: string;
+  channel: 'epay';
+  methodId: string;
+  methodName: string;
+  orderId: string;
+  amount: number;
+  currency: string;
+  status: 'open' | 'closed';
+  lastMessageText: string;
+  lastMessageSenderRole: '' | 'user' | 'admin';
+  lastMessageAtMs: number;
+  unreadByAdmin: number;
+  unreadByUser: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SupportMessageRecord {
+  messageId: string;
+  chatId: string;
+  senderUid: string;
+  senderRole: 'user' | 'admin';
+  senderName: string;
+  senderEmail: string;
+  text: string;
+  orderId: string;
+  methodName: string;
+  amount: number;
+  currency: string;
+  createdAtMs: number;
+  createdAt?: unknown;
+}
+
+const SUPPORT_CHATS_COLLECTION = 'supportChats';
+const SUPPORT_MESSAGES_SUBCOLLECTION = 'messages';
+
+function sanitizeIdForSupport(raw: string | undefined, fallback: string, maxLen: number): string {
+  const cleaned = (raw || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, maxLen);
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+function sanitizeCurrencyForSupport(raw: string | undefined): string {
+  const cleaned = (raw || 'USD').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 8);
+  return cleaned.length >= 2 ? cleaned : 'USD';
+}
+
+function parseSupportChatDoc(id: string, data: Record<string, unknown>): SupportChatRecord {
+  return {
+    chatId: typeof data.chatId === 'string' ? data.chatId : id,
+    ownerUid: typeof data.ownerUid === 'string' ? data.ownerUid : id,
+    accountUid: typeof data.accountUid === 'string' ? data.accountUid : '00000000',
+    userEmail: typeof data.userEmail === 'string' ? data.userEmail : '',
+    userName: typeof data.userName === 'string' ? data.userName : 'Trader',
+    channel: 'epay',
+    methodId: typeof data.methodId === 'string' ? data.methodId : 'epay-bkash',
+    methodName: typeof data.methodName === 'string' ? data.methodName : 'Bkash (P2C)',
+    orderId: typeof data.orderId === 'string' ? data.orderId : '',
+    amount: Number.isFinite(Number(data.amount)) ? Number(data.amount) : 0,
+    currency: typeof data.currency === 'string' ? data.currency : 'USD',
+    status: data.status === 'closed' ? 'closed' : 'open',
+    lastMessageText: typeof data.lastMessageText === 'string' ? data.lastMessageText : '',
+    lastMessageSenderRole:
+      data.lastMessageSenderRole === 'user' || data.lastMessageSenderRole === 'admin'
+        ? data.lastMessageSenderRole
+        : '',
+    lastMessageAtMs: Number.isFinite(Number(data.lastMessageAtMs))
+      ? Number(data.lastMessageAtMs)
+      : 0,
+    unreadByAdmin: Number.isFinite(Number(data.unreadByAdmin))
+      ? Math.max(0, Math.round(Number(data.unreadByAdmin)))
+      : 0,
+    unreadByUser: Number.isFinite(Number(data.unreadByUser))
+      ? Math.max(0, Math.round(Number(data.unreadByUser)))
+      : 0,
+  };
+}
+
+function parseSupportMessageDoc(id: string, data: Record<string, unknown>): SupportMessageRecord {
+  return {
+    messageId: typeof data.messageId === 'string' ? data.messageId : id,
+    chatId: typeof data.chatId === 'string' ? data.chatId : '',
+    senderUid: typeof data.senderUid === 'string' ? data.senderUid : '',
+    senderRole: data.senderRole === 'admin' ? 'admin' : 'user',
+    senderName: typeof data.senderName === 'string' ? data.senderName : 'Trader',
+    senderEmail: typeof data.senderEmail === 'string' ? data.senderEmail : '',
+    text: typeof data.text === 'string' ? data.text : '',
+    orderId: typeof data.orderId === 'string' ? data.orderId : '',
+    methodName: typeof data.methodName === 'string' ? data.methodName : '',
+    amount: Number.isFinite(Number(data.amount)) ? Number(data.amount) : 0,
+    currency: typeof data.currency === 'string' ? data.currency : '',
+    createdAtMs: Number.isFinite(Number(data.createdAtMs)) ? Number(data.createdAtMs) : 0,
+  };
+}
+
+export function subscribeMySupportChat(
+  ownerUid: string,
+  onData: (chat: SupportChatRecord | null) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const safeUid = sanitizeIdForSupport(ownerUid, '', 128);
+  if (!safeUid) {
+    onData(null);
+    return () => {};
+  }
+  const ref = doc(db, SUPPORT_CHATS_COLLECTION, safeUid);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(parseSupportChatDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      console.error('subscribeMySupportChat error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeAllSupportChats(
+  onData: (chats: SupportChatRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(
+    collection(db, SUPPORT_CHATS_COLLECTION),
+    orderBy('lastMessageAtMs', 'desc'),
+    limit(150)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: SupportChatRecord[] = [];
+      snap.forEach((docSnap) => {
+        list.push(parseSupportChatDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
+      });
+      onData(list);
+    },
+    (err) => {
+      console.error('subscribeAllSupportChats error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeSupportMessages(
+  chatId: string,
+  onData: (messages: SupportMessageRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const safeChatId = sanitizeIdForSupport(chatId, '', 128);
+  if (!safeChatId) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, SUPPORT_CHATS_COLLECTION, safeChatId, SUPPORT_MESSAGES_SUBCOLLECTION),
+    orderBy('createdAtMs', 'asc'),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: SupportMessageRecord[] = [];
+      snap.forEach((docSnap) => {
+        list.push(parseSupportMessageDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
+      });
+      onData(list);
+    },
+    (err) => {
+      console.error('subscribeSupportMessages error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export async function sendUserSupportMessage(params: {
+  text: string;
+  accountUid?: string;
+  userName?: string;
+  methodId: string;
+  methodName: string;
+  orderId?: string;
+  amount?: number;
+  currency?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+
+  const trimmedText = params.text.trim().slice(0, 2000);
+  if (!trimmedText) return;
+
+  const ownerUid = sanitizeIdForSupport(user.uid, '', 128);
+  if (!ownerUid) throw new Error('AUTH_REQUIRED');
+  const actorEmail = normalizeEmailId(user.email || '');
+  if (!actorEmail || actorEmail.length < 3) throw new Error('AUTH_REQUIRED');
+
+  const nowMs = Date.now();
+  const safeAccountUid = sanitizeIdForSupport(params.accountUid, '00000000', 32);
+  const safeMethodId = sanitizeIdForSupport(params.methodId, 'epay-bkash', 64);
+  const safeMethodName = (params.methodName || 'Bkash (P2C)').trim().slice(0, 48);
+  const safeOrderId = (params.orderId || '').trim().slice(0, 32);
+  const safeAmount = Math.max(0, Math.min(1000000, Number(params.amount) || 0));
+  const safeCurrency = sanitizeCurrencyForSupport(params.currency);
+  const safeUserName = (
+    params.userName ||
+    user.displayName ||
+    actorEmail.split('@')[0] ||
+    'Trader'
+  )
+    .trim()
+    .slice(0, 80);
+  const messageId = `msg_${nowMs}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const chatRef = doc(db, SUPPORT_CHATS_COLLECTION, ownerUid);
+  const msgRef = doc(
+    db,
+    SUPPORT_CHATS_COLLECTION,
+    ownerUid,
+    SUPPORT_MESSAGES_SUBCOLLECTION,
+    messageId
+  );
+
+  try {
+    const existingSnap = await getDoc(chatRef);
+    const batch = writeBatch(db);
+
+    if (!existingSnap.exists()) {
+      batch.set(chatRef, {
+        chatId: ownerUid,
+        ownerUid,
+        accountUid: safeAccountUid,
+        userEmail: actorEmail.slice(0, 160),
+        userName: safeUserName,
+        channel: 'epay',
+        methodId: safeMethodId,
+        methodName: safeMethodName,
+        orderId: safeOrderId,
+        amount: safeAmount,
+        currency: safeCurrency,
+        status: 'open',
+        lastMessageText: trimmedText.slice(0, 500),
+        lastMessageSenderRole: 'user',
+        lastMessageAtMs: nowMs,
+        unreadByAdmin: 1,
+        unreadByUser: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existingData = existingSnap.data() as Record<string, unknown>;
+      const prevUnread = Number.isFinite(Number(existingData.unreadByAdmin))
+        ? Math.max(0, Math.round(Number(existingData.unreadByAdmin)))
+        : 0;
+      batch.update(chatRef, {
+        accountUid: safeAccountUid,
+        userEmail: actorEmail.slice(0, 160),
+        userName: safeUserName,
+        methodId: safeMethodId,
+        methodName: safeMethodName,
+        orderId: safeOrderId,
+        amount: safeAmount,
+        currency: safeCurrency,
+        status: 'open',
+        lastMessageText: trimmedText.slice(0, 500),
+        lastMessageSenderRole: 'user',
+        lastMessageAtMs: nowMs,
+        unreadByAdmin: Math.min(999, prevUnread + 1),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(msgRef, {
+      messageId,
+      chatId: ownerUid,
+      senderUid: ownerUid,
+      senderRole: 'user',
+      senderName: safeUserName,
+      senderEmail: actorEmail.slice(0, 160),
+      text: trimmedText,
+      orderId: safeOrderId,
+      methodName: safeMethodName,
+      amount: safeAmount,
+      currency: safeCurrency,
+      createdAtMs: nowMs,
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${SUPPORT_CHATS_COLLECTION}/${ownerUid}`);
+  }
+}
+
+export async function sendAdminSupportReply(params: {
+  chatId: string;
+  text: string;
+  orderId?: string;
+  methodName?: string;
+  amount?: number;
+  currency?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+
+  const safeChatId = sanitizeIdForSupport(params.chatId, '', 128);
+  const trimmedText = params.text.trim().slice(0, 2000);
+  if (!safeChatId || !trimmedText) return;
+
+  const actorEmail = normalizeEmailId(user.email || '');
+  if (!actorEmail || actorEmail.length < 3) throw new Error('AUTH_REQUIRED');
+
+  const nowMs = Date.now();
+  const messageId = `adm_${nowMs}_${Math.random().toString(36).slice(2, 8)}`;
+  const chatRef = doc(db, SUPPORT_CHATS_COLLECTION, safeChatId);
+  const msgRef = doc(
+    db,
+    SUPPORT_CHATS_COLLECTION,
+    safeChatId,
+    SUPPORT_MESSAGES_SUBCOLLECTION,
+    messageId
+  );
+
+  try {
+    const existingSnap = await getDoc(chatRef);
+    if (!existingSnap.exists()) throw new Error('CHAT_NOT_FOUND');
+    const existingData = existingSnap.data() as Record<string, unknown>;
+    const prevUnreadUser = Number.isFinite(Number(existingData.unreadByUser))
+      ? Math.max(0, Math.round(Number(existingData.unreadByUser)))
+      : 0;
+
+    const batch = writeBatch(db);
+    batch.update(chatRef, {
+      status: 'open',
+      lastMessageText: trimmedText.slice(0, 500),
+      lastMessageSenderRole: 'admin',
+      lastMessageAtMs: nowMs,
+      unreadByAdmin: 0,
+      unreadByUser: Math.min(999, prevUnreadUser + 1),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(msgRef, {
+      messageId,
+      chatId: safeChatId,
+      senderUid: user.uid,
+      senderRole: 'admin',
+      senderName: 'Support Team',
+      senderEmail: actorEmail.slice(0, 160),
+      text: trimmedText,
+      orderId: (params.orderId || '').trim().slice(0, 32),
+      methodName: (params.methodName || '').trim().slice(0, 48),
+      amount: Math.max(0, Math.min(1000000, Number(params.amount) || 0)),
+      currency: (params.currency || '').trim().slice(0, 8),
+      createdAtMs: nowMs,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${SUPPORT_CHATS_COLLECTION}/${safeChatId}`);
+  }
+}
+
+export async function markSupportChatReadByUser(ownerUid: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeUid = sanitizeIdForSupport(ownerUid, '', 128);
+  if (!safeUid || safeUid !== user.uid) return;
+  try {
+    await updateDoc(doc(db, SUPPORT_CHATS_COLLECTION, safeUid), {
+      unreadByUser: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore if thread does not exist yet
+  }
+}
+
+export async function markSupportChatReadByAdmin(chatId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeChatId = sanitizeIdForSupport(chatId, '', 128);
+  if (!safeChatId) return;
+  try {
+    await updateDoc(doc(db, SUPPORT_CHATS_COLLECTION, safeChatId), {
+      unreadByAdmin: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore transient read-ack error
+  }
+}
+
+export async function setSupportChatStatus(
+  chatId: string,
+  status: 'open' | 'closed'
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  const safeChatId = sanitizeIdForSupport(chatId, '', 128);
+  if (!safeChatId) return;
+  const path = `${SUPPORT_CHATS_COLLECTION}/${safeChatId}`;
+  try {
+    await updateDoc(doc(db, SUPPORT_CHATS_COLLECTION, safeChatId), {
+      status,
+      unreadByAdmin: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+

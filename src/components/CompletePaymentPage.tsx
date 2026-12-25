@@ -2,11 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { motion, AnimatePresence } from 'motion/react';
 import {
+  AlertTriangle,
+  ArrowLeft,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
+  Headphones,
   HelpCircle,
   Loader2,
   Moon,
@@ -20,7 +23,17 @@ import {
 } from 'lucide-react';
 import { DepositPaymentMethod } from '../data/depositMethods';
 import { CurrencyCode } from '../types/trading';
-import { getCurrentFirebaseIdToken } from '../firebase';
+import {
+  auth,
+  CloudPaymentPolicy,
+  DEFAULT_BINANCE_QR_RULES,
+  DEFAULT_PAYMENT_POLICY,
+  getCurrentFirebaseIdToken,
+  subscribeAuthUser,
+  subscribeMySupportChat,
+  subscribePaymentPolicy,
+} from '../firebase';
+import { EpaySupportChatModal } from './EpaySupportChatModal';
 
 interface CompletePaymentPageProps {
   method: DepositPaymentMethod;
@@ -32,6 +45,12 @@ interface CompletePaymentPageProps {
   orderId: string;
   createdAtMs?: number;
   excludeTxIds?: string[];
+  userMeta?: {
+    accountUid?: string;
+    userEmail?: string;
+    firstName?: string;
+    lastName?: string;
+  };
   onConfirmDeposit?: (matchedTxId?: string) => void;
   onBack: () => void;
   onCloseAll: () => void;
@@ -94,6 +113,7 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
   orderId,
   createdAtMs,
   excludeTxIds = [],
+  userMeta,
   onConfirmDeposit,
   onBack,
   onCloseAll,
@@ -103,6 +123,12 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
   const [showHowToPay, setShowHowToPay] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [showBrowserModal, setShowBrowserModal] = useState(false);
+  const [showSupportChat, setShowSupportChat] = useState(false);
+  const [supportUnreadCount, setSupportUnreadCount] = useState(0);
+  const [currentAuthUid, setCurrentAuthUid] = useState<string>(auth.currentUser?.uid || '');
+  const [currentAuthVerified, setCurrentAuthVerified] = useState<boolean>(
+    Boolean(auth.currentUser?.emailVerified)
+  );
   const [paymentConfirmed, setPaymentConfirmed] = useState(false);
   const [confirmedAtMs, setConfirmedAtMs] = useState<number>(Date.now());
   const [showMoreDetails, setShowMoreDetails] = useState(false);
@@ -118,6 +144,8 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
     qrUrl: '',
     pollIntervalMs: 6000,
   });
+  const [paymentPolicy, setPaymentPolicy] = useState<CloudPaymentPolicy>(DEFAULT_PAYMENT_POLICY);
+  const policyExpiryAppliedRef = useRef(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<
     'order' | 'amount' | 'payId' | 'tx' | 'summary' | null
@@ -131,6 +159,10 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
   excludeTxIdsRef.current = excludeTxIds;
 
   const isBinancePay = method.name.toLowerCase().includes('binance');
+  const isEpaySupportMethod = useMemo(() => {
+    const key = `${method.id} ${method.name}`.toLowerCase();
+    return key.includes('bkash') || key.includes('nagad');
+  }, [method.id, method.name]);
   const displayUnit = useMemo(() => {
     if (isBinancePay || method.category === 'crypto' || accountCurrency === 'USD') {
       return 'USDT';
@@ -151,8 +183,34 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
     [totalReceive, displayUnit]
   );
 
+  // Track auth state and unread replies from Support Team on bKash/Nagad page
+  useEffect(() => {
+    if (!isEpaySupportMethod) return;
+    const unsub = subscribeAuthUser((u) => {
+      setCurrentAuthUid(u?.uid || '');
+      setCurrentAuthVerified(Boolean(u?.emailVerified));
+    });
+    return () => unsub();
+  }, [isEpaySupportMethod]);
+
+  useEffect(() => {
+    if (!isEpaySupportMethod || !currentAuthVerified || !currentAuthUid) {
+      setSupportUnreadCount(0);
+      return;
+    }
+    const unsub = subscribeMySupportChat(
+      currentAuthUid,
+      (chat) => {
+        setSupportUnreadCount(chat?.unreadByUser || 0);
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [isEpaySupportMethod, currentAuthVerified, currentAuthUid]);
+
   // Fetch non-secret Binance public display config (Pay ID, QR image URL, configured flag)
   useEffect(() => {
+    if (isEpaySupportMethod) return;
     let active = true;
     fetch('/api/binance/config', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
@@ -181,7 +239,56 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
     return () => {
       active = false;
     };
+  }, [isEpaySupportMethod]);
+
+  // Subscribe to live global Payment Policy (Pay ID, 10+ amount-specific QR rules, polling, expiry, notice)
+  useEffect(() => {
+    const unsub = subscribePaymentPolicy(
+      (nextPolicy) => {
+        setPaymentPolicy(nextPolicy);
+        if (!policyExpiryAppliedRef.current && nextPolicy.updatedAtMs > 0) {
+          policyExpiryAppliedRef.current = true;
+          const elapsedSec = Math.max(
+            0,
+            Math.floor((Date.now() - orderCreatedAtRef.current) / 1000)
+          );
+          const totalSec = Math.max(15, nextPolicy.orderExpiryMinutes) * 60;
+          setSecondsLeft(Math.max(0, totalSec - elapsedSec));
+        }
+      },
+      () => {
+        // Fallback smoothly to server defaults
+      }
+    );
+    return () => unsub();
   }, []);
+
+  const effectivePayId = useMemo(
+    () => (paymentPolicy.binancePayId || binanceCfg.payId || '').trim(),
+    [paymentPolicy.binancePayId, binanceCfg.payId]
+  );
+
+  const effectiveQrUrl = useMemo(() => {
+    const cloudMatch = paymentPolicy.qrRules.find((r) => Math.abs(r.amount - amount) < 0.005);
+    if (cloudMatch) {
+      if (cloudMatch.enabled && cloudMatch.qrUrl) return cloudMatch.qrUrl;
+    } else {
+      const builtinMatch = DEFAULT_BINANCE_QR_RULES.find(
+        (r) => r.enabled && Math.abs(r.amount - amount) < 0.005 && r.qrUrl
+      );
+      if (builtinMatch) return builtinMatch.qrUrl;
+    }
+    if (paymentPolicy.binanceDefaultQrUrl) return paymentPolicy.binanceDefaultQrUrl;
+    return binanceCfg.qrUrl || '';
+  }, [paymentPolicy.qrRules, paymentPolicy.binanceDefaultQrUrl, binanceCfg.qrUrl, amount]);
+
+  const effectivePollIntervalMs = useMemo(
+    () =>
+      Math.max(4000, (paymentPolicy.pollIntervalSec || 6) * 1000) ||
+      binanceCfg.pollIntervalMs ||
+      6000,
+    [paymentPolicy.pollIntervalSec, binanceCfg.pollIntervalMs]
+  );
 
   const runVerifyCheck = React.useCallback(async (isManual = false) => {
     if (confirmedRef.current || checkingRef.current || !isBinancePay) return;
@@ -262,22 +369,46 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
   }, [amount, binanceCfg.configured, displayUnit, isBinancePay, onConfirmDeposit, orderId]);
 
   const isExpired = secondsLeft <= 0;
+  const isPolicyBlocked =
+    paymentPolicy.maintenanceMode ||
+    !paymentPolicy.depositsEnabled ||
+    (isBinancePay && !paymentPolicy.binancePayEnabled) ||
+    amount < paymentPolicy.minDepositAmount ||
+    amount > paymentPolicy.maxDepositAmount;
 
-  // Automatic background polling when server Binance API keys are configured
+  // Automatic background polling when server Binance API keys are configured and auto-verify is enabled in Payment Policy
   useEffect(() => {
-    if (!isBinancePay || !binanceCfg.configured || paymentConfirmed || isExpired) return;
+    if (
+      !isBinancePay ||
+      !binanceCfg.configured ||
+      !paymentPolicy.autoVerifyEnabled ||
+      isPolicyBlocked ||
+      paymentConfirmed ||
+      isExpired
+    ) {
+      return;
+    }
     setVerifyState('pending');
     const initial = window.setTimeout(() => {
       void runVerifyCheck(false);
     }, 2500);
     const interval = window.setInterval(() => {
       void runVerifyCheck(false);
-    }, binanceCfg.pollIntervalMs);
+    }, effectivePollIntervalMs);
     return () => {
       window.clearTimeout(initial);
       window.clearInterval(interval);
     };
-  }, [binanceCfg.configured, binanceCfg.pollIntervalMs, isBinancePay, isExpired, paymentConfirmed, runVerifyCheck]);
+  }, [
+    binanceCfg.configured,
+    effectivePollIntervalMs,
+    isBinancePay,
+    isExpired,
+    isPolicyBlocked,
+    paymentConfirmed,
+    paymentPolicy.autoVerifyEnabled,
+    runVerifyCheck,
+  ]);
 
   // Live 3-hour payment countdown
   useEffect(() => {
@@ -287,8 +418,12 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
     return () => window.clearInterval(interval);
   }, []);
 
-  // Generate crisp QR code matching the order details
+  // Generate crisp QR code matching the order details (disabled for bKash/Nagad support-only methods)
   useEffect(() => {
+    if (isEpaySupportMethod) {
+      setQrDataUrl(null);
+      return;
+    }
     let active = true;
     const payload = isBinancePay
       ? `https://app.binance.com/en/pay?merchant=Quotex&orderId=${orderId}&amount=${formatCleanAmount(amount)}&currency=${displayUnit}`
@@ -313,12 +448,13 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
     return () => {
       active = false;
     };
-  }, [amount, displayUnit, isBinancePay, method.name, orderId]);
+  }, [amount, displayUnit, isBinancePay, isEpaySupportMethod, method.name, orderId]);
 
   // Escape key handling
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (showSupportChat) return; // Handled by support modal itself
         e.stopPropagation();
         if (showPrivacyModal) {
           setShowPrivacyModal(false);
@@ -335,7 +471,7 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onBack, onCloseAll, paymentConfirmed, showBrowserModal, showHowToPay, showPrivacyModal]);
+  }, [onBack, onCloseAll, paymentConfirmed, showBrowserModal, showHowToPay, showPrivacyModal, showSupportChat]);
 
   // Close "How to pay" popover when clicking outside
   useEffect(() => {
@@ -662,6 +798,156 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
             </button>
           </motion.section>
         </main>
+      ) : isEpaySupportMethod ? (
+      <>
+      {/* bKash / Nagad: Temporarily Unavailable — No QR / No Number — Live Support Flow */}
+      <main className="w-full max-w-[446px] mx-auto px-4 my-auto py-4 sm:py-6 flex flex-col gap-[13px]">
+        <motion.section
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: 'easeOut' }}
+          className="rounded-[12px] px-6 py-7 flex flex-col items-center text-center shadow-[0_6px_22px_rgba(0,0,0,0.16)]"
+          style={{
+            backgroundColor: palette.cardBg,
+            border: `1px solid ${palette.cardBorder}`,
+          }}
+        >
+          <div className="relative mb-4">
+            <div className="w-[68px] h-[68px] rounded-[14px] bg-white p-2 flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.22)]">
+              <img
+                src={method.icon}
+                alt={method.name}
+                draggable={false}
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <div
+              className="w-[26px] h-[26px] rounded-full bg-[#F59E0B] flex items-center justify-center absolute -bottom-1.5 -right-1.5 shadow-md"
+              style={{ border: `2px solid ${palette.cardBg}` }}
+            >
+              <AlertTriangle className="w-[13px] h-[13px] text-[#141720] stroke-[2.5]" />
+            </div>
+          </div>
+
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-[0.04em] bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/35 mb-3">
+            Temporarily Unavailable
+          </span>
+
+          <h1
+            className="text-[20px] sm:text-[21px] font-bold tracking-[-0.015em] leading-[1.25]"
+            style={{ color: palette.titleText }}
+          >
+            {method.name} is temporarily unavailable
+          </h1>
+
+          <p
+            className="mt-2.5 text-[13px] leading-[1.58] max-w-[350px]"
+            style={{ color: palette.mutedText }}
+          >
+            Automated {method.name} payment is currently unavailable. Please contact our live
+            support team — we will guide you step by step so you can complete your deposit easily.
+          </p>
+
+          <button
+            type="button"
+            onClick={() => setShowSupportChat(true)}
+            className="mt-6 w-full h-[48px] rounded-full bg-[#0088FF] hover:bg-[#1996FF] active:scale-[0.99] text-white font-bold text-[14.5px] flex items-center justify-center gap-2 transition-all cursor-pointer shadow-[0_10px_28px_rgba(0,136,255,0.28)] relative"
+          >
+            <Headphones className="w-[18px] h-[18px]" />
+            <span>Contact Support</span>
+            {supportUnreadCount > 0 && (
+              <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[#F5A623] text-[#111520] text-[11px] font-extrabold flex items-center justify-center tabular-nums">
+                {supportUnreadCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onBack}
+            className="mt-2.5 w-full h-[40px] rounded-full font-semibold text-[13px] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            style={{
+              backgroundColor: isLightTheme ? '#E2E8F0' : '#263042',
+              color: palette.bodyText,
+            }}
+          >
+            <ArrowLeft className="w-[14px] h-[14px]" />
+            <span>Choose another payment method</span>
+          </button>
+        </motion.section>
+
+        {/* Order Details Summary Card (No QR / No Number shown) */}
+        <section
+          className="rounded-[10px] px-5 py-4 flex flex-col gap-2.5 text-[14px] shadow-[0_6px_22px_rgba(0,0,0,0.16)]"
+          style={{
+            backgroundColor: palette.cardBg,
+            border: `1px solid ${palette.cardBorder}`,
+          }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span style={{ color: palette.mutedText }}>Payment method</span>
+            <span className="font-semibold" style={{ color: palette.bodyText }}>
+              {method.name}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <span style={{ color: palette.mutedText }}>Deposit amount</span>
+            <span className="font-semibold tabular-nums" style={{ color: palette.bodyText }}>
+              {formattedAmount}
+            </span>
+          </div>
+
+          {bonusAmount > 0 && (
+            <>
+              <div className="flex items-center justify-between gap-3">
+                <span style={{ color: palette.mutedText }}>
+                  Promo bonus{promoCode ? ` (${promoCode})` : ''}
+                </span>
+                <span className="font-semibold tabular-nums text-[#26D07C]">
+                  +{formattedBonus}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span style={{ color: palette.mutedText }}>You will receive</span>
+                <span className="font-bold tabular-nums" style={{ color: palette.bodyText }}>
+                  {formattedTotalReceive}
+                </span>
+              </div>
+            </>
+          )}
+
+          <div className="flex items-center justify-between gap-3">
+            <span style={{ color: palette.mutedText }}>Order ID</span>
+            <button
+              type="button"
+              onClick={() => copyText(orderId, 'order')}
+              title="Copy Order ID"
+              className="font-semibold tabular-nums cursor-pointer inline-flex items-center gap-1.5 hover:opacity-80 transition-opacity"
+              style={{ color: palette.bodyText }}
+            >
+              <span>{orderId}</span>
+              {copiedField === 'order' ? (
+                <Check className="w-3.5 h-3.5 text-[#10B981]" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 opacity-60" />
+              )}
+            </button>
+          </div>
+        </section>
+      </main>
+
+      <footer className="w-full py-5 text-center shrink-0">
+        <button
+          type="button"
+          onClick={() => setShowPrivacyModal(true)}
+          className="text-[13px] underline underline-offset-4 cursor-pointer transition-opacity hover:opacity-100 opacity-85"
+          style={{ color: palette.mutedText }}
+        >
+          Privacy Policy
+        </button>
+      </footer>
+      </>
       ) : (
       <>
       {/* Main Centered Checkout Column */}
@@ -691,6 +977,37 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
           </p>
         </section>
 
+        {(paymentPolicy.maintenanceMode || paymentPolicy.paymentNotice) && (
+          <section
+            className="rounded-[10px] px-4 py-3 text-[12.5px] font-semibold leading-relaxed"
+            style={{
+              backgroundColor: paymentPolicy.maintenanceMode
+                ? isLightTheme
+                  ? '#FEF2F2'
+                  : '#2E1E24'
+                : isLightTheme
+                ? '#FFFBEB'
+                : '#2E261E',
+              border: `1px solid ${paymentPolicy.maintenanceMode ? '#7F1D1D' : '#785620'}`,
+              color: paymentPolicy.maintenanceMode
+                ? isLightTheme
+                  ? '#991B1B'
+                  : '#FCA5A5'
+                : isLightTheme
+                ? '#92400E'
+                : '#FDE68A',
+            }}
+          >
+            {paymentPolicy.maintenanceMode && (
+              <div className="font-extrabold mb-0.5">Payment Maintenance Notice</div>
+            )}
+            <div>
+              {paymentPolicy.paymentNotice ||
+                'Payments are temporarily under maintenance. Please wait before completing your transfer.'}
+            </div>
+          </section>
+        )}
+
         {/* Card 2: QR Code + "How to pay with Binance ?" */}
         <section
           className="rounded-[10px] px-6 py-7 flex flex-col items-center relative z-20 shadow-[0_6px_22px_rgba(0,0,0,0.16)]"
@@ -699,13 +1016,13 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
             border: `1px solid ${palette.cardBorder}`,
           }}
         >
-          <div className="w-[162px] h-[162px] sm:w-[170px] sm:h-[170px] bg-white rounded-[12px] p-[10px] flex items-center justify-center relative shadow-[0_8px_24px_rgba(0,0,0,0.22)]">
-            {isBinancePay && binanceCfg.qrUrl ? (
+          <div className="w-[172px] h-[172px] sm:w-[180px] sm:h-[180px] bg-white rounded-[12px] p-[6px] flex items-center justify-center relative shadow-[0_8px_24px_rgba(0,0,0,0.22)]">
+            {isBinancePay && effectiveQrUrl ? (
               <img
-                src={binanceCfg.qrUrl}
-                alt={`Binance Pay QR code`}
+                src={effectiveQrUrl}
+                alt={`Binance Pay ${formatCleanAmount(amount)} ${displayUnit} QR code`}
                 draggable={false}
-                className="w-full h-full object-contain rounded-[4px]"
+                className="w-full h-full object-contain rounded-[6px]"
               />
             ) : (
               <>
@@ -928,17 +1245,17 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
             </span>
           </div>
 
-          {isBinancePay && binanceCfg.payId && (
+          {isBinancePay && effectivePayId && (
             <div className="flex items-center justify-between gap-3">
               <span style={{ color: palette.mutedText }}>Binance Pay ID</span>
               <button
                 type="button"
-                onClick={() => copyText(binanceCfg.payId, 'payId')}
+                onClick={() => copyText(effectivePayId, 'payId')}
                 title="Copy Binance Pay ID"
                 className="font-semibold tabular-nums cursor-pointer inline-flex items-center gap-1.5 hover:opacity-80 transition-opacity"
                 style={{ color: palette.bodyText }}
               >
-                <span>{binanceCfg.payId}</span>
+                <span>{effectivePayId}</span>
                 {copiedField === 'payId' ? (
                   <Check className="w-3.5 h-3.5 text-[#10B981]" />
                 ) : (
@@ -1447,6 +1764,24 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Live E-Pay Support Chat Modal (bKash / Nagad) */}
+      {isEpaySupportMethod && (
+        <EpaySupportChatModal
+          open={showSupportChat}
+          methodId={method.id}
+          methodName={method.name}
+          methodIcon={method.icon}
+          orderId={orderId}
+          amount={amount}
+          currency={displayUnit}
+          accountUid={userMeta?.accountUid}
+          userEmail={userMeta?.userEmail}
+          userName={[userMeta?.firstName, userMeta?.lastName].filter(Boolean).join(' ') || undefined}
+          isLightTheme={isLightTheme}
+          onClose={() => setShowSupportChat(false)}
+        />
+      )}
     </motion.div>
   );
 };

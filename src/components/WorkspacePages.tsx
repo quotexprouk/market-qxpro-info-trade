@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Camera,
@@ -34,6 +34,32 @@ import {
   isServerVerifiedIdentity,
 } from './VerifiedShieldBadge';
 import type { CloudIdentityVerification } from '../firebase';
+import { FloatingOverlayPortal, FloatingOverlaySelect } from './FloatingOverlayDropdown';
+
+const COUNTRY_OPTIONS = [
+  { value: '', label: 'Select country' },
+  { value: 'Bangladesh', label: 'Bangladesh' },
+  { value: 'United States', label: 'United States' },
+  { value: 'United Kingdom', label: 'United Kingdom' },
+  { value: 'India', label: 'India' },
+  { value: 'Brazil', label: 'Brazil' },
+  { value: 'Malaysia', label: 'Malaysia' },
+  { value: 'Indonesia', label: 'Indonesia' },
+  { value: 'United Arab Emirates', label: 'United Arab Emirates' },
+];
+
+const ACCOUNT_LANGUAGE_OPTIONS = [
+  { value: 'English', label: 'English' },
+  { value: 'Bengali', label: 'বাংলা (Bengali)' },
+  { value: 'Hindi', label: 'हिन्दी (Hindi)' },
+  { value: 'Spanish', label: 'Español' },
+  { value: 'Portuguese', label: 'Português' },
+];
+
+const ACCOUNT_TIMEZONE_SELECT_OPTIONS = TIMEZONE_OPTIONS.map((tz) => ({
+  value: tz.offsetMin,
+  label: tz.label,
+}));
 
 export type WorkspaceSubTab =
   | 'withdrawal'
@@ -74,20 +100,10 @@ export const SubNavHeader: React.FC<SubNavHeaderProps> = ({
   ];
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const mobileDropdownRef = useRef<HTMLDivElement>(null);
+  const mobileTriggerRef = useRef<HTMLButtonElement>(null);
+  const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
   const activeTabObj = tabs.find((t) => t.id === activeTab) ?? tabs[0];
   const otherTabs = tabs.filter((t) => t.id !== activeTab);
-
-  useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (mobileDropdownRef.current && !mobileDropdownRef.current.contains(e.target as Node)) {
-        setMobileMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [mobileMenuOpen]);
 
   const curCfg = getCurrencyConfig(accountCurrency);
   const formattedBal = `${liveBalance.toLocaleString('en-US', {
@@ -97,39 +113,56 @@ export const SubNavHeader: React.FC<SubNavHeaderProps> = ({
 
   return (
     <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-4 md:border-b md:border-[#2A3042]">
-      {/* Mobile Collapsible Single-Button Dropdown (< md) matching IMG_0321 & IMG_0322 */}
-      <div className="relative md:hidden w-full" ref={mobileDropdownRef}>
+      {/* Mobile Floating Overlay Section Dropdown (< md) — never pushes Personal data down */}
+      <div className="relative md:hidden w-full">
         <button
+          ref={mobileTriggerRef}
           type="button"
-          onClick={() => setMobileMenuOpen((v) => !v)}
+          onClick={() => {
+            if (document.activeElement instanceof HTMLElement && document.activeElement !== mobileTriggerRef.current) {
+              document.activeElement.blur();
+            }
+            setMobileMenuOpen((v) => !v);
+          }}
+          aria-haspopup="menu"
           aria-expanded={mobileMenuOpen}
-          className="w-full h-[50px] px-4 rounded-[6px] bg-[#464D62] hover:bg-[#4F576E] text-white text-[15.5px] font-bold flex items-center justify-between transition-colors cursor-pointer"
+          className="w-full h-[50px] px-4 rounded-[6px] bg-[#464D62] hover:bg-[#4F576E] active:bg-[#545D76] text-white text-[15.5px] font-bold flex items-center justify-between transition-colors cursor-pointer"
         >
           <span>{activeTabObj.label}</span>
-          {mobileMenuOpen ? (
-            <ChevronUp className="w-[18px] h-[18px] text-[#DCE2F0] stroke-[2.4] shrink-0" />
-          ) : (
-            <ChevronDown className="w-[18px] h-[18px] text-[#DCE2F0] stroke-[2.4] shrink-0" />
-          )}
+          <ChevronDown
+            className={`w-[18px] h-[18px] text-[#DCE2F0] stroke-[2.4] shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              mobileMenuOpen ? 'rotate-180' : ''
+            }`}
+          />
         </button>
 
-        {mobileMenuOpen && (
-          <div className="mt-2 w-full rounded-[6px] bg-[#2B3040] border border-[#363D52] overflow-hidden divide-y divide-[#363D52] shadow-[0_12px_28px_rgba(0,0,0,0.4)]">
-            {otherTabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onSelectTab(t.id);
-                }}
-                className="w-full h-[46px] px-4 text-left text-[15px] font-bold text-white hover:bg-[#353B4F] active:bg-[#3C4359] flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <span>{t.label}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        <FloatingOverlayPortal
+          open={mobileMenuOpen}
+          triggerRef={mobileTriggerRef}
+          onRequestClose={closeMobileMenu}
+          maxHeight={340}
+          className="bg-[#2B3040] border-[#363D52] shadow-[0_16px_40px_rgba(0,0,0,0.62)]"
+        >
+          {({ close }) => (
+            <div role="menu" className="fp-dd-scroll overflow-y-auto dark-scroll divide-y divide-[#363D52]">
+              {otherTabs.map((t, idx) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="menuitem"
+                  style={{ animationDelay: `${idx * 18}ms` }}
+                  onClick={() => {
+                    close();
+                    onSelectTab(t.id);
+                  }}
+                  className="fp-dd-option w-full h-[46px] px-4 text-left text-[15px] font-bold text-white hover:bg-[#353B4F] active:bg-[#3C4359] flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span>{t.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </FloatingOverlayPortal>
       </div>
 
       {/* Desktop/Tablet Horizontal Pill Nav (>= md) */}
@@ -838,27 +871,15 @@ export const AccountPage: React.FC<AccountPageProps> = ({
               </div>
 
               {/* Country */}
-              <div className="relative pt-2 md:pt-1.5">
-                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
-                  Country
-                </span>
-                <select
-                  value={draft.country}
-                  onChange={(e) => setDraft({ ...draft, country: e.target.value })}
-                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#212634] text-[15px] md:text-[13px] text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
-                >
-                  <option value="">Select country</option>
-                  <option value="Bangladesh">Bangladesh</option>
-                  <option value="United States">United States</option>
-                  <option value="United Kingdom">United Kingdom</option>
-                  <option value="India">India</option>
-                  <option value="Brazil">Brazil</option>
-                  <option value="Malaysia">Malaysia</option>
-                  <option value="Indonesia">Indonesia</option>
-                  <option value="United Arab Emirates">United Arab Emirates</option>
-                </select>
-                <ChevronDown className="w-4 h-4 text-[#9BA3BC] absolute right-3.5 top-1/2 translate-y-[-25%] pointer-events-none" />
-              </div>
+              <FloatingOverlaySelect
+                label="Country"
+                value={draft.country}
+                options={COUNTRY_OPTIONS}
+                placeholder="Select country"
+                triggerClassName="h-[52px] md:h-[40px] px-4 md:px-3 pr-10 rounded-[6px] md:rounded-[5px] text-[15px] md:text-[13px] font-normal"
+                onChange={(nextCountry) => setDraft({ ...draft, country: nextCountry })}
+                maxHeight={260}
+              />
 
               {/* Address */}
               <div className="relative pt-2 md:pt-1.5">
@@ -1223,55 +1244,36 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             </div>
           </div>
 
-          {/* Column 4: Language, Timezone & Delete My account matching IMG_0323 */}
+          {/* Column 4: Language, Timezone & Delete My account */}
           <div className="flex flex-col gap-5 md:gap-4 pt-1">
-            <div className="relative pt-2 md:pt-1.5">
-              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
-                Language
-              </span>
-              <Globe className="w-[18px] h-[18px] md:w-4 md:h-4 text-[#9BA3BC] absolute left-3.5 md:left-3 top-1/2 translate-y-[-25%] pointer-events-none z-10" />
-              <select
-                value={draft.language}
-                onChange={(e) => {
-                  const next = { ...draft, language: e.target.value };
-                  setDraft(next);
-                  onSaveProfile(next);
-                }}
-                className="w-full h-[52px] md:h-[42px] pl-10 md:pl-9 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#212634] text-[15px] md:text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
-              >
-                <option value="English">English</option>
-                <option value="Bengali">বাংলা (Bengali)</option>
-                <option value="Hindi">हिन्दी (Hindi)</option>
-                <option value="Spanish">Español</option>
-                <option value="Portuguese">Português</option>
-              </select>
-              <ChevronDown className="w-4 h-4 text-[#9BA3BC] absolute right-3.5 top-1/2 translate-y-[-25%] pointer-events-none" />
-            </div>
+            <FloatingOverlaySelect
+              label="Language"
+              value={draft.language}
+              options={ACCOUNT_LANGUAGE_OPTIONS}
+              leadingIcon={<Globe className="w-[18px] h-[18px] md:w-4 md:h-4 text-[#9BA3BC]" />}
+              triggerClassName="h-[52px] md:h-[42px] pl-10 md:pl-9 pr-10 rounded-[6px] md:rounded-[5px] text-[15px] md:text-[13px] font-semibold"
+              onChange={(nextLang) => {
+                const next = { ...draft, language: nextLang };
+                setDraft(next);
+                onSaveProfile(next);
+              }}
+              maxHeight={260}
+            />
 
-            <div className="relative pt-2 md:pt-1.5">
-              <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
-                Timezone
-              </span>
-              <select
-                value={settings.timezoneOffsetMin}
-                onChange={(e) => {
-                  const nextOffset = Number(e.target.value);
-                  const found = TIMEZONE_OPTIONS.find((tz) => tz.offsetMin === nextOffset);
-                  updateSettings({ timezoneOffsetMin: nextOffset });
-                  const next = { ...draft, timezone: found?.label ?? '(UTC+06:00) Dhaka / Almaty' };
-                  setDraft(next);
-                  onSaveProfile(next);
-                }}
-                className="w-full h-[52px] md:h-[42px] px-4 md:px-3 pr-10 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-[#212634] text-[15px] md:text-[13px] font-semibold text-white focus:outline-none focus:border-[#0095FF] appearance-none cursor-pointer"
-              >
-                {TIMEZONE_OPTIONS.map((tz) => (
-                  <option key={tz.offsetMin} value={tz.offsetMin}>
-                    {tz.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-[#9BA3BC] absolute right-3.5 top-1/2 translate-y-[-25%] pointer-events-none" />
-            </div>
+            <FloatingOverlaySelect
+              label="Timezone"
+              value={settings.timezoneOffsetMin}
+              options={ACCOUNT_TIMEZONE_SELECT_OPTIONS}
+              triggerClassName="h-[52px] md:h-[42px] px-4 md:px-3 pr-10 rounded-[6px] md:rounded-[5px] text-[15px] md:text-[13px] font-semibold"
+              onChange={(nextOffset) => {
+                const found = TIMEZONE_OPTIONS.find((tz) => tz.offsetMin === nextOffset);
+                updateSettings({ timezoneOffsetMin: nextOffset });
+                const next = { ...draft, timezone: found?.label ?? '(UTC+06:00) Dhaka / Almaty' };
+                setDraft(next);
+                onSaveProfile(next);
+              }}
+              maxHeight={264}
+            />
 
             <div className="mt-1 py-5 md:py-0 border-t border-b border-dashed border-[#343B52] md:border-none">
               <button

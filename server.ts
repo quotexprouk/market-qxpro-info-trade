@@ -12,15 +12,164 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Read Firebase projectId for ID token verification (zero IAM needed)
+// Read Firebase config for ID token verification & public Payment Policy reads (zero IAM needed)
 let firebaseProjectId = '';
+let firebaseDatabaseId = '';
+let firebaseApiKey = '';
 try {
   const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
   const raw = fs.readFileSync(cfgPath, 'utf8');
-  const parsed = JSON.parse(raw) as { projectId?: string };
+  const parsed = JSON.parse(raw) as {
+    projectId?: string;
+    firestoreDatabaseId?: string;
+    apiKey?: string;
+  };
   firebaseProjectId = typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '';
+  firebaseDatabaseId =
+    typeof parsed.firestoreDatabaseId === 'string' ? parsed.firestoreDatabaseId.trim() : '';
+  firebaseApiKey = typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
 } catch {
   firebaseProjectId = '';
+  firebaseDatabaseId = '';
+  firebaseApiKey = '';
+}
+
+interface LivePaymentPolicy {
+  binancePayId: string;
+  autoVerifyEnabled: boolean;
+  pollIntervalSec: number;
+  orderExpiryMinutes: number;
+  minDepositAmount: number;
+  maxDepositAmount: number;
+  minWithdrawalAmount: number;
+  maxWithdrawalAmount: number;
+  withdrawalFeePercent: number;
+  depositsEnabled: boolean;
+  withdrawalsEnabled: boolean;
+  binancePayEnabled: boolean;
+  maintenanceMode: boolean;
+  paymentNotice: string;
+  updatedAtMs: number;
+}
+
+const DEFAULT_SERVER_PAYMENT_POLICY: LivePaymentPolicy = {
+  binancePayId: '',
+  autoVerifyEnabled: true,
+  pollIntervalSec: 6,
+  orderExpiryMinutes: 180,
+  minDepositAmount: 10,
+  maxDepositAmount: 50000,
+  minWithdrawalAmount: 10,
+  maxWithdrawalAmount: 100000,
+  withdrawalFeePercent: 10,
+  depositsEnabled: true,
+  withdrawalsEnabled: true,
+  binancePayEnabled: true,
+  maintenanceMode: false,
+  paymentNotice: '',
+  updatedAtMs: 0,
+};
+
+let cachedPaymentPolicy: { data: LivePaymentPolicy; expiresAtMs: number } | null = null;
+const PAYMENT_POLICY_CACHE_TTL_MS = 5000;
+
+function readFsString(fields: Record<string, unknown>, key: string): string {
+  const entry = fields[key] as { stringValue?: unknown } | undefined;
+  return typeof entry?.stringValue === 'string' ? entry.stringValue.trim() : '';
+}
+
+function readFsBool(fields: Record<string, unknown>, key: string, fallback: boolean): boolean {
+  const entry = fields[key] as { booleanValue?: unknown } | undefined;
+  return typeof entry?.booleanValue === 'boolean' ? entry.booleanValue : fallback;
+}
+
+function readFsNumber(
+  fields: Record<string, unknown>,
+  key: string,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  const entry = fields[key] as { integerValue?: unknown; doubleValue?: unknown } | undefined;
+  const raw =
+    entry?.doubleValue !== undefined
+      ? Number(entry.doubleValue)
+      : entry?.integerValue !== undefined
+      ? Number(entry.integerValue)
+      : NaN;
+  if (!Number.isFinite(raw)) return fallback;
+  return Math.min(max, Math.max(min, raw));
+}
+
+async function getLivePaymentPolicy(): Promise<LivePaymentPolicy> {
+  const now = Date.now();
+  if (cachedPaymentPolicy && now < cachedPaymentPolicy.expiresAtMs) {
+    return cachedPaymentPolicy.data;
+  }
+  if (!firebaseProjectId || !firebaseDatabaseId || !firebaseApiKey) {
+    return DEFAULT_SERVER_PAYMENT_POLICY;
+  }
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseProjectId
+    )}/databases/${encodeURIComponent(
+      firebaseDatabaseId
+    )}/documents/paymentPolicies/global?key=${encodeURIComponent(firebaseApiKey)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+    if (res.status === 404) {
+      cachedPaymentPolicy = {
+        data: DEFAULT_SERVER_PAYMENT_POLICY,
+        expiresAtMs: now + PAYMENT_POLICY_CACHE_TTL_MS,
+      };
+      return DEFAULT_SERVER_PAYMENT_POLICY;
+    }
+    if (!res.ok) {
+      return cachedPaymentPolicy?.data ?? DEFAULT_SERVER_PAYMENT_POLICY;
+    }
+    const json = (await res.json()) as { fields?: Record<string, unknown> };
+    const fields = json.fields && typeof json.fields === 'object' ? json.fields : {};
+    const minDepositAmount = readFsNumber(fields, 'minDepositAmount', 10, 1, 100000);
+    const maxDepositAmount = readFsNumber(
+      fields,
+      'maxDepositAmount',
+      50000,
+      minDepositAmount,
+      1000000
+    );
+    const minWithdrawalAmount = readFsNumber(fields, 'minWithdrawalAmount', 10, 1, 100000);
+    const maxWithdrawalAmount = readFsNumber(
+      fields,
+      'maxWithdrawalAmount',
+      100000,
+      minWithdrawalAmount,
+      1000000
+    );
+    const parsed: LivePaymentPolicy = {
+      binancePayId: readFsString(fields, 'binancePayId').slice(0, 64),
+      autoVerifyEnabled: readFsBool(fields, 'autoVerifyEnabled', true),
+      pollIntervalSec: Math.round(readFsNumber(fields, 'pollIntervalSec', 6, 4, 60)),
+      orderExpiryMinutes: Math.round(readFsNumber(fields, 'orderExpiryMinutes', 180, 15, 360)),
+      minDepositAmount,
+      maxDepositAmount,
+      minWithdrawalAmount,
+      maxWithdrawalAmount,
+      withdrawalFeePercent: Number(
+        readFsNumber(fields, 'withdrawalFeePercent', 10, 0, 50).toFixed(2)
+      ),
+      depositsEnabled: readFsBool(fields, 'depositsEnabled', true),
+      withdrawalsEnabled: readFsBool(fields, 'withdrawalsEnabled', true),
+      binancePayEnabled: readFsBool(fields, 'binancePayEnabled', true),
+      maintenanceMode: readFsBool(fields, 'maintenanceMode', false),
+      paymentNotice: readFsString(fields, 'paymentNotice').slice(0, 400),
+      updatedAtMs: readFsNumber(fields, 'updatedAtMs', 0, 0, 9_000_000_000_000),
+    };
+    cachedPaymentPolicy = { data: parsed, expiresAtMs: now + PAYMENT_POLICY_CACHE_TTL_MS };
+    return parsed;
+  } catch {
+    return cachedPaymentPolicy?.data ?? DEFAULT_SERVER_PAYMENT_POLICY;
+  }
 }
 
 interface JwkEntry {
@@ -294,15 +443,34 @@ async function startServer() {
     res.json({ ip: cleanIp || '' });
   });
 
+  // Public live Payment Policy endpoint synced with Firestore paymentPolicies/global
+  app.get('/api/payment-policy', async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const policy = await getLivePaymentPolicy();
+    res.json(policy);
+  });
+
   // Public non-secret display config for the Complete Payment screen
-  app.get('/api/binance/config', (_req: Request, res: Response) => {
+  app.get('/api/binance/config', async (_req: Request, res: Response) => {
     const cfg = getBinanceConfig();
+    const policy = await getLivePaymentPolicy();
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       configured: cfg.configured,
-      payId: cfg.payId,
+      payId: policy.binancePayId || cfg.payId,
       qrUrl: cfg.qrUrl,
-      pollIntervalMs: 6000,
+      pollIntervalMs: Math.max(4000, policy.pollIntervalSec * 1000),
+      minDepositAmount: policy.minDepositAmount,
+      maxDepositAmount: policy.maxDepositAmount,
+      minWithdrawalAmount: policy.minWithdrawalAmount,
+      maxWithdrawalAmount: policy.maxWithdrawalAmount,
+      withdrawalFeePercent: policy.withdrawalFeePercent,
+      depositsEnabled: policy.depositsEnabled,
+      withdrawalsEnabled: policy.withdrawalsEnabled,
+      binancePayEnabled: policy.binancePayEnabled,
+      maintenanceMode: policy.maintenanceMode,
+      autoVerifyEnabled: policy.autoVerifyEnabled,
+      orderExpiryMinutes: policy.orderExpiryMinutes,
     });
   });
 
@@ -352,19 +520,45 @@ async function startServer() {
     const currencyRaw = typeof body.currency === 'string' ? body.currency.trim().toUpperCase() : 'USDT';
     const excludeRaw = Array.isArray(body.excludeTxIds) ? body.excludeTxIds : [];
 
+    const livePolicy = await getLivePaymentPolicy();
+    if (livePolicy.maintenanceMode || !livePolicy.depositsEnabled || !livePolicy.binancePayEnabled) {
+      res.status(403).json({
+        status: 'error',
+        matched: false,
+        policyBlocked: true,
+        message: livePolicy.maintenanceMode
+          ? 'Payments are temporarily under maintenance.'
+          : 'Binance Pay deposits are currently disabled by Payment Policy.',
+      });
+      return;
+    }
+
     if (!ORDER_ID_RE.test(orderId)) {
       res.status(400).json({ status: 'error', matched: false, message: 'Invalid order ID.' });
       return;
     }
-    if (!Number.isFinite(expectedAmount) || expectedAmount < 1 || expectedAmount > 1_000_000) {
-      res.status(400).json({ status: 'error', matched: false, message: 'Invalid deposit amount.' });
+    if (
+      !Number.isFinite(expectedAmount) ||
+      expectedAmount < livePolicy.minDepositAmount ||
+      expectedAmount > livePolicy.maxDepositAmount
+    ) {
+      res.status(400).json({
+        status: 'error',
+        matched: false,
+        policyBlocked: true,
+        message: `Deposit amount must be between $${livePolicy.minDepositAmount.toFixed(
+          2
+        )} and $${livePolicy.maxDepositAmount.toFixed(2)}.`,
+      });
       return;
     }
     const now = Date.now();
+    const policyWindowMs = Math.max(15, livePolicy.orderExpiryMinutes) * 60 * 1000 + 30 * 60 * 1000;
+    const maxWindowMs = Math.max(FOUR_HOURS_MS, policyWindowMs);
     if (
       !Number.isFinite(createdAtMs) ||
       createdAtMs > now + 2 * 60 * 1000 ||
-      now - createdAtMs > FOUR_HOURS_MS
+      now - createdAtMs > maxWindowMs
     ) {
       res.status(400).json({
         status: 'error',

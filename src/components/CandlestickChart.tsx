@@ -454,7 +454,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
   const getScreenshotPitch = (w: number) =>
     w < 768
-      ? Math.max(28, Math.min(40, Math.round((w || 390) / 11)))
+      ? Math.max(24, Math.min(36, Math.round((w || 390) / 12.2)))
       : Math.max(20, Math.min(34, Math.round((w || 1200) / 40)));
 
   const getMaxChartPitch = (w: number) =>
@@ -1058,7 +1058,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     ) => {
       const safeW = Math.max(240, width || 1000);
       const safePitch = Math.max(1, pitch);
-      const futureRatio = safeW < 768 ? 0.45 : 0.395;
+      const futureRatio = safeW < 768 ? 0.36 : 0.395;
       const futureCandles = Math.max(5, Math.round((safeW * futureRatio) / safePitch));
       const expectedRight = liveTime + ivMs * futureCandles;
       return Math.abs(targetRightTimeMs - expectedRight) <= ivMs * 1.25;
@@ -1072,7 +1072,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const width = containerRef.current?.clientWidth || 1200;
     const height = containerRef.current?.clientHeight || 700;
     const defaultPitch = getScreenshotPitch(width);
-    const futureRatio = width < 768 ? 0.45 : 0.395;
+    const futureRatio = width < 768 ? 0.36 : 0.395;
     const futureCandles = Math.max(5, Math.round((width * futureRatio) / defaultPitch));
     const visHistCount = Math.max(8, Math.round((width * (1 - futureRatio)) / defaultPitch));
     const recent = [...hist, live].slice(-visHistCount);
@@ -1357,7 +1357,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         cam.targetPitch = scaledTargetPitch;
         cam.pitch = Math.max(minPitch, Math.min(maxPitch, cam.pitch * ratio));
         if (cam.autoFollow) {
-          const futureRatio = width < 768 ? 0.45 : 0.395;
+          const futureRatio = width < 768 ? 0.36 : 0.395;
           const futureCandles = Math.max(5, (width * futureRatio) / scaledTargetPitch);
           cam.targetRightTimeMs = rawLive.time + ivMs * futureCandles;
           cam.rightTimeMs = cam.targetRightTimeMs;
@@ -1518,7 +1518,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       // 2b. 120 FPS Smooth Animated "DEMO" Chart Watermark
       if (accMode === 'demo') {
         ctx.save();
-        const wmSize = Math.max(72, Math.min(250, Math.round(width * 0.205)));
+        const wmSize = isNarrowMobile
+          ? Math.max(66, Math.min(110, Math.round(width * 0.22)))
+          : Math.max(72, Math.min(250, Math.round(width * 0.205)));
         const wmX =
           width * 0.48 +
           Math.sin(tSec * 0.31) * (width * 0.13) +
@@ -1535,8 +1537,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           : 'rgba(255, 255, 255, 0.004)';
         ctx.strokeStyle = isLightTheme
           ? 'rgba(28, 31, 45, 0.03)'
+          : isNarrowMobile
+          ? 'rgba(255, 255, 255, 0.015)'
           : 'rgba(255, 255, 255, 0.021)';
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = isNarrowMobile ? 1.2 : 1.6;
         ctx.fillText('DEMO', wmX, wmY);
         ctx.strokeText('DEMO', wmX, wmY);
         ctx.restore();
@@ -1935,16 +1939,25 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
       // 6. Beginning / End of trade top labels (reduced opacity by 30% for smoother look)
       const isDesktopChart = typeof window !== 'undefined' ? window.innerWidth >= 768 : width >= 700;
-      const showFullTradeLabels = isDesktopChart || width >= 340;
-      const tradeLabelY = isDesktopChart ? 72 : 20;
+      const showFullTradeLabels = isDesktopChart || width >= 330;
       ctx.save();
-      ctx.globalAlpha = 0.56;
-      if (showFullTradeLabels) {
-        ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
-        ctx.fillStyle = isLightTheme ? '#5A647E' : '#6D7691';
+      ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
+      const begLabelText = trText('beginningOfTrade');
+      const endLabelText = trText('endOfTrade');
+      const begLabelW = ctx.measureText(begLabelText).width;
+      const endLabelW = ctx.measureText(endLabelText).width;
+      // On mobile, avoid colliding with the top-left clock + info icon (~148px wide)
+      const mobileClockSafeRight = 152;
+      const mobileBegCollidesClock = !isDesktopChart && liveX - 8 - begLabelW < mobileClockSafeRight;
+      const tradeLabelY = isDesktopChart ? 72 : mobileBegCollidesClock ? 50 : 24;
+      const showBegText = showFullTradeLabels && (isDesktopChart || liveX - 8 - begLabelW >= 58);
+      const showEndText = showFullTradeLabels && (isDesktopChart || expiryX + 9 + endLabelW <= width - 54);
+      ctx.globalAlpha = 0.62;
+      if (showBegText) {
+        ctx.fillStyle = isLightTheme ? '#5A647E' : '#7A839E';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
-        ctx.fillText(trText('beginningOfTrade'), liveX - 8, tradeLabelY);
+        ctx.fillText(begLabelText, liveX - 8, tradeLabelY);
       }
       ctx.beginPath();
       ctx.moveTo(liveX - 5, tradeLabelY - 3);
@@ -1962,14 +1975,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.fillStyle = isLightTheme ? '#677391' : '#7E87A3';
       ctx.fill();
 
-      if (showFullTradeLabels) {
-        ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
-        ctx.fillStyle = isLightTheme ? '#5A647E' : '#7A839E';
+      if (showEndText) {
+        ctx.fillStyle = isLightTheme ? '#5A647E' : '#858FA9';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(trText('endOfTrade'), expiryX + 9, tradeLabelY);
+        ctx.fillText(endLabelText, expiryX + 9, tradeLabelY);
 
-        if (hasOpenPairTrade) {
+        if (hasOpenPairTrade || !isDesktopChart) {
           const remainingTradeSec = Math.max(0, Math.ceil((effectiveExpiryMs - liveNowMs) / 1000));
           ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
           ctx.fillStyle = isLightTheme ? '#3E4760' : '#9BA4BF';
@@ -2448,8 +2460,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.shadowColor = 'rgba(14, 17, 26, 0.9)';
         ctx.shadowBlur = 4;
       }
-      const leftLabelPad = isNarrowMobile ? 16 : 28;
-      const rightLabelPad = isNarrowMobile ? 18 : 66;
+      const leftLabelPad = isNarrowMobile ? 22 : 28;
+      const rightLabelPad = isNarrowMobile ? 38 : 66;
       for (let t = firstGridTime; t <= cam.rightTimeMs + timeGridMs; t += timeGridMs) {
         const gx = timeToX(t);
         if (gx < leftLabelPad || gx > width - rightLabelPad) continue;
@@ -3248,47 +3260,62 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           </div>
         )}
 
-        {/* MOBILE TOP-LEFT FLOATING STACK (< 768px) — exact match to IMG_0324 & IMG_0325 */}
-        <div className="flex md:hidden absolute top-[10px] left-[10px] right-[10px] items-start gap-[10px] z-30 pointer-events-none">
-          <div className="relative flex flex-col items-center gap-[10px] pointer-events-auto shrink-0">
-            {/* 3-Dot Menu Toggle Button */}
-            <button
-              type="button"
-              onClick={() => {
-                setOpenMenu((m) => {
-                  if (m === 'mobile') return null;
+        {/* MOBILE TOP-LEFT FLOATING STACK (< 768px) — exact match to reference */}
+        <div className="flex md:hidden absolute top-[8px] left-[8px] right-[8px] items-start gap-[8px] z-30 pointer-events-none">
+          <div className="relative flex flex-col items-center gap-[8px] pointer-events-auto shrink-0">
+            {/* Collapsed 3-Dot Menu Toggle Button */}
+            {openMenu !== 'mobile' && (
+              <button
+                type="button"
+                onClick={() => {
                   setMobileSubMenu('tf');
-                  return 'mobile';
-                });
-              }}
-              aria-label={openMenu === 'mobile' ? 'Close chart tools' : 'Chart tools'}
-              className={`relative w-[42px] h-[38px] rounded-[9px] flex items-center justify-center cursor-pointer shadow transition-colors ${
-                openMenu === 'mobile'
-                  ? 'bg-[#0277E8] hover:bg-[#1990FF]'
-                  : 'bg-[#363C50]/95 hover:bg-[#414961]'
-              }`}
-            >
-              {openMenu === 'mobile' && (
-                <span className="absolute -top-1.5 -right-1.5 w-[18px] h-[18px] rounded-full bg-[#3A4154] border-[1.5px] border-[#1C1F2D] text-white flex items-center justify-center shadow">
-                  <X className="w-[10px] h-[10px] stroke-[2.8]" />
-                </span>
-              )}
-              <svg
-                viewBox="0 0 24 8"
-                className="w-[18px] h-[6px] fill-white"
-                aria-hidden="true"
+                  setOpenMenu('mobile');
+                }}
+                aria-label="Chart tools"
+                className="mob-press-strong relative w-[38px] h-[34px] min-[375px]:w-[42px] min-[375px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow bg-[#35394B] hover:bg-[#3F4458]"
               >
-                <circle cx="4" cy="4" r="2.2" />
-                <circle cx="12" cy="4" r="2.2" />
-                <circle cx="20" cy="4" r="2.2" />
-              </svg>
-            </button>
+                <svg
+                  viewBox="0 0 24 8"
+                  className="w-[18px] h-[6px] fill-white"
+                  aria-hidden="true"
+                >
+                  <circle cx="4" cy="4" r="2.2" />
+                  <circle cx="12" cy="4" r="2.2" />
+                  <circle cx="20" cy="4" r="2.2" />
+                </svg>
+              </button>
+            )}
 
-            {/* Expanded 3-Dot Vertical Tools Column + Floating Timeframe / Chart Type Menu (IMG_0302 & IMG_0304) */}
+            {/* Expanded Unified Solid 3-Dot Chart Tools Card (Zero Transparency) */}
             {openMenu === 'mobile' && (
-              <>
-                <div className="flex flex-col items-center gap-[10px]">
-                  {/* 1. Drawings (Pencil) */}
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="mob-fade-pop pointer-events-auto flex items-stretch gap-[10px] p-[10px] rounded-[8px] bg-[#35394B] border border-[#404558] shadow-[0_14px_34px_rgba(0,0,0,0.58)]"
+              >
+                {/* Left Vertical 5-Button Icon Rail */}
+                <div className="flex flex-col items-center justify-between gap-[8px] shrink-0">
+                  {/* 1. Blue 3-Dot Close Button with overlapping X badge */}
+                  <button
+                    type="button"
+                    onClick={() => setOpenMenu(null)}
+                    aria-label="Close chart tools"
+                    className="mob-press-strong relative w-[36px] h-[36px] rounded-[7px] bg-[#026FD3] hover:bg-[#1682E6] flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    <span className="absolute -top-[5px] -right-[5px] w-[16px] h-[16px] rounded-full bg-[#2B3040] border border-[#4B5166] text-white flex items-center justify-center shadow">
+                      <X className="w-[9.5px] h-[9.5px] stroke-[2.6]" />
+                    </span>
+                    <svg
+                      viewBox="0 0 24 8"
+                      className="w-[17px] h-[5.5px] fill-white"
+                      aria-hidden="true"
+                    >
+                      <circle cx="4" cy="4" r="2.3" />
+                      <circle cx="12" cy="4" r="2.3" />
+                      <circle cx="20" cy="4" r="2.3" />
+                    </svg>
+                  </button>
+
+                  {/* 2. Drawings (Pencil) */}
                   <button
                     type="button"
                     onClick={() => {
@@ -3296,56 +3323,61 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                       onToggleDrawingsPanel();
                     }}
                     aria-label="Drawings"
-                    className={`w-[42px] h-[38px] rounded-[9px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                    className={`mob-press w-[36px] h-[36px] rounded-[7px] flex items-center justify-center cursor-pointer transition-colors ${
                       drawingsPanelOpen
                         ? 'bg-white text-[#1C1F2D]'
-                        : 'bg-[#363C50]/95 hover:bg-[#414961] text-white'
+                        : 'bg-[#2B3040] hover:bg-[#3A3F52] text-white'
                     }`}
                   >
-                    <img
-                      src="/assets/icons/icon_tool_draw.png"
-                      alt="Drawings"
-                      className={`w-[15px] h-[15px] object-contain ${
-                        drawingsPanelOpen ? 'brightness-[0.18]' : 'theme-invert-icon'
-                      }`}
-                    />
+                    <svg
+                      viewBox="0 0 20 20"
+                      className="w-[16px] h-[16px]"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M14.3 2.3a1 1 0 0 1 1.4 0l2 2a1 1 0 0 1 0 1.4l-9.9 9.9-3.9 1a.6.6 0 0 1-.7-.7l1-3.9 10.1-9.7Zm-.9 2.9-7.9 7.9-.4 1.6 1.6-.4 7.9-7.9-1.2-1.2Z" />
+                    </svg>
                   </button>
 
-                  {/* 2. Timeframe (e.g. 1m) */}
+                  {/* 3. Timeframe (e.g. 1m) */}
                   <button
                     type="button"
                     onClick={() => setMobileSubMenu('tf')}
                     aria-label="Timeframe"
-                    className={`w-[42px] h-[38px] rounded-[9px] flex items-center justify-center text-[13px] font-bold leading-none cursor-pointer shadow transition-colors ${
+                    className={`mob-press w-[36px] h-[36px] rounded-[7px] flex items-center justify-center text-[12.5px] font-bold leading-none cursor-pointer transition-colors ${
                       mobileSubMenu === 'tf'
                         ? 'bg-white text-[#1C1F2D]'
-                        : 'bg-[#363C50]/95 hover:bg-[#414961] text-white'
+                        : 'bg-[#2B3040] hover:bg-[#3A3F52] text-white'
                     }`}
                   >
                     {timeframe}
                   </button>
 
-                  {/* 3. Chart Type (Candles) */}
+                  {/* 4. Chart Type (Candles) */}
                   <button
                     type="button"
                     onClick={() => setMobileSubMenu('style')}
                     aria-label="Chart type"
-                    className={`w-[42px] h-[38px] rounded-[9px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                    className={`mob-press w-[36px] h-[36px] rounded-[7px] flex items-center justify-center cursor-pointer transition-colors ${
                       mobileSubMenu === 'style'
                         ? 'bg-white text-[#1C1F2D]'
-                        : 'bg-[#363C50]/95 hover:bg-[#414961] text-white'
+                        : 'bg-[#2B3040] hover:bg-[#3A3F52] text-white'
                     }`}
                   >
-                    <img
-                      src="/assets/icons/icon_tool_candle.png"
-                      alt="Chart type"
-                      className={`w-[15px] h-[16px] object-contain ${
-                        mobileSubMenu === 'style' ? 'brightness-[0.18]' : 'theme-invert-icon'
-                      }`}
-                    />
+                    <svg
+                      viewBox="0 0 20 20"
+                      className="w-[17px] h-[17px]"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <rect x="6" y="3" width="1.6" height="14" rx="0.8" />
+                      <rect x="4.2" y="6.5" width="5.2" height="6.8" rx="0.9" />
+                      <rect x="12.6" y="2.5" width="1.6" height="15" rx="0.8" />
+                      <rect x="10.8" y="5.2" width="5.2" height="6.6" rx="0.9" />
+                    </svg>
                   </button>
 
-                  {/* 4. Indicators (Compass/Ruler) */}
+                  {/* 5. Indicators (Crossed Drafting Tool) */}
                   <button
                     type="button"
                     onClick={() => {
@@ -3353,26 +3385,35 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                       onToggleIndicatorsPanel();
                     }}
                     aria-label="Indicators"
-                    className={`w-[42px] h-[38px] rounded-[9px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                    className={`mob-press w-[36px] h-[36px] rounded-[7px] flex items-center justify-center cursor-pointer transition-colors ${
                       indicatorsPanelOpen
                         ? 'bg-white text-[#1C1F2D]'
-                        : 'bg-[#363C50]/95 hover:bg-[#414961] text-white'
+                        : 'bg-[#2B3040] hover:bg-[#3A3F52] text-white'
                     }`}
                   >
-                    <img
-                      src="/assets/icons/icon_tool_indicators.png"
-                      alt="Indicators"
-                      className={`w-[16px] h-[15px] object-contain ${
-                        indicatorsPanelOpen ? 'brightness-[0.18]' : 'theme-invert-icon'
-                      }`}
-                    />
+                    <svg
+                      viewBox="0 0 20 20"
+                      className="w-[17px] h-[17px]"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M5.2 14.8 14.8 5.2" />
+                      <path d="M13.5 3.9 16.1 6.5" />
+                      <path d="M5.2 5.2 14.8 14.8" />
+                      <path d="M4 16l2.4-.7L4.7 13.6 4 16Z" fill="currentColor" stroke="none" />
+                      <circle cx="10" cy="10" r="1.4" fill="currentColor" stroke="none" />
+                    </svg>
                   </button>
                 </div>
 
-                {/* Floating Right Submenu Card (3-col Timeframe grid OR 4-item Chart Type list) */}
-                <div className="modal-pop-120fps absolute left-[52px] top-0 w-[212px] min-[340px]:w-[234px] max-w-[calc(100vw-72px)] bg-[#2B3040]/95 backdrop-blur-sm border border-[#383F54] rounded-[8px] shadow-[0_18px_44px_rgba(0,0,0,0.6)] p-2 z-40">
+                {/* Right Solid Inner Options Panel (Timeframe Grid OR Chart Type List) */}
+                <div className="bg-[#4A4D5D] rounded-[8px] p-[8px] w-[206px] min-[340px]:w-[228px] max-w-[calc(100vw-88px)] flex flex-col justify-center">
                   {mobileSubMenu === 'tf' ? (
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <div className="grid grid-cols-3 gap-[6px]">
                       {ALL_TIMEFRAMES.map((tf) => {
                         const active = timeframe === tf;
                         return (
@@ -3383,10 +3424,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                               onChangeTimeframe(tf);
                               setOpenMenu(null);
                             }}
-                            className={`h-[40px] rounded-[6px] text-[14px] font-semibold flex items-center justify-center cursor-pointer transition-colors ${
+                            className={`h-[38px] rounded-[6px] text-[13.5px] font-medium flex items-center justify-center cursor-pointer transition-colors ${
                               active
-                                ? 'bg-[#3C4256] text-[#98A0B8]'
-                                : 'text-white hover:bg-[#363D52]'
+                                ? 'bg-[#535665] text-[#A2A7B5]'
+                                : 'text-white hover:bg-[#575B6C]'
                             }`}
                           >
                             {tf}
@@ -3395,7 +3436,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                       })}
                     </div>
                   ) : (
-                    <div className="flex flex-col gap-1">
+                    <div className="flex flex-col gap-[6px]">
                       {(
                         [
                           { id: 'area', label: 'Area' },
@@ -3413,10 +3454,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                               onChangeChartStyle(id);
                               setOpenMenu(null);
                             }}
-                            className={`h-[48px] px-3.5 rounded-[7px] flex items-center gap-3.5 text-[15px] font-medium cursor-pointer transition-colors ${
+                            className={`h-[44px] px-3.5 rounded-[7px] flex items-center gap-3.5 text-[14.5px] font-medium cursor-pointer transition-colors ${
                               active
-                                ? 'bg-[#3C4256] text-[#9EA6BE]'
-                                : 'text-white hover:bg-[#363D52]'
+                                ? 'bg-[#535665] text-[#B5BAC8]'
+                                : 'text-white hover:bg-[#575B6C]'
                             }`}
                           >
                             {id === 'area' && (
@@ -3453,7 +3494,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                     </div>
                   )}
                 </div>
-              </>
+              </div>
             )}
 
             {/* Default Briefcase (always visible when tools menu is closed) + collapsible Trader of the Year card */}
@@ -3463,24 +3504,24 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                   type="button"
                   onClick={onOpenMobileOrders}
                   aria-label={mobileOrdersOpen ? 'Close trades and orders' : 'Trades and orders'}
-                  className={`relative w-[42px] h-[38px] rounded-[9px] flex items-center justify-center cursor-pointer shadow transition-colors ${
+                  className={`mob-press-strong relative w-[38px] h-[34px] min-[375px]:w-[42px] min-[375px]:h-[36px] rounded-[8px] flex items-center justify-center cursor-pointer shadow ${
                     mobileOrdersOpen
                       ? 'bg-[#0277E8] hover:bg-[#1990FF]'
                       : 'bg-[#363C50]/95 hover:bg-[#414961]'
                   }`}
                 >
                   {mobileOrdersOpen ? (
-                    <span className="absolute -top-[6px] -right-[6px] w-[19px] h-[19px] rounded-full bg-[#3A4154] border-[1.5px] border-[#1C1F2D] text-white flex items-center justify-center shadow">
+                    <span className="absolute -top-[6px] -right-[6px] w-[18px] h-[18px] rounded-full bg-[#3A4154] border-[1.5px] border-[#1C1F2D] text-white flex items-center justify-center shadow">
                       <X className="w-[10px] h-[10px] stroke-[2.8]" />
                     </span>
                   ) : (
-                    <span className="absolute -top-[6px] -right-[6px] min-w-[19px] h-[19px] px-1 rounded-full bg-[#0277E8] text-white text-[11px] font-bold flex items-center justify-center leading-none tabular-nums shadow-[0_2px_6px_rgba(0,0,0,0.4)]">
+                    <span className="absolute -top-[5px] -right-[5px] min-w-[17px] h-[17px] px-1 rounded-full bg-[#0277E8] text-white text-[10px] font-bold flex items-center justify-center leading-none tabular-nums shadow-[0_2px_6px_rgba(0,0,0,0.4)]">
                       {mobileTradesCount}
                     </span>
                   )}
                   <svg
                     viewBox="0 0 24 22"
-                    className="w-[19px] h-[17px] fill-white"
+                    className="w-[17px] h-[15px] min-[375px]:w-[19px] min-[375px]:h-[17px] fill-white"
                     aria-hidden="true"
                   >
                     <path d="M8.5 1.5C7.67 1.5 7 2.17 7 3v2H3.5C2.12 5 1 6.12 1 7.5v3.1h8.8v-.85c0-.41.34-.75.75-.75h2.9c.41 0 .75.34.75.75v.85H23V7.5C23 6.12 21.88 5 20.5 5H17V3c0-.83-.67-1.5-1.5-1.5h-7ZM9 3.5h6V5H9V3.5Z" />
@@ -3489,11 +3530,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 </button>
 
                 {!mobileStackCollapsed ? (
-                  <div className="w-[42px] p-[3px] rounded-[9px] bg-[#363C50]/95 flex flex-col items-center shadow">
+                  <div className="mob-fade-pop w-[38px] min-[375px]:w-[42px] p-[3px] rounded-[8px] bg-[#363C50]/95 flex flex-col items-center shadow">
                     <button
                       type="button"
                       onClick={onOpenTrader2026}
-                      className="w-[36px] h-[50px] rounded-[6px] overflow-hidden cursor-pointer block"
+                      className="mob-press w-[32px] h-[44px] min-[375px]:w-[36px] min-[375px]:h-[48px] rounded-[6px] overflow-hidden cursor-pointer block"
                     >
                       <img
                         src="/assets/icons/trader_2026.png"
@@ -3505,9 +3546,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                       type="button"
                       onClick={() => setMobileStackCollapsed(true)}
                       aria-label="Hide Trader of the Year banner"
-                      className="w-full h-[18px] flex items-center justify-center text-white cursor-pointer"
+                      className="mob-press w-full h-[17px] flex items-center justify-center text-white cursor-pointer"
                     >
-                      <ChevronUp className="w-[15px] h-[15px] stroke-[2.8]" />
+                      <ChevronUp className="w-[14px] h-[14px] stroke-[2.8]" />
                     </button>
                   </div>
                 ) : (
@@ -3515,7 +3556,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                     type="button"
                     onClick={() => setMobileStackCollapsed(false)}
                     aria-label="Show Trader of the Year banner"
-                    className="w-[42px] h-[22px] rounded-[8px] bg-[#363C50]/95 flex items-center justify-center text-white cursor-pointer shadow"
+                    className="mob-press-strong w-[38px] min-[375px]:w-[42px] h-[22px] rounded-[8px] bg-[#363C50]/95 flex items-center justify-center text-white cursor-pointer shadow"
                   >
                     <ChevronUp className="w-[14px] h-[14px] stroke-[2.6] rotate-180" />
                   </button>
@@ -3524,18 +3565,19 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             )}
           </div>
 
-          <div className="flex flex-col items-start gap-1.5 min-w-0 flex-1">
-            <div className="flex items-center gap-2 min-h-[38px] max-w-full">
-              <div className="flex items-start gap-[5px] min-w-0">
+          {openMenu !== 'mobile' && (
+          <div className="flex flex-col items-start gap-1 min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-h-[34px] max-w-full">
+              <div className="flex items-start gap-[4px] min-w-0">
                 <span
                   aria-hidden="true"
                   className="w-[5px] h-[5px] mt-[3.5px] rounded-full bg-[#0FAF59] shadow-[0_0_4px_rgba(15,175,89,0.55)] shrink-0"
                 />
-                <div className="flex flex-col leading-[1.2] min-w-0 tabular-nums whitespace-nowrap">
-                  <span className="text-[9.6px] font-light text-white tracking-[0.01em] leading-[12px]">
+                <div className="flex flex-col leading-[1.15] min-w-0 tabular-nums whitespace-nowrap">
+                  <span className="text-[9.5px] font-medium text-white tracking-[0.01em] leading-[11.5px]">
                     {formatTzHms(utcNowMs, settings.timezoneOffsetMin)}
                   </span>
-                  <span className="text-[8.4px] font-normal text-[#8E96B0] opacity-70 leading-[10.5px] mt-[1px]">
+                  <span className="text-[8.5px] font-normal text-[#8E96B0] opacity-75 leading-[10.5px] mt-[1px]">
                     {getTzLabel(settings.timezoneOffsetMin)}
                   </span>
                 </div>
@@ -3545,7 +3587,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 type="button"
                 onClick={onOpenPairInfo}
                 aria-label="Pair information"
-                className="pointer-events-auto w-[17px] h-[17px] rounded-full bg-[#0277E8]/15 hover:bg-[#0277E8]/28 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                className="mob-press-strong pointer-events-auto w-[17px] h-[17px] rounded-full bg-[#0277E8]/15 hover:bg-[#0277E8]/28 flex items-center justify-center cursor-pointer shrink-0"
               >
                 <span className="w-[11px] h-[11px] rounded-full bg-[#0277E8] flex items-center justify-center shadow-[0_1px_4px_rgba(2,119,232,0.45)]">
                   <svg viewBox="0 0 12 12" className="w-[6.5px] h-[6.5px] fill-white" aria-hidden="true">
@@ -3557,6 +3599,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             </div>
 
           </div>
+          )}
         </div>
 
         {/* MOBILE TOP-RIGHT TOAST STACK (< 768px) — exact match to IMG_0326 (Desktop unchanged) */}

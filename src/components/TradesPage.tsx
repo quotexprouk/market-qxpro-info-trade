@@ -377,9 +377,9 @@ export const TradesPage: React.FC<TradesPageProps> = ({
 
   return (
     <div className="flex-1 w-full h-full overflow-y-auto dark-scroll bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] text-white">
-      <div className="m-[10px] p-[10px] bg-[#212634] rounded-[4px] flex flex-col min-h-[calc(100%-20px)]">
+      <div className="m-[8px] md:m-[10px] px-[10px] pt-[8px] pb-[12px] md:p-[10px] bg-[#212634] rounded-[6px] md:rounded-[4px] flex flex-col min-h-[calc(100%-16px)] md:min-h-[calc(100%-20px)]">
         {/* Top Sub-Navigation Header */}
-        <div className="mb-[20px] min-h-[46px] shrink-0">
+        <div className="mb-[6px] md:mb-[20px] min-h-[46px] shrink-0">
           <SubNavHeader
             activeTab="trades"
             accountCurrency={accountCurrency}
@@ -392,17 +392,17 @@ export const TradesPage: React.FC<TradesPageProps> = ({
         </div>
 
         {/* Sub-Tabs: TRADE HISTORY / PENDING TRADES */}
-        <div className="flex items-center gap-[2px] px-[4px] sm:px-[10px] border-b border-white/[0.08] mb-[22px] shrink-0 select-none">
+        <div className="flex items-center justify-center md:justify-start gap-[2px] px-[4px] sm:px-[10px] border-b border-white/[0.08] mb-[14px] md:mb-[22px] shrink-0 select-none">
           <button
             type="button"
             onClick={() => {
               setSubTab('history');
               setPage(1);
             }}
-            className={`px-[16px] sm:px-[22px] pb-[13px] pt-[6px] text-[12px] font-bold tracking-[0.04em] uppercase border-b-2 transition-colors cursor-pointer ${
+            className={`px-[16px] sm:px-[22px] pb-[12px] md:pb-[13px] pt-[6px] text-[12.5px] md:text-[12px] font-bold tracking-[0.03em] md:tracking-[0.04em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
               subTab === 'history'
-                ? 'border-[#0088F0] text-[#0088F0]'
-                : 'border-transparent text-[#8E96B0] hover:text-white'
+                ? 'border-[#026FD3] md:border-[#0088F0] text-[#026FD3] md:text-[#0088F0]'
+                : 'border-transparent text-[#7D859F] md:text-[#8E96B0] hover:text-white'
             }`}
           >
             Trade History
@@ -413,10 +413,10 @@ export const TradesPage: React.FC<TradesPageProps> = ({
               setSubTab('pending');
               setPage(1);
             }}
-            className={`px-[16px] sm:px-[22px] pb-[13px] pt-[6px] text-[12px] font-bold tracking-[0.04em] uppercase border-b-2 transition-colors cursor-pointer ${
+            className={`px-[16px] sm:px-[22px] pb-[12px] md:pb-[13px] pt-[6px] text-[12.5px] md:text-[12px] font-bold tracking-[0.03em] md:tracking-[0.04em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
               subTab === 'pending'
-                ? 'border-[#0088F0] text-[#0088F0]'
-                : 'border-transparent text-[#8E96B0] hover:text-white'
+                ? 'border-[#026FD3] md:border-[#0088F0] text-[#026FD3] md:text-[#0088F0]'
+                : 'border-transparent text-[#7D859F] md:text-[#8E96B0] hover:text-white'
             }`}
           >
             Pending Trades
@@ -424,11 +424,11 @@ export const TradesPage: React.FC<TradesPageProps> = ({
         </div>
 
         {/* Filters & Controls Row */}
-        <div className="flex flex-wrap items-center justify-between gap-[14px] px-[4px] sm:px-[10px] lg:px-[14px] mb-[24px] shrink-0">
+        <div className="flex flex-col md:flex-row md:flex-wrap md:items-center justify-between gap-[12px] md:gap-[14px] px-[2px] sm:px-[10px] lg:px-[14px] mb-[10px] md:mb-[24px] shrink-0">
           {/* Left: Date Range + Account Type */}
-          <div className="flex flex-wrap items-center gap-[14px]">
+          <div className="flex flex-col md:flex-row md:flex-wrap md:items-center gap-[12px] md:gap-[14px] w-full md:w-auto">
             {/* Date Range */}
-            <div className="relative pt-[6px]" ref={dateMenuRef}>
+            <div className="relative pt-[6px] w-full md:w-auto" ref={dateMenuRef}>
               <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                 Date Range:
               </span>
@@ -439,16 +439,16 @@ export const TradesPage: React.FC<TradesPageProps> = ({
                   setExportMenuOpen(false);
                   setDateMenuOpen((v) => !v);
                 }}
-                className={`h-[44px] min-w-[218px] px-[14px] rounded-[4px] border bg-[#212634] flex items-center gap-[10px] text-[13.5px] font-normal text-white transition-colors cursor-pointer ${
-                  dateMenuOpen ? 'border-[#0088F0]' : 'border-[#3E455C] hover:border-[#555E7A]'
+                className={`w-full md:w-auto h-[46px] md:h-[44px] md:min-w-[218px] px-[14px] rounded-[6px] md:rounded-[4px] border bg-[#212634] flex items-center gap-[10px] text-[14px] md:text-[13.5px] font-normal text-white transition-colors cursor-pointer ${
+                  dateMenuOpen ? 'border-[#026FD3] md:border-[#0088F0]' : 'border-[#4A5064] md:border-[#3E455C] hover:border-[#5E6680]'
                 }`}
               >
-                <Calendar className="w-[15px] h-[15px] text-[#7E869E] shrink-0" />
+                <Calendar className="w-[16px] h-[16px] md:w-[15px] md:h-[15px] text-[#7E869E] shrink-0" />
                 <span className="tabular-nums whitespace-nowrap">{dateRangeLabel}</span>
               </button>
 
               {dateMenuOpen && (
-                <div className="absolute left-0 top-[54px] w-[268px] p-[12px] rounded-[6px] bg-[#292F40] border border-[#3E455C] shadow-[0_18px_40px_rgba(0,0,0,0.65)] z-30">
+                <div className="absolute left-0 right-0 md:right-auto top-[54px] md:w-[268px] p-[12px] rounded-[6px] bg-[#292F40] border border-[#3E455C] shadow-[0_18px_40px_rgba(0,0,0,0.65)] z-30">
                   <div className="grid grid-cols-2 gap-[6px] mb-[10px]">
                     {(
                       [
@@ -506,7 +506,7 @@ export const TradesPage: React.FC<TradesPageProps> = ({
             </div>
 
             {/* Account Type */}
-            <div className="relative pt-[6px]" ref={accountMenuRef}>
+            <div className="relative pt-[6px] w-full md:w-auto" ref={accountMenuRef}>
               <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
                 Account Type:
               </span>
@@ -517,8 +517,8 @@ export const TradesPage: React.FC<TradesPageProps> = ({
                   setExportMenuOpen(false);
                   setAccountMenuOpen((v) => !v);
                 }}
-                className={`h-[44px] min-w-[218px] px-[14px] rounded-[4px] border bg-[#212634] flex items-center justify-between gap-[12px] text-[13.5px] font-normal text-white transition-colors cursor-pointer ${
-                  accountMenuOpen ? 'border-[#0088F0]' : 'border-[#3E455C] hover:border-[#555E7A]'
+                className={`w-full md:w-auto h-[46px] md:h-[44px] md:min-w-[218px] px-[14px] rounded-[6px] md:rounded-[4px] border bg-[#212634] flex items-center justify-between gap-[12px] text-[14px] md:text-[13.5px] font-normal text-white transition-colors cursor-pointer ${
+                  accountMenuOpen ? 'border-[#026FD3] md:border-[#0088F0]' : 'border-[#4A5064] md:border-[#3E455C] hover:border-[#5E6680]'
                 }`}
               >
                 <span className="whitespace-nowrap">{accountFilterLabel}</span>
@@ -560,9 +560,9 @@ export const TradesPage: React.FC<TradesPageProps> = ({
             </div>
           </div>
 
-          {/* Right: Export + Pagination */}
-          <div className="flex items-center gap-[12px] select-none">
-            <div className="relative" ref={exportMenuRef}>
+          {/* Right: Export + Pagination (desktop); full-width Export button (mobile) */}
+          <div className="flex items-center gap-[12px] w-full md:w-auto select-none">
+            <div className="relative w-full md:w-auto" ref={exportMenuRef}>
               <button
                 type="button"
                 onClick={() => {
@@ -570,29 +570,32 @@ export const TradesPage: React.FC<TradesPageProps> = ({
                   setAccountMenuOpen(false);
                   setExportMenuOpen((v) => !v);
                 }}
-                className="h-[40px] px-[14px] rounded-[6px] bg-[#2D3346] hover:bg-[#384057] text-[#DCE1EE] text-[13.5px] font-medium inline-flex items-center gap-[8px] transition-colors cursor-pointer"
+                className="w-full md:w-auto h-[44px] md:h-[40px] px-[14px] rounded-[6px] bg-[#2D3346] hover:bg-[#384057] text-white md:text-[#DCE1EE] text-[14px] md:text-[13.5px] font-bold md:font-medium flex md:inline-flex items-center justify-between md:justify-start gap-[8px] transition-colors cursor-pointer"
               >
-                <Download className="w-[14px] h-[14px] stroke-[2.2]" />
-                <span>Export to</span>
+                <span className="flex items-center gap-[10px] md:gap-[8px]">
+                  <ExternalLink className="w-[15px] h-[15px] md:hidden stroke-[2.2]" />
+                  <Download className="hidden md:block w-[14px] h-[14px] stroke-[2.2]" />
+                  <span>Export to</span>
+                </span>
                 <ChevronDown
-                  className={`w-[13px] h-[13px] text-[#9BA3BC] transition-transform ${
+                  className={`w-[15px] h-[15px] md:w-[13px] md:h-[13px] text-[#DCE1EE] md:text-[#9BA3BC] transition-transform ${
                     exportMenuOpen ? 'rotate-180' : ''
                   }`}
                 />
               </button>
               {exportMenuOpen && (
-                <div className="absolute right-0 top-[46px] w-[140px] rounded-[6px] bg-[#292F40] border border-[#3E455C] shadow-[0_14px_30px_rgba(0,0,0,0.6)] overflow-hidden z-30">
+                <div className="absolute left-0 right-0 md:left-auto md:w-[140px] top-[50px] md:top-[46px] rounded-[6px] bg-[#292F40] border border-[#3E455C] shadow-[0_14px_30px_rgba(0,0,0,0.6)] overflow-hidden z-30">
                   <button
                     type="button"
                     onClick={() => handleExport('csv')}
-                    className="w-full h-[38px] px-[12px] text-left text-[12.5px] font-medium text-[#DCE1EE] hover:bg-[#363E56] cursor-pointer"
+                    className="w-full h-[40px] md:h-[38px] px-[12px] text-left text-[13px] md:text-[12.5px] font-medium text-[#DCE1EE] hover:bg-[#363E56] cursor-pointer"
                   >
                     CSV (.csv)
                   </button>
                   <button
                     type="button"
                     onClick={() => handleExport('json')}
-                    className="w-full h-[38px] px-[12px] text-left text-[12.5px] font-medium text-[#DCE1EE] hover:bg-[#363E56] cursor-pointer border-t border-white/[0.06]"
+                    className="w-full h-[40px] md:h-[38px] px-[12px] text-left text-[13px] md:text-[12.5px] font-medium text-[#DCE1EE] hover:bg-[#363E56] cursor-pointer border-t border-white/[0.06]"
                   >
                     JSON (.json)
                   </button>
@@ -604,7 +607,7 @@ export const TradesPage: React.FC<TradesPageProps> = ({
               type="button"
               disabled={!canPrev}
               onClick={() => canPrev && setPage((p) => p - 1)}
-              className={`h-[40px] px-[14px] rounded-[6px] bg-[#2D3346] flex items-center gap-[8px] text-[13.5px] font-normal transition-colors ${
+              className={`hidden md:flex h-[40px] px-[14px] rounded-[6px] bg-[#2D3346] items-center gap-[8px] text-[13.5px] font-normal transition-colors ${
                 canPrev
                   ? 'text-white hover:bg-[#384057] cursor-pointer'
                   : 'text-[#6E768E] opacity-75 cursor-not-allowed'
@@ -620,7 +623,7 @@ export const TradesPage: React.FC<TradesPageProps> = ({
               <span>Prev</span>
             </button>
 
-            <span className="min-w-[34px] text-center text-[13.5px] font-normal text-white tabular-nums px-[2px]">
+            <span className="hidden md:inline-block min-w-[34px] text-center text-[13.5px] font-normal text-white tabular-nums px-[2px]">
               {page}/{totalPages}
             </span>
 
@@ -628,7 +631,7 @@ export const TradesPage: React.FC<TradesPageProps> = ({
               type="button"
               disabled={!canNext}
               onClick={() => canNext && setPage((p) => p + 1)}
-              className={`h-[40px] px-[14px] rounded-[6px] bg-[#2D3346] flex items-center gap-[8px] text-[13.5px] font-normal transition-colors ${
+              className={`hidden md:flex h-[40px] px-[14px] rounded-[6px] bg-[#2D3346] items-center gap-[8px] text-[13.5px] font-normal transition-colors ${
                 canNext
                   ? 'text-white hover:bg-[#384057] cursor-pointer'
                   : 'text-[#6E768E] opacity-75 cursor-not-allowed'
@@ -646,8 +649,233 @@ export const TradesPage: React.FC<TradesPageProps> = ({
           </div>
         </div>
 
-        {/* Trades Table */}
-        <div className="w-full overflow-x-auto dark-scroll pb-[14px]">
+        {/* Mobile Dotted-Leader Trade Cards (ZERO horizontal scroll, exact match to screenshot) */}
+        <div className="md:hidden w-full flex-1 flex flex-col">
+          {pageItems.length === 0 ? (
+            <div className="min-h-[160px] flex items-center justify-center px-[8px] text-center text-[13px] font-normal text-[#7F88A3] border-b border-white/[0.08]">
+              {subTab === 'pending'
+                ? `No pending trades for ${accountFilterLabel}.`
+                : `No trades found for ${accountFilterLabel} in the selected date range.`}
+            </div>
+          ) : (
+            <div className="flex flex-col flex-1">
+              {pageItems.map((trade) => {
+                const pair = pairMap.get(trade.pairId) ?? pairMap.get(trade.symbol);
+                const decimals = pair?.decimals ?? 5;
+                const isBuy = trade.direction === 'buy';
+                const isWon = trade.status === 'won';
+                const isLost = trade.status === 'lost';
+                const isOpen = trade.status === 'open';
+                const isPending = trade.status === 'pending';
+                const isDemo = (trade.accountMode ?? 'live') === 'demo';
+                const profitValue = isWon
+                  ? typeof trade.profit === 'number'
+                    ? trade.profit
+                    : Number(((trade.amount * trade.payoutRate) / 100).toFixed(2))
+                  : 0;
+
+                return (
+                  <div
+                    key={`mob-${trade.id}`}
+                    className="px-[4px] py-[14px] border-b border-white/[0.08] last:border-b-0 flex flex-col gap-[6px]"
+                  >
+                    {/* Row 1: Asset + Profit */}
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-[8px] min-w-0">
+                        {pair?.icon ? (
+                          <img
+                            src={pair.icon}
+                            alt={trade.symbol}
+                            className="w-[24px] h-[19px] object-contain shrink-0"
+                          />
+                        ) : (
+                          <span className="w-[20px] h-[20px] rounded-full bg-[#323A52] shrink-0" />
+                        )}
+                        <span className="text-[14px] font-bold text-white truncate">
+                          {trade.symbol}
+                        </span>
+                        {accountFilter === 'all' && (
+                          <span
+                            className={`text-[9px] font-bold px-[4px] py-[1px] rounded-[3px] shrink-0 ${
+                              isDemo
+                                ? 'bg-[#F5A623]/15 text-[#F5A623]'
+                                : 'bg-[#0FAF59]/15 text-[#0FAF59]'
+                            }`}
+                          >
+                            {isDemo ? 'DEMO' : 'LIVE'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="shrink-0 tabular-nums whitespace-nowrap">
+                        {isWon ? (
+                          <span className="text-[14px] font-bold text-[#0FAF59]">
+                            {formatAmount(profitValue, currencySymbol)}
+                          </span>
+                        ) : isLost ? (
+                          <span className="text-[14px] font-bold text-[#DB4635]">
+                            {formatAmount(0, currencySymbol)}
+                          </span>
+                        ) : isPending && onCancelPendingOrder ? (
+                          <button
+                            type="button"
+                            onClick={() => onCancelPendingOrder(trade.id)}
+                            className="h-[26px] px-[10px] rounded-[4px] bg-[#33394A] hover:bg-[#424A60] border border-[#454C61] text-[11.5px] font-medium text-white cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        ) : (
+                          <span className="text-[12.5px] font-medium text-white">
+                            {isOpen ? 'Open' : 'Pending'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Row 2: Trade ID + dotted leader + Payout % + Chart icon */}
+                    <div className="flex items-end justify-between gap-2 min-w-0">
+                      <span className="text-[11.5px] text-[#7E869E] tabular-nums truncate min-w-0">
+                        {trade.id}
+                      </span>
+                      <span className="flex-1 min-w-[8px] border-b border-dotted border-[#3A4054] mb-[4px]" />
+                      <div className="flex items-center gap-[6px] shrink-0">
+                        <span className="text-[12.5px] font-medium text-white tabular-nums">
+                          {trade.payoutRate}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTradeModal(trade)}
+                          title="View trade chart"
+                          className="text-white hover:text-[#2B99FF] transition-colors cursor-pointer flex items-center justify-center"
+                        >
+                          <MiniChartIcon />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Row 3: Opening quote */}
+                    <div className="flex items-end justify-between gap-2 text-[12px] min-w-0">
+                      <span className="text-[#6D758C] shrink-0">Opening quote</span>
+                      <span className="flex-1 min-w-[6px] border-b border-dotted border-[#3A4054] mb-[4px]" />
+                      <span className="flex items-center gap-[7px] shrink-0 tabular-nums whitespace-nowrap">
+                        <span className="text-white font-normal">
+                          {formatPrice(trade.entryPrice, decimals)}
+                        </span>
+                        <span className="text-[#A8B0C6] text-[11.5px]">
+                          {formatSlashDateTime(trade.openTime)}
+                        </span>
+                      </span>
+                    </div>
+
+                    {/* Row 4: Closing quote / Trigger price */}
+                    <div className="flex items-end justify-between gap-2 text-[12px] min-w-0">
+                      <span className="text-[#6D758C] shrink-0">
+                        {subTab === 'pending' ? 'Trigger price' : 'Closing quote'}
+                      </span>
+                      <span className="flex-1 min-w-[6px] border-b border-dotted border-[#3A4054] mb-[4px]" />
+                      <span className="flex items-center gap-[7px] shrink-0 tabular-nums whitespace-nowrap">
+                        <span className="text-white font-normal">
+                          {isPending
+                            ? formatPrice(trade.triggerPrice ?? trade.entryPrice, decimals)
+                            : isOpen
+                            ? 'Open'
+                            : formatPrice(trade.closePrice, decimals)}
+                        </span>
+                        <span className="text-[#A8B0C6] text-[11.5px]">
+                          {formatSlashDateTime(trade.expiryTime)}
+                        </span>
+                      </span>
+                    </div>
+
+                    {/* Row 5: IP */}
+                    <div className="flex items-end justify-between gap-2 text-[12px] min-w-0">
+                      <span className="text-[#6D758C] shrink-0">IP</span>
+                      <span className="flex-1 min-w-[6px] border-b border-dotted border-[#3A4054] mb-[4px]" />
+                      <span className="flex items-center gap-[7px] shrink-0 tabular-nums whitespace-nowrap">
+                        <CountryFlagDot country={locationCountry} />
+                        <span className="text-white font-normal">{clientIp || '—'}</span>
+                      </span>
+                    </div>
+
+                    {/* Row 6: Amount */}
+                    <div className="flex items-end justify-between gap-2 text-[12px] min-w-0">
+                      <span className="text-[#6D758C] shrink-0">Amount</span>
+                      <span className="flex-1 min-w-[6px] border-b border-dotted border-[#3A4054] mb-[4px]" />
+                      <span className="flex items-center gap-[7px] shrink-0 tabular-nums whitespace-nowrap">
+                        <span
+                          className={`w-[16px] h-[16px] rounded-full flex items-center justify-center shrink-0 ${
+                            isBuy
+                              ? 'bg-[#0FAF59]/20 text-[#0FAF59]'
+                              : 'bg-[#DB4635]/20 text-[#DB4635]'
+                          }`}
+                        >
+                          {isBuy ? (
+                            <ArrowUp className="w-[10px] h-[10px] stroke-[2.8]" />
+                          ) : (
+                            <ArrowDown className="w-[10px] h-[10px] stroke-[2.8]" />
+                          )}
+                        </span>
+                        <span className="text-[13px] font-bold text-white">
+                          {formatAmount(trade.amount, currencySymbol)}
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Mobile Bottom Pagination Bar matching reference screenshot */}
+          <div className="flex items-center justify-between gap-[12px] pt-[14px] mt-auto shrink-0 select-none">
+            <button
+              type="button"
+              disabled={!canPrev}
+              aria-label="Previous page"
+              onClick={() => canPrev && setPage((p) => p - 1)}
+              className={`flex-1 h-[40px] rounded-[6px] bg-[#2D3346] flex items-center justify-center transition-colors ${
+                canPrev
+                  ? 'hover:bg-[#384057] active:bg-[#3F4862] cursor-pointer'
+                  : 'opacity-75 cursor-not-allowed'
+              }`}
+            >
+              <span
+                className={`w-[20px] h-[20px] rounded-full flex items-center justify-center shrink-0 ${
+                  canPrev ? 'bg-white text-[#2D3346]' : 'bg-[#636B82] text-[#2D3346]'
+                }`}
+              >
+                <ChevronLeft className="w-[13px] h-[13px] stroke-[2.8]" />
+              </span>
+            </button>
+
+            <span className="min-w-[36px] text-center text-[13.5px] font-medium text-white tabular-nums px-1">
+              {page}/{totalPages}
+            </span>
+
+            <button
+              type="button"
+              disabled={!canNext}
+              aria-label="Next page"
+              onClick={() => canNext && setPage((p) => p + 1)}
+              className={`flex-1 h-[40px] rounded-[6px] bg-[#2D3346] flex items-center justify-center transition-colors ${
+                canNext
+                  ? 'hover:bg-[#384057] active:bg-[#3F4862] cursor-pointer'
+                  : 'opacity-75 cursor-not-allowed'
+              }`}
+            >
+              <span
+                className={`w-[20px] h-[20px] rounded-full flex items-center justify-center shrink-0 ${
+                  canNext ? 'bg-white text-[#2D3346]' : 'bg-[#636B82] text-[#2D3346]'
+                }`}
+              >
+                <ChevronRight className="w-[13px] h-[13px] stroke-[2.8]" />
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Desktop Trades Table (unchanged) */}
+        <div className="hidden md:block w-full overflow-x-auto dark-scroll pb-[14px]">
           <div className="min-w-[1040px] w-full">
             {/* Header Row */}
             <div className="grid grid-cols-[minmax(155px,1.25fr)_minmax(240px,1.9fr)_minmax(56px,0.45fr)_minmax(145px,1.15fr)_minmax(145px,1.15fr)_minmax(135px,1.05fr)_minmax(118px,0.9fr)_minmax(100px,0.75fr)] items-center gap-x-[10px] px-[12px] sm:px-[16px] lg:px-[22px] pb-[14px] border-b border-white/[0.06] text-[12px] font-normal text-[#848CA6]">

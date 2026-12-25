@@ -157,16 +157,16 @@ export const MobileTradesDrawer: React.FC<MobileTradesDrawerProps> = ({
 
   return (
     <div
-      className="flex md:hidden flex-col w-full h-[46dvh] min-h-[260px] max-h-[430px] bg-[#222634] border-t border-[#2E3447] rounded-t-[10px] shrink-0 select-none z-30 overflow-hidden shadow-[0_-12px_32px_rgba(0,0,0,0.45)]"
+      className="mob-drawer-up flex md:hidden flex-col w-full h-[46dvh] min-h-[260px] max-h-[430px] bg-[#222634] border-t border-[#2E3447] rounded-t-[10px] shrink-0 select-none z-30 overflow-hidden shadow-[0_-12px_32px_rgba(0,0,0,0.45)]"
       style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
-      {/* Top Tabs matching IMG_0300 & IMG_0301 */}
+      {/* Top Tabs */}
       <div className="flex items-stretch shrink-0 h-[44px] bg-[#2C3142]">
         <button
           type="button"
           onClick={() => setActiveTab('trades')}
           aria-label={t('trades')}
-          className={`flex-1 flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+          className={`mob-press flex-1 flex items-center justify-center gap-2 transition-colors cursor-pointer ${
             activeTab === 'trades'
               ? 'bg-[#222634] border-t-[2px] border-t-[#0095FF] text-white'
               : 'bg-[#2C3142] text-[#DCE1EE] rounded-br-[8px]'
@@ -203,7 +203,7 @@ export const MobileTradesDrawer: React.FC<MobileTradesDrawerProps> = ({
           type="button"
           onClick={() => setActiveTab('orders')}
           aria-label={t('orders')}
-          className={`flex-1 flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+          className={`mob-press flex-1 flex items-center justify-center gap-2 transition-colors cursor-pointer ${
             activeTab === 'orders'
               ? 'bg-[#222634] border-t-[2px] border-t-[#0095FF] text-white'
               : 'bg-[#2C3142] text-[#DCE1EE] rounded-bl-[8px]'
@@ -308,7 +308,7 @@ export const MobileTradesDrawer: React.FC<MobileTradesDrawerProps> = ({
                               [tr.id]: !prev[tr.id],
                             }))
                           }
-                          className="relative w-full pl-6 text-left flex flex-col cursor-pointer"
+                          className="mob-press relative w-full pl-6 text-left flex flex-col cursor-pointer"
                         >
                           <ChevronDown
                             className={`w-[15px] h-[15px] text-[#9BA3BC] absolute left-0 top-[2px] transition-transform ${
@@ -369,7 +369,7 @@ export const MobileTradesDrawer: React.FC<MobileTradesDrawerProps> = ({
                         </button>
 
                         {isExpanded && (
-                          <div className="pt-1.5 pl-6">
+                          <div className="mob-fade-pop pt-1.5 pl-6">
                             <MobileTradeMiniChart
                               trade={tr}
                               currentRefPrice={refPrice}

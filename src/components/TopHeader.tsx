@@ -164,7 +164,7 @@ const AccountSwitcherPanel: React.FC<AccountSwitcherPanelProps> = ({
   const liveTier = getLiveTierInfo(liveBalance, accountCurrency);
 
   return (
-    <div className="modal-pop-120fps fixed md:absolute left-2 right-2 top-[50px] md:left-auto md:right-0 md:top-auto md:mt-1.5 md:w-[376px] max-w-[calc(100vw-16px)] md:max-w-none max-h-[calc(100dvh-60px)] overflow-y-auto overflow-x-hidden dark-scroll bg-[#000000] border border-[#1E212B] rounded-[6px] p-[9px] shadow-[0_20px_50px_rgba(0,0,0,0.85)] flex items-stretch gap-1.5 z-50 select-none">
+    <div className="mob-panel-slide-in md:modal-pop-120fps fixed md:absolute left-2 right-2 top-[calc(50px+env(safe-area-inset-top,0px))] md:left-auto md:right-0 md:top-auto md:mt-1.5 md:w-[376px] max-w-[calc(100vw-16px)] md:max-w-none max-h-[calc(100dvh-60px-env(safe-area-inset-top,0px))] overflow-y-auto overflow-x-hidden dark-scroll bg-[#000000] border border-[#1E212B] rounded-[6px] p-[9px] shadow-[0_20px_50px_rgba(0,0,0,0.85)] flex items-stretch gap-1.5 z-50 select-none">
       {/* Left Column: Account Details & Live / Demo Switcher Card (#1C1F2D inside #000000 frame) */}
       <div className="flex-1 bg-[#1C1F2D] border border-[#262936] rounded-[6px] p-3 min-[340px]:p-3.5 flex flex-col min-w-0">
         {/* Top Tier Status (STANDARD / PRO / VIP) + Split Eye Button */}
@@ -587,18 +587,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
   return (
     <header
-      className="h-[46px] md:h-[63px] bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] shrink-0 z-40 relative"
+      className="mob-header-bar pt-[env(safe-area-inset-top,0px)] h-[calc(48px+env(safe-area-inset-top,0px))] md:pt-0 md:h-[63px] bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] shrink-0 z-40 relative"
     >
-      {/* MOBILE HEADER (< 768px) — exact match to IMG_0290_8abcec74.PNG */}
-      <div className="flex md:hidden items-center justify-between h-full w-full max-w-full overflow-hidden px-1.5 min-[340px]:px-2.5 gap-1 min-[340px]:gap-2">
-        <div className="flex items-center gap-1 min-[340px]:gap-1.5 min-w-0 flex-1 overflow-hidden">
+      {/* MOBILE HEADER (< 768px) — exact match to reference recording */}
+      <div className="flex md:hidden items-center justify-between h-full w-full max-w-full overflow-hidden px-2 min-[340px]:px-2.5 gap-1.5 min-[340px]:gap-2">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
           <div className="relative min-w-0 max-w-full flex-shrink" ref={mobileDropdownRef}>
             <button
               onClick={() => {
                 setNotificationsOpen(false);
                 setAccountDropdownOpen((v) => !v);
               }}
-              className="h-[32px] px-1.5 min-[340px]:px-2.5 rounded-[5px] bg-[#2B3040] hover:bg-[#343B4F] flex items-center gap-1 min-[340px]:gap-1.5 cursor-pointer min-w-0 max-w-full"
+              className="mob-press h-[32px] px-2 min-[340px]:px-2.5 rounded-[5px] bg-[#2B3040] hover:bg-[#343B4F] flex items-center gap-1 min-[340px]:gap-1.5 cursor-pointer min-w-0 max-w-full transition-colors"
             >
               {!balanceHidden && (
                 <img
@@ -628,34 +628,41 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <ChevronDown className="w-3 h-3 min-[340px]:w-3.5 min-[340px]:h-3.5 text-[#9BA3BC] shrink-0" />
             </button>
             {accountDropdownOpen && (
-              <AccountSwitcherPanel
-                accountMode={accountMode}
-                liveBalance={liveBalance}
-                demoBalance={demoBalance}
-                accountCurrency={accountCurrency}
-                currencySymbol={currencyCfg.symbol}
-                balanceHidden={balanceHidden}
-                dailyLossLimit={dailyLossLimit}
-                dailyNetLoss={dailyNetLoss}
-                accountEmail={accountEmail}
-                accountId={accountId}
-                onSelectMode={(m) => {
-                  onToggleAccountMode(m);
-                  setAccountDropdownOpen(false);
-                }}
-                onToggleBalanceHidden={onToggleBalanceHidden}
-                onOpenExchangeCurrency={() => {
-                  setAccountDropdownOpen(false);
-                  onOpenExchangeCurrency();
-                }}
-                onOpenDailyLimit={() => {
-                  setAccountDropdownOpen(false);
-                  onOpenDailyLimit();
-                }}
-                onRefillDemo={onRefillDemo}
-                onSetDemoBalance={onSetDemoBalance}
-                onNavAction={handleNavAction}
-              />
+              <>
+                <div
+                  className="md:hidden fixed inset-0 top-[calc(48px+env(safe-area-inset-top,0px))] bg-black/45 backdrop-fade-120fps z-40"
+                  onClick={() => setAccountDropdownOpen(false)}
+                  aria-hidden="true"
+                />
+                <AccountSwitcherPanel
+                  accountMode={accountMode}
+                  liveBalance={liveBalance}
+                  demoBalance={demoBalance}
+                  accountCurrency={accountCurrency}
+                  currencySymbol={currencyCfg.symbol}
+                  balanceHidden={balanceHidden}
+                  dailyLossLimit={dailyLossLimit}
+                  dailyNetLoss={dailyNetLoss}
+                  accountEmail={accountEmail}
+                  accountId={accountId}
+                  onSelectMode={(m) => {
+                    onToggleAccountMode(m);
+                    setAccountDropdownOpen(false);
+                  }}
+                  onToggleBalanceHidden={onToggleBalanceHidden}
+                  onOpenExchangeCurrency={() => {
+                    setAccountDropdownOpen(false);
+                    onOpenExchangeCurrency();
+                  }}
+                  onOpenDailyLimit={() => {
+                    setAccountDropdownOpen(false);
+                    onOpenDailyLimit();
+                  }}
+                  onRefillDemo={onRefillDemo}
+                  onSetDemoBalance={onSetDemoBalance}
+                  onNavAction={handleNavAction}
+                />
+              </>
             )}
           </div>
 
@@ -666,7 +673,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 setNotificationsOpen((v) => !v);
               }}
               aria-label="Notifications"
-              className={`h-[32px] px-1.5 min-[340px]:px-2.5 rounded-[4px] transition-colors flex items-center gap-1 min-[340px]:gap-1.5 cursor-pointer shrink-0 ${
+              className={`mob-press h-[32px] px-1.5 min-[340px]:px-2.5 rounded-[4px] transition-colors flex items-center gap-1 min-[340px]:gap-1.5 cursor-pointer shrink-0 ${
                 notificationsOpen ? 'bg-[#363E54]' : 'bg-[#2B3040] hover:bg-[#343B4F]'
               }`}
             >
@@ -683,28 +690,36 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </button>
 
             {notificationsOpen && (
-              <div className="fixed left-2 right-2 top-[50px] z-50">
-                <NotificationsPopover
-                  alerts={alerts}
-                  globalNotifications={globalNotifications}
-                  unreadCount={totalUnreadBadge}
-                  readIds={readNotifIds}
-                  allRead={allNotifsRead}
-                  onMarkAllRead={handleMarkAllRead}
-                  onMarkOneRead={handleMarkOneRead}
-                  onAction={(act) => {
-                    setNotificationsOpen(false);
-                    onNotificationAction(act);
-                  }}
+              <>
+                <div
+                  className="md:hidden fixed inset-0 top-[calc(48px+env(safe-area-inset-top,0px))] bg-black/50 backdrop-fade-120fps z-40"
+                  onClick={() => setNotificationsOpen(false)}
+                  aria-hidden="true"
                 />
-              </div>
+                <div className="mob-notif-slide fixed left-2 right-2 top-[calc(52px+env(safe-area-inset-top,0px))] z-50">
+                  <NotificationsPopover
+                    alerts={alerts}
+                    globalNotifications={globalNotifications}
+                    unreadCount={totalUnreadBadge}
+                    readIds={readNotifIds}
+                    allRead={allNotifsRead}
+                    onMarkAllRead={handleMarkAllRead}
+                    onMarkOneRead={handleMarkOneRead}
+                    onClose={() => setNotificationsOpen(false)}
+                    onAction={(act) => {
+                      setNotificationsOpen(false);
+                      onNotificationAction(act);
+                    }}
+                  />
+                </div>
+              </>
             )}
           </div>
         </div>
 
         <button
           onClick={onOpenDeposit}
-          className="h-[32px] px-2 min-[340px]:px-3.5 rounded-[5px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[11.5px] min-[340px]:text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+          className="mob-press-strong h-[32px] px-2.5 min-[340px]:px-3.5 rounded-[5px] bg-[#0FAF59] hover:bg-[#13C264] transition-all text-white text-[11.5px] min-[340px]:text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
         >
           {t('deposit')}
         </button>

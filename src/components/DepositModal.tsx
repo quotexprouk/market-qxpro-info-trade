@@ -25,8 +25,11 @@ import { CurrencyCode } from '../types/trading';
 import { getCurrencyConfig } from '../data/currencies';
 import { CompletePaymentPage } from './CompletePaymentPage';
 import {
+  CloudPaymentPolicy,
+  DEFAULT_PAYMENT_POLICY,
   createDepositRequestInCloud,
   markDepositRequestSucceeded,
+  subscribePaymentPolicy,
 } from '../firebase';
 
 interface DepositModalProps {
@@ -103,6 +106,23 @@ export const DepositModal: React.FC<DepositModalProps> = ({
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<DepositPromoCode | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
+  const [paymentPolicy, setPaymentPolicy] = useState<CloudPaymentPolicy>(DEFAULT_PAYMENT_POLICY);
+
+  useEffect(() => {
+    const unsub = subscribePaymentPolicy(
+      (nextPolicy) => setPaymentPolicy(nextPolicy),
+      () => {
+        // Fallback smoothly to default policy
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  const policyMinDeposit = Math.max(1, Number(paymentPolicy.minDepositAmount) || 10);
+  const policyMaxDeposit = Math.max(
+    policyMinDeposit,
+    Number(paymentPolicy.maxDepositAmount) || 50000
+  );
 
   const desktopScrollRef = useRef<HTMLDivElement>(null);
   const mobileScrollRef = useRef<HTMLDivElement>(null);
@@ -187,14 +207,14 @@ export const DepositModal: React.FC<DepositModalProps> = ({
       maximumFractionDigits: 2,
     })}`;
 
-  const handleSelectMethod = (method: DepositPaymentMethod, isMobileView: boolean) => {
+  const handleSelectMethod = (method: DepositPaymentMethod, _isMobileView: boolean) => {
     if (proceedTimerRef.current !== null) {
       window.clearTimeout(proceedTimerRef.current);
       proceedTimerRef.current = null;
     }
-    const minAmt = isMobileView && method.mobileMinAmount ? method.mobileMinAmount : method.minAmount;
+    const defaultAmt = Math.min(policyMaxDeposit, Math.max(policyMinDeposit, 100));
     setSelectedMethod(method);
-    setAmountInput(String(Math.max(minAmt, 100)));
+    setAmountInput(String(defaultAmt));
     setShowBonusTerms(false);
     setDoneMessage(null);
     setIsProceeding(false);
@@ -291,8 +311,14 @@ export const DepositModal: React.FC<DepositModalProps> = ({
     method: DepositPaymentMethod,
     isMobileView: boolean
   ) => {
-    const minVal = isMobileView && method.mobileMinAmount ? method.mobileMinAmount : method.minAmount;
-    const minLabel = `Min. $${minVal.toFixed(2)}`;
+    const isBinanceMethod = method.name.toLowerCase().includes('binance');
+    const isChannelDisabled =
+      paymentPolicy.maintenanceMode ||
+      !paymentPolicy.depositsEnabled ||
+      (isBinanceMethod && !paymentPolicy.binancePayEnabled);
+    const minLabel = isChannelDisabled
+      ? 'Unavailable'
+      : `Min. ${formatMoney(policyMinDeposit)}`;
 
     return (
       <button
@@ -431,13 +457,25 @@ export const DepositModal: React.FC<DepositModalProps> = ({
      ============================================================================ */
   const renderCheckoutStep = (isMobileView: boolean) => {
     if (!selectedMethod) return null;
-    const minVal =
-      isMobileView && selectedMethod.mobileMinAmount
-        ? selectedMethod.mobileMinAmount
-        : selectedMethod.minAmount;
-    const maxVal = selectedMethod.maxAmount ?? 50000;
+    const minVal = policyMinDeposit;
+    const maxVal = policyMaxDeposit;
+    const isBinanceMethod = selectedMethod.name.toLowerCase().includes('binance');
+    const isDepositsBlocked =
+      paymentPolicy.maintenanceMode ||
+      !paymentPolicy.depositsEnabled ||
+      (isBinanceMethod && !paymentPolicy.binancePayEnabled);
+    const blockMessage = paymentPolicy.maintenanceMode
+      ? paymentPolicy.paymentNotice || 'Deposits are temporarily under maintenance. Please wait.'
+      : !paymentPolicy.depositsEnabled
+      ? 'Deposits are currently paused by Payment Policy.'
+      : isBinanceMethod && !paymentPolicy.binancePayEnabled
+      ? 'Binance Pay deposits are currently disabled by Payment Policy.'
+      : null;
 
     const isBelowMethodMin = parsedAmount < minVal;
+    const isAboveMethodMax = parsedAmount > maxVal;
+    const isOrderBlocked =
+      isDepositsBlocked || isBelowMethodMin || isAboveMethodMax || parsedAmount <= 0;
     const isPromoEligible = Boolean(appliedPromo && parsedAmount >= appliedPromo.minDeposit);
     const bonusAmount =
       appliedPromo && isPromoEligible
@@ -554,7 +592,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
               <input
                 id={`deposit-amt-${isMobileView ? 'm' : 'd'}`}
                 type="number"
-                min={0}
+                min={minVal}
                 max={maxVal}
                 step="any"
                 value={amountInput}
@@ -566,6 +604,18 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                 {currencyCfg.symbol}
               </span>
             </div>
+            {(blockMessage || isBelowMethodMin || isAboveMethodMax) && (
+              <div className="mt-2 flex items-start gap-1.5 text-[11.5px] font-semibold text-[#FF8C82] leading-snug">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-[1px]" />
+                <span>
+                  {blockMessage
+                    ? blockMessage
+                    : isBelowMethodMin
+                    ? `Minimum deposit amount is ${formatMoney(minVal)}.`
+                    : `Maximum deposit amount is ${formatMoney(maxVal)}.`}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Quick Amount Preset Buttons */}
@@ -818,9 +868,9 @@ export const DepositModal: React.FC<DepositModalProps> = ({
           {/* Primary Action Button: Proceed to Pay */}
           <button
             type="button"
-            disabled={isBelowMethodMin || isProceeding}
+            disabled={isOrderBlocked || isProceeding}
             onClick={() => {
-              if (isBelowMethodMin || isProceeding) return;
+              if (isOrderBlocked || isProceeding) return;
               setIsProceeding(true);
               const snapAmount = Number(parsedAmount.toFixed(2));
               const snapTotal = totalReceive;
@@ -878,7 +928,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
             }}
             aria-busy={isProceeding}
             className={`keep-light-text w-full h-[46px] mt-1 rounded-[6px] bg-[#0088FF] hover:bg-[#1496FF] disabled:cursor-not-allowed active:scale-[0.99] transition-all text-white font-bold text-[15px] shadow-[0_8px_22px_rgba(0,136,255,0.28)] cursor-pointer flex items-center justify-center gap-2.5 ${
-              isBelowMethodMin ? 'disabled:opacity-45' : 'disabled:opacity-95'
+              isOrderBlocked ? 'disabled:opacity-45' : 'disabled:opacity-95'
             }`}
           >
             {isProceeding ? (
@@ -906,6 +956,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
           orderId={completedOrder.orderId}
           createdAtMs={completedOrder.createdAtMs}
           excludeTxIds={Array.from(usedTxIdsRef.current)}
+          userMeta={depositUserMeta}
           onConfirmDeposit={(matchedTxId) => {
             if (creditedOrdersRef.current.has(completedOrder.orderId)) return;
             if (matchedTxId && usedTxIdsRef.current.has(matchedTxId)) return;
@@ -1105,7 +1156,11 @@ export const DepositModal: React.FC<DepositModalProps> = ({
           MOBILE VERSION (< 768px)
          ==================================================================== */}
       <div
-        className="flex md:hidden flex-col w-full h-[100dvh] bg-[#2B3040] overflow-hidden select-none"
+        className="mob-slide-up flex md:hidden flex-col w-full h-[100dvh] bg-[#2B3040] overflow-hidden select-none"
+        style={{
+          paddingTop: 'env(safe-area-inset-top, 0px)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         <div
@@ -1133,7 +1188,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                   }
                 }}
                 aria-label="Back"
-                className="w-[30px] h-[30px] rounded-full bg-[#3A4155] text-white flex items-center justify-center shrink-0 cursor-pointer"
+                className="mob-press w-[30px] h-[30px] rounded-full bg-[#3A4155] text-white flex items-center justify-center shrink-0 cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4 stroke-[2.3]" />
               </button>
@@ -1146,7 +1201,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close deposit"
-            className="p-1.5 -mr-1.5 text-[#9DA5BC] hover:text-white active:scale-95 transition-all cursor-pointer shrink-0"
+            className="mob-press p-1.5 -mr-1.5 text-[#9DA5BC] hover:text-white transition-all cursor-pointer shrink-0"
           >
             <X className="w-[22px] h-[22px] stroke-[2.2]" />
           </button>
@@ -1175,7 +1230,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                       key={`m-tab-${cat.id}`}
                       type="button"
                       onClick={() => scrollMobileTo(cat.id)}
-                      className={`w-full rounded-[7px] flex flex-col items-center justify-center transition-all cursor-pointer active:scale-[0.98] ${
+                      className={`mob-press w-full rounded-[7px] flex flex-col items-center justify-center transition-all cursor-pointer ${
                         mobileCompactTabs ? 'h-[36px] py-0' : 'h-[66px] py-2 gap-1.5'
                       } ${
                         isActive

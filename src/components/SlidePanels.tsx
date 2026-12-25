@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   ChevronLeft,
@@ -9,9 +9,6 @@ import {
   Info,
   ArrowUp,
   ArrowDown,
-  Settings,
-  LogOut,
-  MessageSquare,
 } from 'lucide-react';
 import { AssetPair, TradeOrder } from '../types/trading';
 import {
@@ -445,6 +442,56 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
   const [inspectedTrader, setInspectedTrader] = useState<LeaderboardTrader | null>(null);
   const [placedSignalIds, setPlacedSignalIds] = useState<Record<string, boolean>>({});
   const [pendingConfirmSignal, setPendingConfirmSignal] = useState<AutoSignalItem | null>(null);
+  const [installNotice, setInstallNotice] = useState<string | null>(null);
+  const deferredInstallPromptRef = useRef<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  } | null>(null);
+  const installNoticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      deferredInstallPromptRef.current = e as unknown as {
+        prompt: () => Promise<void>;
+        userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+      };
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      if (installNoticeTimerRef.current !== null) {
+        window.clearTimeout(installNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleInstallAppClick = async () => {
+    const promptEvent = deferredInstallPromptRef.current;
+    if (promptEvent) {
+      try {
+        await promptEvent.prompt();
+        await promptEvent.userChoice;
+      } catch {
+        // Ignore cancelled prompt errors
+      }
+      deferredInstallPromptRef.current = null;
+      return;
+    }
+    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    setInstallNotice(
+      isIos
+        ? 'Tap Share, then "Add to Home Screen" to install.'
+        : 'Open your browser menu and select "Install app" or "Add to Home screen".'
+    );
+    if (installNoticeTimerRef.current !== null) {
+      window.clearTimeout(installNoticeTimerRef.current);
+    }
+    installNoticeTimerRef.current = window.setTimeout(() => {
+      setInstallNotice(null);
+      installNoticeTimerRef.current = null;
+    }, 3600);
+  };
 
   // Daily 06:00 AM -> 06:00 AM local timezone Leaderboard calculation
   const cycleInfo = useMemo(
@@ -602,11 +649,11 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
   };
 
   return (
-    <div className="slide-panel-120fps fixed md:relative inset-0 md:inset-auto w-full md:w-[280px] h-full bg-[#1C1F2D] flex flex-col shrink-0 z-40 md:z-30 shadow-2xl md:shadow-none select-none">
-      {/* MENU VIEW — Desktop shows Analytics/TOP/Signals; Mobile matches IMG_0292_0d74e400.PNG */}
+    <div className="slide-panel-120fps mob-more-slide-fade fixed md:relative inset-0 md:inset-auto w-full md:w-[280px] h-full bg-[#1C1F2D] flex flex-col shrink-0 z-40 md:z-30 shadow-2xl md:shadow-none select-none">
+      {/* MENU VIEW — Desktop shows Analytics/TOP/Signals; Mobile matches reference iPhone 12 Pro More page */}
       {subMode === 'menu' && (
         <>
-          <div className="px-4 md:px-4 pt-4 pb-3 flex items-center justify-between shrink-0">
+          <div className="px-3 md:px-4 pt-3.5 md:pt-4 pb-3 flex items-center justify-between shrink-0">
             <h2 className="text-[22px] md:text-[17px] font-bold text-white leading-tight">
               {t('moreTitle')}
             </h2>
@@ -614,40 +661,56 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close More panel"
-              className="text-[#7D859F] hover:text-white cursor-pointer p-1 -mr-1"
+              className="mob-press text-[#61636C] md:text-[#7D859F] hover:text-white cursor-pointer p-1 -mr-1 transition-colors"
             >
-              <X className="w-5 h-5 md:w-4 md:h-4" />
+              <X className="w-[20px] h-[20px] md:w-4 md:h-4 stroke-[1.75]" />
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto dark-scroll px-4 pb-4 flex flex-col">
-            {/* Cards: Market (mobile only, blue badge 4), Analytics, TOP, Signals */}
-            <div className="flex flex-col gap-2.5 md:gap-3">
+          <div className="flex-1 overflow-y-auto dark-scroll px-3 md:px-4 pb-4 flex flex-col">
+            {/* Cards: Market (mobile only, blue badge 5), Analytics, TOP, Signals */}
+            <div className="flex flex-col gap-[10px] md:gap-3">
               <button
                 type="button"
                 onClick={() => onOpenMarket?.()}
-                className="flex md:hidden w-full h-[54px] px-4 rounded-[6px] bg-[#252938] hover:bg-[#2E3346] transition-colors items-center justify-between cursor-pointer group"
+                className="mob-press flex md:hidden w-full h-[50px] px-3.5 rounded-[6px] bg-[#282A38] hover:bg-[#313445] transition-colors items-center justify-between cursor-pointer group"
               >
                 <div className="flex items-center gap-3.5">
                   <img
-                    src="/assets/icons/icon_market.png"
+                    src="/assets/icons/more/more_market.png"
                     alt="Market"
-                    className="w-[22px] h-[22px] object-contain shrink-0 theme-invert-icon"
+                    className="w-[21px] h-[21px] object-contain shrink-0"
+                    draggable={false}
                   />
-                  <span className="text-[15.5px] font-bold text-white">{t('navMarket')}</span>
+                  <span className="text-[15px] font-bold text-white">{t('navMarket')}</span>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="w-[20px] h-[20px] rounded-full bg-[#0095FF] text-white text-[11px] font-bold flex items-center justify-center leading-none">
-                    4
+                <div className="flex items-center gap-2.5">
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#2B99FF] text-white text-[11px] font-bold flex items-center justify-center leading-none tabular-nums">
+                    5
                   </span>
-                  <ChevronRight className="w-4 h-4 text-[#B6BED4] shrink-0" />
+                  <ChevronRight className="w-[15px] h-[15px] text-[#C8CDD8] shrink-0" />
                 </div>
               </button>
 
               {[
-                { id: 'analytics', label: t('analyticsTitle'), icon: '/assets/icons/more_analytics.png' },
-                { id: 'top', label: t('topTitle'), icon: '/assets/icons/more_top.png' },
-                { id: 'signals', label: t('signalsTitle'), icon: '/assets/icons/more_signals.png' },
+                {
+                  id: 'analytics',
+                  label: t('analyticsTitle'),
+                  mobileIcon: '/assets/icons/more/more_analytics.png',
+                  desktopIcon: '/assets/icons/more_analytics.png',
+                },
+                {
+                  id: 'top',
+                  label: t('topTitle'),
+                  mobileIcon: '/assets/icons/more/more_top.png',
+                  desktopIcon: '/assets/icons/more_top.png',
+                },
+                {
+                  id: 'signals',
+                  label: t('signalsTitle'),
+                  mobileIcon: '/assets/icons/more/more_signals.png',
+                  desktopIcon: '/assets/icons/more_signals.png',
+                },
               ].map((item) => (
                 <button
                   key={item.id}
@@ -657,25 +720,32 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                     else if (item.id === 'top') setSubMode('leaderboard');
                     else if (item.id === 'signals') setSubMode('signals');
                   }}
-                  className="w-full h-[54px] md:h-[56px] px-4 rounded-[6px] bg-[#252938] md:bg-[#282D3E] hover:bg-[#2E3346] md:hover:bg-[#31384D] transition-colors flex items-center justify-between cursor-pointer group"
+                  className="mob-press w-full h-[50px] md:h-[56px] px-3.5 md:px-4 rounded-[6px] bg-[#282A38] md:bg-[#282D3E] hover:bg-[#313445] md:hover:bg-[#31384D] transition-colors flex items-center justify-between cursor-pointer group"
                 >
                   <div className="flex items-center gap-3.5">
                     <img
-                      src={item.icon}
+                      src={item.mobileIcon}
                       alt={item.label}
-                      className="w-[24px] md:w-[32px] h-[20px] object-contain shrink-0"
+                      className="w-[21px] h-[21px] md:hidden object-contain shrink-0"
+                      draggable={false}
                     />
-                    <span className="text-[15.5px] md:text-[13.5px] font-bold text-white">
+                    <img
+                      src={item.desktopIcon}
+                      alt={item.label}
+                      className="hidden md:block w-[32px] h-[20px] object-contain shrink-0"
+                      draggable={false}
+                    />
+                    <span className="text-[15px] md:text-[13.5px] font-bold text-white">
                       {item.label}
                     </span>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[#B6BED4] md:text-[#8E96B0] group-hover:text-white transition-colors shrink-0" />
+                  <ChevronRight className="w-[15px] h-[15px] md:w-4 md:h-4 text-[#C8CDD8] md:text-[#8E96B0] group-hover:text-white transition-colors shrink-0" />
                 </button>
               ))}
             </div>
 
-            {/* Mobile Extra Links matching IMG_0292_0d74e400.PNG */}
-            <div className="flex md:hidden flex-col mt-3">
+            {/* Mobile Extra Links + Settings/Logout + Install App / Join Us matching reference */}
+            <div className="flex md:hidden flex-col mt-2.5">
               {(
                 [
                   [t('deposit'), onOpenDeposit],
@@ -688,42 +758,87 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   key={label}
                   type="button"
                   onClick={() => handler?.()}
-                  className="w-full text-left px-3 py-3 text-[15.5px] font-medium text-white hover:bg-[#252938]/50 rounded-[5px] transition-colors cursor-pointer"
+                  className="mob-press w-full text-left px-3 py-[10px] text-[15px] font-normal text-white hover:bg-[#282A38]/55 rounded-[5px] transition-colors cursor-pointer"
                 >
                   {label}
                 </button>
               ))}
 
-              <div className="border-t border-[#2E3346] my-2" />
+              <div className="border-t border-[#333642] mt-2 mb-3.5" />
 
-              <div className="flex items-center justify-between px-3 py-2.5">
+              <div className="flex items-center justify-between px-2.5 pb-4">
                 <button
                   type="button"
                   onClick={() => onOpenSettings?.()}
-                  className="flex items-center gap-2.5 text-[#0095FF] hover:text-[#3DB1FF] text-[15.5px] font-medium cursor-pointer"
+                  className="mob-press flex items-center gap-2.5 text-[#026FD3] hover:text-[#2B99FF] text-[15px] font-normal cursor-pointer transition-colors"
                 >
-                  <Settings className="w-[20px] h-[20px]" />
+                  <img
+                    src="/assets/icons/more/more_settings.png"
+                    alt=""
+                    aria-hidden="true"
+                    className="w-[21px] h-[21px] object-contain shrink-0"
+                    draggable={false}
+                  />
                   <span>{t('settingsTitle')}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onOpenLogout?.()}
-                  className="flex items-center gap-2 text-[#E05246] hover:text-[#FF6E62] text-[15.5px] font-medium cursor-pointer"
+                  className="mob-press flex items-center gap-2 text-[#DB4635] hover:text-[#EB5F4E] text-[15px] font-normal cursor-pointer transition-colors"
                 >
-                  <LogOut className="w-[18px] h-[18px]" />
+                  <img
+                    src="/assets/icons/more/more_logout.png"
+                    alt=""
+                    aria-hidden="true"
+                    className="w-[16px] h-[16px] object-contain shrink-0"
+                    draggable={false}
+                  />
                   <span>{t('logout')}</span>
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onOpenJoinUs?.()}
-                className="mt-3 w-full h-[46px] rounded-[6px] bg-[#1E2D45] hover:bg-[#253755] transition-colors flex items-center justify-center gap-2.5 cursor-pointer"
-              >
-                <MessageSquare className="w-[18px] h-[18px] text-[#0095FF]" />
-                <span className="text-[15.5px] font-bold text-white">Join Us</span>
-              </button>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={handleInstallAppClick}
+                  className="mob-press-strong h-[40px] px-3 rounded-[5px] bg-[#162F4E] hover:bg-[#1C3B62] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <img
+                    src="/assets/icons/more/more_android.png"
+                    alt=""
+                    aria-hidden="true"
+                    className="w-[19px] h-[19px] object-contain shrink-0"
+                    draggable={false}
+                  />
+                  <span className="text-[14px] font-bold text-white whitespace-nowrap">
+                    Install App
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenJoinUs?.()}
+                  className="mob-press-strong h-[40px] px-3 rounded-[5px] bg-[#162F4E] hover:bg-[#1C3B62] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <img
+                    src="/assets/icons/more/more_join_us.png"
+                    alt=""
+                    aria-hidden="true"
+                    className="w-[19px] h-[19px] object-contain shrink-0"
+                    draggable={false}
+                  />
+                  <span className="text-[14px] font-bold text-white whitespace-nowrap">
+                    Join Us
+                  </span>
+                </button>
+              </div>
+
+              {installNotice && (
+                <div className="mob-fade-pop mt-3 px-3 py-2 rounded-[6px] bg-[#282A38] border border-[#333642] text-[12px] text-[#D8DFEE] text-center">
+                  {installNotice}
+                </div>
+              )}
             </div>
           </div>
         </>
