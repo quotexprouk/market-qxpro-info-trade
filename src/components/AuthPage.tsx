@@ -1591,7 +1591,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   return (
     <div
       ref={scrollContainerRef}
-      className="fixed inset-0 h-screen h-[100dvh] w-full bg-[#1C1F2D] text-white overflow-y-auto overflow-x-hidden auth-page-scroll select-none"
+      className="fixed inset-0 w-full bg-[#1C1F2D] text-white overflow-y-auto overflow-x-hidden auth-page-scroll select-none"
     >
       {/* Top Slide-Down 6-Digit Verification Notification Banner */}
       <LoginCodeBanner

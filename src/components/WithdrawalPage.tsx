@@ -930,7 +930,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   );
 
   return (
-    <div className="flex-1 w-full h-full overflow-y-auto lg:overflow-hidden dark-scroll bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] text-white">
+    <div className="flex-1 min-h-0 w-full h-full overflow-y-auto lg:overflow-hidden dark-scroll bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] text-white">
       <div className="m-[8px] md:m-[10px] px-[10px] pt-[8px] pb-[14px] sm:p-[12px] lg:p-[10px] xl:p-[14px] bg-[#212634] rounded-[6px] md:rounded-[4px] min-h-[calc(100%-16px)] md:min-h-[calc(100%-20px)] lg:h-[calc(100%-20px)] flex flex-col">
         {/* Top Sub-Navigation Header (mobile uses FloatingOverlayPortal downward fade-in) */}
         <div className="mb-[2px] md:mb-[14px] lg:mb-[12px] xl:mb-[18px] min-h-[46px] shrink-0">

@@ -376,7 +376,7 @@ export const TradesPage: React.FC<TradesPageProps> = ({
   };
 
   return (
-    <div className="flex-1 w-full h-full overflow-y-auto dark-scroll bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] text-white">
+    <div className="flex-1 min-h-0 w-full h-full overflow-y-auto dark-scroll bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] text-white">
       <div className="m-[8px] md:m-[10px] px-[10px] pt-[8px] pb-[12px] md:p-[10px] bg-[#212634] rounded-[6px] md:rounded-[4px] flex flex-col min-h-[calc(100%-16px)] md:min-h-[calc(100%-20px)]">
         {/* Top Sub-Navigation Header */}
         <div className="mb-[6px] md:mb-[20px] min-h-[46px] shrink-0">

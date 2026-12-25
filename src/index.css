@@ -1396,8 +1396,9 @@
   body,
   #root {
     overscroll-behavior: none;
-    height: 100dvh;
-    max-height: 100dvh;
+    overflow: hidden;
+    height: 100%;
+    max-height: 100%;
   }
 
   .mob-dock-scroll {

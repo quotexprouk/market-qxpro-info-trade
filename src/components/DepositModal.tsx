@@ -1184,7 +1184,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
           MOBILE VERSION (< 768px)
          ==================================================================== */}
       <div
-        className="mob-slide-up flex md:hidden flex-col w-full h-[100dvh] bg-[#2B3040] overflow-hidden select-none"
+        className="mob-slide-up flex md:hidden flex-col w-full h-full bg-[#2B3040] overflow-hidden select-none"
         style={{
           paddingTop: 'env(safe-area-inset-top, 0px)',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',

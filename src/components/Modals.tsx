@@ -176,7 +176,7 @@ export const Modals: React.FC<ModalsProps> = ({
     modal.type === 'pairInfo'
       ? 'max-w-[780px] overflow-visible bg-transparent'
       : modal.type === 'pairPicker'
-      ? 'max-w-full w-full h-[100dvh]'
+      ? 'max-w-full w-full h-full'
       : modal.type === 'runOutOfFunds'
       ? 'max-w-[730px] bg-[#2B3040] rounded-[6px] overflow-hidden trade-opened-toast-enter'
       : modal.type === 'accountTypeChanged'

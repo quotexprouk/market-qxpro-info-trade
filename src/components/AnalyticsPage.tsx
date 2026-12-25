@@ -569,7 +569,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const winRingColor = stats.winRate >= 70 ? '#0FAF59' : '#F5A623';
 
   return (
-    <div className="flex-1 bg-[#1C1F2D] overflow-y-auto dark-scroll select-none">
+    <div className="flex-1 min-h-0 bg-[#1C1F2D] overflow-y-auto dark-scroll select-none">
       <main className="m-[10px] p-[10px] bg-[#212634] rounded-[4px] min-h-[calc(100%-20px)]">
         <SubNavHeader
           activeTab="analytics"

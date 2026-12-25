@@ -7069,7 +7069,9 @@ function AppWorkspace() {
       ref={appContainerRef}
       data-theme={settings.theme}
       className={`${
-        isFullscreen ? 'fixed inset-0 z-[100] w-full h-full' : 'h-screen h-[100dvh] w-full max-w-full'
+        isFullscreen
+          ? 'fixed inset-0 z-[100] w-full'
+          : 'fixed inset-0 md:relative md:inset-auto w-full max-w-full md:h-screen md:h-[100dvh]'
       } bg-[#1C1F2D] text-white flex flex-col overflow-hidden`}
     >
       {/* Top Header (kept in native OS fullscreen; collapses in iframe viewport-fullscreen fallback) */}

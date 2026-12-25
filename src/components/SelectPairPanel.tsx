@@ -74,7 +74,7 @@ export const SelectPairPanel: React.FC<SelectPairPanelProps> = ({
 
   if (mobileModal) {
     return (
-      <div className="mob-slide-up select-pair-panel bg-[#1B1D24] flex flex-col w-full h-[100dvh] select-none font-['Roboto',Arial,Helvetica,sans-serif] overflow-hidden">
+      <div className="mob-slide-up select-pair-panel bg-[#1B1D24] flex flex-col w-full h-full select-none font-['Roboto',Arial,Helvetica,sans-serif] overflow-hidden">
         {/* Mobile Header */}
         <div
           className="px-4 pb-3 flex items-center justify-between shrink-0"
