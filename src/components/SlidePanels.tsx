@@ -653,8 +653,8 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
       {/* MENU VIEW — Desktop shows Analytics/TOP/Signals; Mobile matches reference iPhone 12 Pro More page */}
       {subMode === 'menu' && (
         <>
-          <div className="px-3 md:px-4 pt-3.5 md:pt-4 pb-3 flex items-center justify-between shrink-0">
-            <h2 className="text-[22px] md:text-[17px] font-bold text-white leading-tight">
+          <div className="px-3.5 md:px-4 pt-[clamp(10px,1.8svh,15px)] md:pt-4 pb-[clamp(10px,1.8svh,14px)] md:pb-3 flex items-center justify-between shrink-0">
+            <h2 className="text-[23px] md:text-[17px] font-bold text-white leading-tight">
               {t('moreTitle')}
             </h2>
             <button
@@ -667,25 +667,25 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto dark-scroll px-3 md:px-4 pb-4 flex flex-col">
+          <div className="flex-1 min-h-0 overflow-y-auto dark-scroll px-3.5 md:px-4 pb-[clamp(12px,2svh,18px)] md:pb-4 flex flex-col">
             {/* Cards: Market (mobile only, blue badge 5), Analytics, TOP, Signals */}
-            <div className="flex flex-col gap-[10px] md:gap-3">
+            <div className="flex flex-col gap-[clamp(9px,1.5svh,12px)] md:gap-3">
               <button
                 type="button"
                 onClick={() => onOpenMarket?.()}
-                className="mob-press flex md:hidden w-full h-[50px] px-3.5 rounded-[6px] bg-[#282A38] hover:bg-[#313445] transition-colors items-center justify-between cursor-pointer group"
+                className="mob-press flex md:hidden w-full h-[clamp(46px,7.2svh,54px)] px-3.5 rounded-[6px] bg-[#282A38] hover:bg-[#313445] transition-colors items-center justify-between cursor-pointer group"
               >
                 <div className="flex items-center gap-3.5">
                   <img
                     src="/assets/icons/more/more_market.png"
                     alt="Market"
-                    className="w-[21px] h-[21px] object-contain shrink-0"
+                    className="w-[22px] h-[22px] object-contain shrink-0"
                     draggable={false}
                   />
-                  <span className="text-[15px] font-bold text-white">{t('navMarket')}</span>
+                  <span className="text-[15.5px] font-bold text-white">{t('navMarket')}</span>
                 </div>
                 <div className="flex items-center gap-2.5">
-                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#2B99FF] text-white text-[11px] font-bold flex items-center justify-center leading-none tabular-nums">
+                  <span className="min-w-[19px] h-[19px] px-1 rounded-full bg-[#2B99FF] text-white text-[11px] font-bold flex items-center justify-center leading-none tabular-nums">
                     5
                   </span>
                   <ChevronRight className="w-[15px] h-[15px] text-[#C8CDD8] shrink-0" />
@@ -720,13 +720,13 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                     else if (item.id === 'top') setSubMode('leaderboard');
                     else if (item.id === 'signals') setSubMode('signals');
                   }}
-                  className="mob-press w-full h-[50px] md:h-[56px] px-3.5 md:px-4 rounded-[6px] bg-[#282A38] md:bg-[#282D3E] hover:bg-[#313445] md:hover:bg-[#31384D] transition-colors flex items-center justify-between cursor-pointer group"
+                  className="mob-press w-full h-[clamp(46px,7.2svh,54px)] md:h-[56px] px-3.5 md:px-4 rounded-[6px] bg-[#282A38] md:bg-[#282D3E] hover:bg-[#313445] md:hover:bg-[#31384D] transition-colors flex items-center justify-between cursor-pointer group"
                 >
                   <div className="flex items-center gap-3.5">
                     <img
                       src={item.mobileIcon}
                       alt={item.label}
-                      className="w-[21px] h-[21px] md:hidden object-contain shrink-0"
+                      className="w-[22px] h-[22px] md:hidden object-contain shrink-0"
                       draggable={false}
                     />
                     <img
@@ -735,7 +735,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                       className="hidden md:block w-[32px] h-[20px] object-contain shrink-0"
                       draggable={false}
                     />
-                    <span className="text-[15px] md:text-[13.5px] font-bold text-white">
+                    <span className="text-[15.5px] md:text-[13.5px] font-bold text-white">
                       {item.label}
                     </span>
                   </div>
@@ -745,7 +745,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
             </div>
 
             {/* Mobile Extra Links + Settings/Logout + Install App / Join Us matching reference */}
-            <div className="flex md:hidden flex-col mt-2.5">
+            <div className="flex md:hidden flex-col mt-[clamp(6px,1.4svh,12px)]">
               {(
                 [
                   [t('deposit'), onOpenDeposit],
@@ -758,19 +758,19 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   key={label}
                   type="button"
                   onClick={() => handler?.()}
-                  className="mob-press w-full text-left px-3 py-[10px] text-[15px] font-normal text-white hover:bg-[#282A38]/55 rounded-[5px] transition-colors cursor-pointer"
+                  className="mob-press w-full text-left px-3 py-[clamp(8px,1.5svh,12px)] text-[15.5px] font-normal text-white hover:bg-[#282A38]/55 rounded-[5px] transition-colors cursor-pointer"
                 >
                   {label}
                 </button>
               ))}
 
-              <div className="border-t border-[#333642] mt-2 mb-3.5" />
+              <div className="border-t border-[#333642] mt-[clamp(6px,1.2svh,10px)] mb-[clamp(10px,1.8svh,15px)]" />
 
-              <div className="flex items-center justify-between px-2.5 pb-4">
+              <div className="flex items-center justify-between px-2.5 pb-[clamp(12px,2.1svh,18px)]">
                 <button
                   type="button"
                   onClick={() => onOpenSettings?.()}
-                  className="mob-press flex items-center gap-2.5 text-[#026FD3] hover:text-[#2B99FF] text-[15px] font-normal cursor-pointer transition-colors"
+                  className="mob-press flex items-center gap-2.5 text-[#026FD3] hover:text-[#2B99FF] text-[15.5px] font-normal cursor-pointer transition-colors"
                 >
                   <img
                     src="/assets/icons/more/more_settings.png"
@@ -785,7 +785,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenLogout?.()}
-                  className="mob-press flex items-center gap-2 text-[#DB4635] hover:text-[#EB5F4E] text-[15px] font-normal cursor-pointer transition-colors"
+                  className="mob-press flex items-center gap-2 text-[#DB4635] hover:text-[#EB5F4E] text-[15.5px] font-normal cursor-pointer transition-colors"
                 >
                   <img
                     src="/assets/icons/more/more_logout.png"
@@ -802,7 +802,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                 <button
                   type="button"
                   onClick={handleInstallAppClick}
-                  className="mob-press-strong h-[40px] px-3 rounded-[5px] bg-[#162F4E] hover:bg-[#1C3B62] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  className="mob-press-strong h-[clamp(38px,5.8svh,44px)] px-3 rounded-[5px] bg-[#162F4E] hover:bg-[#1C3B62] transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <img
                     src="/assets/icons/more/more_android.png"
@@ -819,7 +819,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenJoinUs?.()}
-                  className="mob-press-strong h-[40px] px-3 rounded-[5px] bg-[#162F4E] hover:bg-[#1C3B62] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  className="mob-press-strong h-[clamp(38px,5.8svh,44px)] px-3 rounded-[5px] bg-[#162F4E] hover:bg-[#1C3B62] transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <img
                     src="/assets/icons/more/more_join_us.png"
@@ -945,7 +945,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
             <button
               type="button"
               onClick={() => setShowRatingInfo((v) => !v)}
-              className="mob-press mt-2.5 md:mt-2 w-full h-[44px] md:h-[36px] rounded-[6px] md:rounded-[5px] bg-[#182740] md:bg-[#19273E] hover:bg-[#1E3150] flex items-center justify-center gap-2.5 md:gap-2 transition-colors cursor-pointer"
+              className="mob-press mt-2.5 md:mt-2 w-full h-[clamp(42px,6.4svh,48px)] md:h-[36px] rounded-[6px] md:rounded-[5px] bg-[#182740] md:bg-[#19273E] hover:bg-[#1E3150] flex items-center justify-center gap-2.5 md:gap-2 transition-colors cursor-pointer"
             >
               <img
                 src="/assets/icons/more/lb_gift_box.png"
@@ -967,10 +967,10 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
             )}
           </div>
 
-          {/* Leaderboard Top 20 Rows — 13 rows visible on mobile iPhone 12 Pro screen above bottom nav */}
+          {/* Leaderboard Top 20 Rows — 8 full rows + #9 peeking above bottom nav matching IMG_0530 */}
           <div
             onMouseLeave={() => setInspectedTrader(null)}
-            className="flex-1 overflow-y-auto dark-scroll px-3.5 md:px-3 md:pr-1.5 pb-1 md:pb-3"
+            className="flex-1 min-h-0 overflow-y-auto dark-scroll px-3.5 md:px-3 md:pr-1.5 pb-1 md:pb-3"
           >
             {rankedList.map((tr) => {
               const isHighlighted = liveInspectedTrader?.name === tr.name || tr.isCurrentUser;
@@ -979,7 +979,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   key={tr.isCurrentUser ? '__current_user__' : `${tr.name}-${tr.country}`}
                   onMouseEnter={() => setInspectedTrader(tr)}
                   onMouseLeave={() => setInspectedTrader(null)}
-                  className={`w-full h-[44px] min-h-[44px] md:h-auto md:py-1.5 px-1 md:px-1.5 md:rounded-[5px] border-b border-[#2A2E3D] md:border-[#262938] flex items-center justify-between gap-2 md:gap-1.5 text-left transition-colors md:cursor-pointer ${
+                  className={`w-full h-[clamp(41px,6.4svh,49px)] min-h-[41px] md:h-auto md:min-h-0 md:py-1.5 px-1 md:px-1.5 md:rounded-[5px] border-b border-[#2A2E3D] md:border-[#262938] flex items-center justify-between gap-2 md:gap-1.5 text-left transition-colors md:cursor-pointer ${
                     isHighlighted
                       ? 'bg-[#262936] md:bg-[#2B3040] md:border-b-transparent'
                       : 'bg-[#1C1F2D] md:hover:bg-[#2B3040]'
@@ -1228,36 +1228,36 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
       {subMode === 'signals' && (
         <>
           {/* Header */}
-          <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between shrink-0">
+          <div className="px-3.5 md:px-4 pt-[clamp(10px,1.7svh,14px)] md:pt-3.5 pb-[clamp(8px,1.3svh,12px)] md:pb-2.5 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setSubMode('menu')}
                 aria-label="Back to More"
-                className="text-[#8E96B0] hover:text-white cursor-pointer"
+                className="text-[#D7DCE8] md:text-[#8E96B0] hover:text-white cursor-pointer p-0.5 md:p-0"
               >
-                <ArrowLeft className="w-4 h-4" />
+                <ArrowLeft className="w-[18px] h-[18px] md:w-4 md:h-4" />
               </button>
-              <h2 className="text-[16px] font-bold text-white">Trading Signals</h2>
+              <h2 className="text-[20px] md:text-[16px] font-bold text-white leading-tight">Trading Signals</h2>
             </div>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close Trading Signals"
-              className="text-[#7D859F] hover:text-white cursor-pointer"
+              className="text-[#7D859F] hover:text-white cursor-pointer p-1 -mr-1 md:p-0 md:mr-0"
             >
-              <X className="w-4 h-4" />
+              <X className="w-[20px] h-[20px] md:w-4 md:h-4 stroke-[1.8]" />
             </button>
           </div>
 
           {/* ABOUT SIGNALS + CURRENT SIGNALS */}
-          <div className="px-3.5 pb-2.5 shrink-0">
+          <div className="px-3.5 pb-[clamp(8px,1.3svh,11px)] md:pb-2.5 shrink-0">
             <button
               type="button"
               onClick={() => setShowSignalsInfo((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1B253B] border border-[#253555] hover:bg-[#22304D] text-[10px] font-bold tracking-[0.04em] text-[#0095FF] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 md:py-1.5 rounded-full bg-[#1B253B] border border-[#253555] hover:bg-[#22304D] text-[10.5px] md:text-[10px] font-bold tracking-[0.04em] text-[#0095FF] cursor-pointer"
             >
-              <Info className="w-3.5 h-3.5" />
+              <Info className="w-4 h-4 md:w-3.5 md:h-3.5" />
               <span>ABOUT SIGNALS</span>
             </button>
 
@@ -1269,16 +1269,16 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
               </div>
             )}
 
-            <div className="flex items-center gap-1.5 mt-3">
+            <div className="flex items-center gap-1.5 mt-[clamp(10px,1.8svh,14px)] md:mt-3">
               <span className="w-[6px] h-[6px] rounded-full bg-[#0FAF59] animate-pulse" />
-              <span className="text-[10.5px] font-bold text-[#0FAF59] tracking-[0.04em]">
+              <span className="text-[11px] md:text-[10.5px] font-bold text-white md:text-[#0FAF59] tracking-[0.04em]">
                 CURRENT SIGNALS
               </span>
             </div>
           </div>
 
-          {/* 5-Minute Signal Cards */}
-          <div className="flex-1 overflow-y-auto dark-scroll px-3.5 pb-4 flex flex-col gap-2.5">
+          {/* 5-Minute Signal Cards — 3 full cards + partial 4th card peeking above bottom nav on mobile (IMG_0531) */}
+          <div className="flex-1 min-h-0 overflow-y-auto dark-scroll px-3.5 pb-2 md:pb-4 flex flex-col gap-[clamp(9px,1.6svh,13px)] md:gap-2.5">
             {activeSignals.map((sig) => {
               const payoutAmt = Number(
                 (sig.investment * (1 + sig.pair.payout5m / 100)).toFixed(2)
@@ -1300,7 +1300,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
               return (
                 <div
                   key={sig.id}
-                  className="bg-[#252A3C] border border-[#2F364C] rounded-[6px] p-3 flex flex-col gap-2"
+                  className="bg-[#252A3C] border border-[#2F364C] rounded-[6px] p-[clamp(11px,1.8svh,14px)] md:p-3 flex flex-col gap-[clamp(8px,1.4svh,11px)] md:gap-2 shrink-0"
                 >
                   {/* Pair + Scheduled Time */}
                   <div className="flex items-center justify-between gap-2">
@@ -1308,19 +1308,52 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                       <img
                         src={sig.pair.icon}
                         alt={sig.pair.symbol}
-                        className="w-[18px] h-[18px] rounded-full object-contain shrink-0"
+                        className="w-[22px] h-[22px] md:w-[18px] md:h-[18px] rounded-full object-contain shrink-0"
                       />
-                      <span className="text-[12.5px] font-bold text-white truncate">
+                      <span className="text-[14.5px] md:text-[12.5px] font-bold text-white truncate">
                         {sig.pair.symbol}
                       </span>
                     </div>
-                    <span className="text-[11.5px] font-bold text-[#0095FF] tabular-nums shrink-0">
+                    <span className="text-[13.5px] md:text-[11.5px] font-bold md:font-bold text-[#0095FF] tabular-nums shrink-0">
                       {formatTzHm(sig.startTimeMs, settings.timezoneOffsetMin)}
                     </span>
                   </div>
 
-                  {/* Investment + Direction Arrow + Payout */}
-                  <div className="flex items-center justify-between text-[11px]">
+                  {/* Mobile Single-Row Metadata matching IMG_0531 */}
+                  <div className="flex md:hidden items-center justify-between gap-2 text-[12px] min-w-0">
+                    <div className="flex items-center gap-1 min-w-0 whitespace-nowrap">
+                      <span className="text-[#8E96B0]">{t('investment')}</span>
+                      <span className="font-bold text-white tabular-nums">
+                        {sig.investment} {currencySymbol}
+                      </span>
+                      <span
+                        className={`w-[15px] h-[15px] rounded-full inline-flex items-center justify-center shrink-0 ${
+                          sig.direction === 'buy'
+                            ? 'bg-[#0FAF59]/20 text-[#0FAF59]'
+                            : 'bg-[#FF4D4F]/20 text-[#FF4D4F]'
+                        }`}
+                      >
+                        {sig.direction === 'buy' ? (
+                          <ArrowUp className="w-[10px] h-[10px] stroke-[2.75]" />
+                        ) : (
+                          <ArrowDown className="w-[10px] h-[10px] stroke-[2.75]" />
+                        )}
+                      </span>
+                    </div>
+                    <div className="whitespace-nowrap shrink-0">
+                      <span className="text-[#8E96B0]">{t('payout')} </span>
+                      <span className="font-bold text-white tabular-nums">
+                        {payoutAmt} {currencySymbol}
+                      </span>
+                    </div>
+                    <div className="whitespace-nowrap shrink-0">
+                      <span className="text-[#8E96B0]">Deal time </span>
+                      <span className="font-bold text-white">5m</span>
+                    </div>
+                  </div>
+
+                  {/* Desktop Investment + Direction Arrow + Payout */}
+                  <div className="hidden md:flex items-center justify-between text-[11px]">
                     <div className="flex items-center gap-1.5">
                       <span className="text-[#8E96B0]">{t('investment')}</span>
                       <span className="font-bold text-white tabular-nums">
@@ -1340,8 +1373,8 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                     </div>
                   </div>
 
-                  {/* Deal time: 5m + Live Status */}
-                  <div className="flex items-center justify-between text-[11px]">
+                  {/* Desktop Deal time: 5m + Live Status */}
+                  <div className="hidden md:flex items-center justify-between text-[11px]">
                     <div>
                       <span className="text-[#8E96B0]">Deal time </span>
                       <span className="font-bold text-white">5m</span>
@@ -1368,7 +1401,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                       onExecuteSignal(sig);
                       setPlacedSignalIds((prev) => ({ ...prev, [sig.id]: true }));
                     }}
-                    className={`mt-0.5 h-[33px] w-full rounded-[5px] text-[12px] font-bold transition-colors cursor-pointer ${
+                    className={`mt-0.5 h-[clamp(36px,5.6svh,42px)] md:h-[33px] w-full rounded-[5px] text-[13.5px] md:text-[12px] font-bold transition-colors cursor-pointer ${
                       wasPlaced
                         ? 'bg-[#0FAF59] hover:bg-[#13C264] text-white'
                         : 'bg-[#363C51] hover:bg-[#0095FF] text-white'

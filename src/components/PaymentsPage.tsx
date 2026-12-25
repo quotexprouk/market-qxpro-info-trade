@@ -58,9 +58,9 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
 
   return (
     <div className="flex-1 min-h-0 w-full h-full overflow-y-auto dark-scroll bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] text-white">
-      <div className="m-[8px] md:m-[10px] px-[10px] pt-[8px] pb-[12px] md:p-[10px] bg-[#212634] rounded-[6px] md:rounded-[4px] flex flex-col min-h-[calc(100%-16px)] md:min-h-[calc(100%-20px)]">
+      <div className="m-[6px] md:m-[10px] px-[10px] pt-[8px] pb-[12px] md:p-[10px] bg-[#212634] rounded-[6px] md:rounded-[4px] flex flex-col min-h-[calc(100%-12px)] md:min-h-[calc(100%-20px)]">
         {/* Top Sub-Navigation Header */}
-        <div className="mb-[6px] md:mb-[20px] min-h-[46px] shrink-0">
+        <div className="mb-[8px] md:mb-[20px] min-h-[46px] shrink-0">
           <SubNavHeader
             activeTab="payments"
             accountCurrency={accountCurrency}
@@ -119,9 +119,9 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
           </button>
         </div>
 
-        {/* Mobile Financial History List (ZERO horizontal scroll, exact match to screenshot) */}
+        {/* Mobile Financial History List (ZERO horizontal scroll, exact match to IMG_0532) */}
         <div className="md:hidden w-full flex-1 flex flex-col">
-          <div className="flex items-center justify-between px-[6px] pb-[10px] border-b border-white/[0.08] text-[12.5px] font-normal text-[#7D859F]">
+          <div className="flex items-center justify-between px-[6px] pb-[clamp(10px,1.6svh,14px)] pt-[4px] border-b border-white/[0.08] text-[13px] font-normal text-[#7D859F]">
             <span>Transaction ID</span>
             <span>Amount</span>
           </div>
@@ -152,18 +152,18 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
                 return (
                   <div
                     key={`mob-${tx.type}-${tx.id}`}
-                    className="px-[6px] py-[13px] border-b border-white/[0.08] last:border-b-0 flex flex-col gap-[8px]"
+                    className="px-[6px] py-[clamp(14px,2.2svh,19px)] border-b border-white/[0.08] last:border-b-0 flex flex-col gap-[8px]"
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 flex flex-col gap-[4px]">
-                        <span className="text-[14px] font-normal text-white tabular-nums truncate">
+                      <div className="min-w-0 flex flex-col gap-[clamp(6px,1svh,9px)]">
+                        <span className="text-[15px] font-normal text-white tabular-nums leading-[1.2] truncate">
                           {tx.id}
                         </span>
-                        <span className="text-[13.5px] font-normal text-white tabular-nums whitespace-nowrap">
+                        <span className="text-[14px] font-normal text-white tabular-nums leading-[1.2] whitespace-nowrap">
                           {formatPaymentsDateTime(tx)}
                         </span>
                         <span
-                          className={`text-[13.5px] font-normal leading-tight ${
+                          className={`text-[14px] font-normal leading-[1.2] ${
                             tx.status === 'succeeded'
                               ? 'text-[#0FAF59]'
                               : tx.status === 'failed'
@@ -183,9 +183,9 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
                         </span>
                       </div>
 
-                      <div className="shrink-0 flex flex-col items-end gap-[4px] text-right">
+                      <div className="shrink-0 flex flex-col items-end gap-[clamp(6px,1svh,9px)] text-right">
                         <span
-                          className={`text-[14px] font-semibold tabular-nums whitespace-nowrap ${
+                          className={`text-[15px] font-semibold tabular-nums leading-[1.2] whitespace-nowrap ${
                             isDeposit ? 'text-[#0FAF59]' : 'text-[#DB4635]'
                           }`}
                         >
@@ -193,19 +193,21 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
                           {currencySymbol}
                           {formattedAmount}
                         </span>
-                        <span className="text-[13.5px] font-normal text-white whitespace-nowrap">
+                        <span className="text-[14px] font-normal text-white leading-[1.2] whitespace-nowrap">
                           {tx.method}
                         </span>
-                        <span className="text-[13.5px] font-normal text-white whitespace-nowrap">
-                          {isDeposit ? 'Deposit' : 'Payout'}
-                        </span>
-                        {!isDeposit && (
-                          <WithdrawalFeeBadge
-                            amount={tx.amount}
-                            currencySymbol={currencySymbol}
-                            align="right"
-                          />
-                        )}
+                        <div className="flex items-center justify-end gap-1.5 leading-[1.2] whitespace-nowrap">
+                          {!isDeposit && (
+                            <WithdrawalFeeBadge
+                              amount={tx.amount}
+                              currencySymbol={currencySymbol}
+                              align="right"
+                            />
+                          )}
+                          <span className="text-[14px] font-normal text-white whitespace-nowrap">
+                            {isDeposit ? 'Deposit' : 'Payout'}
+                          </span>
+                        </div>
                       </div>
                     </div>
 

@@ -4,6 +4,7 @@
   html {
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+    filter: contrast(1.05) saturate(1.025);
   }
 
   html,

@@ -80,7 +80,7 @@ const getLiveTierInfo = (liveBalance: number, accountCurrency: CurrencyCode): Li
     id: 'standard',
     label: 'STANDARD',
     profitText: '+0% profit',
-    icon: '/assets/icons/icon_live_plane.png',
+    icon: '/assets/icons/icon_live_plane.png?v=2',
   };
 };
 
@@ -583,32 +583,32 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
   const liveTier = getLiveTierInfo(liveBalance, accountCurrency);
   const accountIconSrc =
-    accountMode === 'live' ? liveTier.icon : '/assets/icons/icon_demo_cap.png';
+    accountMode === 'live' ? liveTier.icon : '/assets/icons/icon_demo_cap.png?v=2';
 
   return (
     <header
-      className="mob-header-bar pt-[env(safe-area-inset-top,0px)] h-[calc(48px+env(safe-area-inset-top,0px))] md:pt-0 md:h-[63px] bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] shrink-0 z-40 relative"
+      className="mob-header-bar pt-[env(safe-area-inset-top,0px)] h-[calc(39.2px+env(safe-area-inset-top,0px))] md:pt-0 md:h-[63px] bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] shrink-0 z-40 relative"
     >
-      {/* MOBILE HEADER (< 768px) — exact match to reference recording */}
-      <div className="flex md:hidden items-center justify-between h-full w-full max-w-full overflow-hidden px-2 min-[340px]:px-2.5 gap-1.5 min-[340px]:gap-2">
-        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
-          <div className="relative min-w-0 max-w-full flex-shrink" ref={mobileDropdownRef}>
+      {/* MOBILE HEADER (< 768px) — exact equal 25.2px height (+5% downward expansion) & spacing matching IMG_0546 / IMG_0547 */}
+      <div className="flex md:hidden items-start pt-[7px] justify-between flex-nowrap h-full w-full max-w-full overflow-hidden px-[10px] gap-[6px]">
+        <div className="flex items-center flex-nowrap gap-[6px] min-w-0 flex-1 overflow-hidden">
+          <div className="relative min-w-0 max-w-full flex-shrink flex items-center" ref={mobileDropdownRef}>
             <button
               onClick={() => {
                 setNotificationsOpen(false);
                 setAccountDropdownOpen((v) => !v);
               }}
-              className="mob-press h-[32px] px-2 min-[340px]:px-2.5 rounded-[5px] bg-[#2B3040] hover:bg-[#343B4F] flex items-center gap-1 min-[340px]:gap-1.5 cursor-pointer min-w-0 max-w-full transition-colors"
+              className="mob-press h-[25.2px] px-[8px] rounded-[4px] bg-[#2B3040] hover:bg-[#343B4F] flex items-center flex-nowrap gap-[6px] cursor-pointer min-w-0 max-w-full transition-colors leading-none"
             >
               {!balanceHidden && (
                 <img
                   src={accountIconSrc}
                   alt="Account"
-                  className="w-[14px] h-[14px] min-[340px]:w-[15px] min-[340px]:h-[15px] object-contain shrink-0"
+                  className="w-[14px] h-[14px] min-[340px]:w-[15px] min-[340px]:h-[14px] object-contain shrink-0"
                 />
               )}
               <span
-                className={`hidden min-[290px]:inline text-[9.5px] min-[340px]:text-[10.5px] font-bold tracking-[0.02em] shrink-0 ${
+                className={`hidden min-[290px]:inline text-[9.5px] min-[340px]:text-[10.5px] font-bold tracking-[0.02em] leading-none shrink-0 whitespace-nowrap ${
                   balanceHidden
                     ? 'text-[#73798B]'
                     : accountMode === 'live'
@@ -619,18 +619,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 {balanceHidden ? '*******' : accountMode === 'live' ? 'LIVE' : 'DEMO'}
               </span>
               <span
-                className={`text-[11px] min-[340px]:text-[12.5px] font-bold tabular-nums tracking-[0.02em] truncate min-w-0 ${
+                className={`text-[11px] min-[340px]:text-[12px] font-bold tabular-nums tracking-[0.02em] leading-none truncate min-w-0 whitespace-nowrap ${
                   balanceHidden ? 'text-[#8C93A8]' : 'text-white'
                 }`}
               >
                 {headerDisplayBalance}
               </span>
-              <ChevronDown className="w-3 h-3 min-[340px]:w-3.5 min-[340px]:h-3.5 text-[#9BA3BC] shrink-0" />
+              <ChevronDown className="w-3 h-3 text-[#9BA3BC] shrink-0" />
             </button>
             {accountDropdownOpen && (
               <>
                 <div
-                  className="md:hidden fixed inset-0 top-[calc(48px+env(safe-area-inset-top,0px))] bg-black/45 backdrop-fade-120fps z-40"
+                  className="md:hidden fixed inset-0 top-[calc(39.2px+env(safe-area-inset-top,0px))] bg-black/45 backdrop-fade-120fps z-40"
                   onClick={() => setAccountDropdownOpen(false)}
                   aria-hidden="true"
                 />
@@ -666,24 +666,24 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             )}
           </div>
 
-          <div className="relative shrink-0" ref={mobileNotifRef}>
+          <div className="relative shrink-0 flex items-center" ref={mobileNotifRef}>
             <button
               onClick={() => {
                 setAccountDropdownOpen(false);
                 setNotificationsOpen((v) => !v);
               }}
               aria-label="Notifications"
-              className={`mob-press h-[32px] px-1.5 min-[340px]:px-2.5 rounded-[4px] transition-colors flex items-center gap-1 min-[340px]:gap-1.5 cursor-pointer shrink-0 ${
+              className={`mob-press h-[25.2px] px-[8px] rounded-[4px] transition-colors flex items-center flex-nowrap gap-[5px] cursor-pointer shrink-0 leading-none ${
                 notificationsOpen ? 'bg-[#363E54]' : 'bg-[#2B3040] hover:bg-[#343B4F]'
               }`}
             >
               <img
-                src="/assets/icons/icon_bell.png"
+                src="/assets/icons/icon_bell.png?v=2"
                 alt="Notifications"
-                className="w-[13px] h-[15px] min-[340px]:w-[14px] min-[340px]:h-[16px] object-contain theme-invert-icon shrink-0"
+                className="w-[12px] h-[14px] min-[340px]:w-[13px] min-[340px]:h-[15px] object-contain theme-invert-icon shrink-0"
               />
               {totalUnreadBadge > 0 && (
-                <span className="min-w-[16px] h-[16px] min-[340px]:min-w-[18px] min-[340px]:h-[18px] px-1 rounded-full bg-[#E64D3D] text-white text-[9px] min-[340px]:text-[10px] font-bold flex items-center justify-center tabular-nums leading-none">
+                <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#E64D3D] text-white text-[9px] min-[340px]:text-[9.5px] font-bold flex items-center justify-center tabular-nums leading-none">
                   {totalUnreadBadge}
                 </span>
               )}
@@ -692,11 +692,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             {notificationsOpen && (
               <>
                 <div
-                  className="md:hidden fixed inset-0 top-[calc(48px+env(safe-area-inset-top,0px))] bg-black/50 backdrop-fade-120fps z-40"
+                  className="md:hidden fixed inset-0 top-[calc(39.2px+env(safe-area-inset-top,0px))] bg-black/50 backdrop-fade-120fps z-40"
                   onClick={() => setNotificationsOpen(false)}
                   aria-hidden="true"
                 />
-                <div className="mob-notif-slide fixed left-2 right-2 top-[calc(52px+env(safe-area-inset-top,0px))] z-50">
+                <div className="mob-notif-slide fixed left-2 right-2 top-[calc(43.2px+env(safe-area-inset-top,0px))] z-50">
                   <NotificationsPopover
                     alerts={alerts}
                     globalNotifications={globalNotifications}
@@ -719,7 +719,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
         <button
           onClick={onOpenDeposit}
-          className="mob-press-strong h-[32px] px-2.5 min-[340px]:px-3.5 rounded-[5px] bg-[#0FAF59] hover:bg-[#13C264] transition-all text-white text-[11.5px] min-[340px]:text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+          className="mob-press-strong h-[25.2px] px-[10px] rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] transition-all flex items-center justify-center text-white text-[11.5px] min-[340px]:text-[12px] font-bold leading-none cursor-pointer whitespace-nowrap shrink-0"
         >
           {t('deposit')}
         </button>
@@ -769,9 +769,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 }`}
               >
                 <img
-                  src="/assets/icons/icon_bell.png"
+                  src="/assets/icons/icon_bell.png?v=2"
                   alt="Notifications"
-                  className="w-[15px] h-[17px] object-contain theme-invert-icon shrink-0"
+                  className="w-[16px] h-[18px] object-contain theme-invert-icon shrink-0"
                 />
                 {totalUnreadBadge > 0 && (
                   <span className="min-w-[19px] h-[19px] px-[5px] rounded-full bg-[#E64D3D] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums leading-none">

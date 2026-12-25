@@ -94,6 +94,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
   const [amountInput, setAmountInput] = useState('100');
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
   const [mobileCompactTabs, setMobileCompactTabs] = useState(false);
+  const [mobileBanksTabActive, setMobileBanksTabActive] = useState(false);
   const [isProceeding, setIsProceeding] = useState(false);
   const [completedOrder, setCompletedOrder] = useState<{
     orderId: string;
@@ -343,21 +344,21 @@ export const DepositModal: React.FC<DepositModalProps> = ({
             : 'bg-white hover:bg-[#F7F9FC] active:scale-[0.992]'
         } ${
           isMobileView
-            ? 'min-h-[58px] px-3.5 py-2.5 rounded-[7px]'
+            ? 'h-[clamp(48px,6.8svh,56px)] min-h-[48px] px-3 py-1.5 rounded-[7px]'
             : method.lastUsed
             ? 'h-[56px] px-[10px] rounded-[4px]'
             : 'h-[52px] px-[10px] rounded-[4px]'
         }`}
       >
-        <div className={`flex items-center min-w-0 flex-1 ${isMobileView ? 'gap-3' : 'gap-[9px]'}`}>
+        <div className={`flex items-center min-w-0 flex-1 ${isMobileView ? 'gap-2.5' : 'gap-[9px]'}`}>
           <div
             className={`shrink-0 flex items-center justify-center ${
               method.isWideIcon
                 ? isMobileView
-                  ? 'w-[42px] h-[30px]'
+                  ? 'w-[38px] h-[26px]'
                   : 'w-[34px] h-[24px]'
                 : isMobileView
-                ? 'w-[34px] h-[34px]'
+                ? 'w-[30px] h-[30px]'
                 : 'w-[28px] h-[28px]'
             }`}
           >
@@ -371,8 +372,8 @@ export const DepositModal: React.FC<DepositModalProps> = ({
 
           <div className="min-w-0 flex flex-col justify-center">
             <span
-              className={`font-semibold text-[#1E2334] leading-[1.18] truncate ${
-                isMobileView ? 'text-[16px]' : 'text-[12.5px]'
+              className={`font-semibold text-[#1E2334] leading-[1.15] truncate ${
+                isMobileView ? 'text-[14.5px]' : 'text-[12.5px]'
               }`}
             >
               {method.name}
@@ -380,25 +381,25 @@ export const DepositModal: React.FC<DepositModalProps> = ({
 
             {isChannelDisabled ? (
               <span
-                className={`mt-[2px] text-[#C2410C] font-semibold leading-[1.18] truncate ${
-                  isMobileView ? 'text-[11.5px]' : 'text-[9.8px]'
+                className={`mt-[1px] text-[#C2410C] font-semibold leading-[1.15] truncate ${
+                  isMobileView ? 'text-[11px]' : 'text-[9.8px]'
                 }`}
               >
                 Temporarily unavailable
               </span>
             ) : method.lastUsed ? (
               <span
-                className={`mt-1 inline-flex items-center gap-1 rounded-[4px] bg-[#E8ECF2] text-[#4C556A] font-semibold leading-none w-fit ${
-                  isMobileView ? 'px-1.5 py-[4px] text-[11px]' : 'px-1.5 py-[3px] text-[10px]'
+                className={`inline-flex items-center gap-1 rounded-[4px] bg-[#E8ECF2] text-[#4C556A] font-semibold leading-none w-fit ${
+                  isMobileView ? 'mt-[3px] px-1.5 py-[2.5px] text-[10px]' : 'mt-1 px-1.5 py-[3px] text-[10px]'
                 }`}
               >
-                <Clock className={isMobileView ? 'w-[11px] h-[11px]' : 'w-[10px] h-[10px]'} />
+                <Clock className={isMobileView ? 'w-[10px] h-[10px]' : 'w-[10px] h-[10px]'} />
                 <span>Last used</span>
               </span>
             ) : (
               <span
-                className={`mt-[2px] text-[#8E96A9] font-medium leading-[1.18] tabular-nums ${
-                  isMobileView ? 'text-[12.5px]' : 'text-[10.5px]'
+                className={`mt-[1px] text-[#8E96A9] font-medium leading-[1.15] tabular-nums ${
+                  isMobileView ? 'text-[11px]' : 'text-[10.5px]'
                 }`}
               >
                 {minLabel}
@@ -411,7 +412,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
           <span
             className={`keep-light-text shrink-0 rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] text-white font-bold flex items-center justify-center leading-none transition-colors ${
               isMobileView
-                ? 'h-[36px] px-4 text-[14px]'
+                ? 'h-[32px] px-3.5 text-[13px]'
                 : 'h-[29px] px-[12px] text-[11.5px]'
             }`}
           >
@@ -420,7 +421,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
         ) : (
           <ChevronRight
             className={`shrink-0 text-[#B4BAC9] stroke-[2.2] ${
-              isMobileView ? 'w-[19px] h-[19px]' : 'w-[14px] h-[14px]'
+              isMobileView ? 'w-[16px] h-[16px]' : 'w-[14px] h-[14px]'
             }`}
           />
         )}
@@ -1192,10 +1193,10 @@ export const DepositModal: React.FC<DepositModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className={`shrink-0 flex items-center justify-between px-4 transition-all duration-150 ${
+          className={`shrink-0 flex items-center justify-between px-3.5 transition-all duration-150 ${
             mobileCompactTabs && !selectedMethod
               ? 'h-0 opacity-0 overflow-hidden py-0 border-b-0'
-              : 'h-[58px] opacity-100 border-b border-dashed border-[#495066]'
+              : 'h-[50px] opacity-100 border-b border-dashed border-[#495066]'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1216,7 +1217,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                   }
                 }}
                 aria-label="Back"
-                className="mob-press w-[30px] h-[30px] rounded-full bg-[#3A4155] text-white flex items-center justify-center shrink-0 cursor-pointer"
+                className="mob-press w-[28px] h-[28px] rounded-full bg-[#3A4155] text-white flex items-center justify-center shrink-0 cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4 stroke-[2.3]" />
               </button>
@@ -1231,50 +1232,80 @@ export const DepositModal: React.FC<DepositModalProps> = ({
             aria-label="Close deposit"
             className="mob-press p-1.5 -mr-1.5 text-[#9DA5BC] hover:text-white transition-all cursor-pointer shrink-0"
           >
-            <X className="w-[22px] h-[22px] stroke-[2.2]" />
+            <X className="w-[21px] h-[21px] stroke-[2.2]" />
           </button>
         </div>
 
         {selectedMethod ? (
-          <div className="flex-1 overflow-y-auto dark-scroll">
+          <div className="flex-1 min-h-0 overflow-y-auto dark-scroll">
             {showBonusTerms ? renderBonusTermsView(true) : renderCheckoutStep(true)}
           </div>
         ) : (
           <div
             ref={mobileScrollRef}
             onScroll={handleMobileScroll}
-            className="flex-1 overflow-y-auto no-scrollbar"
+            className="flex-1 min-h-0 overflow-y-auto no-scrollbar"
           >
             <div
-              className={`sticky top-0 z-20 bg-[#2B3040] px-3 transition-all duration-150 ${
-                mobileCompactTabs ? 'py-2.5 shadow-[0_6px_16px_rgba(0,0,0,0.28)]' : 'pt-4 pb-2'
+              className={`sticky top-0 z-20 bg-[#2B3040] px-2.5 transition-all duration-150 ${
+                mobileCompactTabs ? 'py-2 shadow-[0_6px_16px_rgba(0,0,0,0.28)]' : 'pt-2.5 pb-1.5'
               }`}
             >
-              <div className="grid grid-cols-3 gap-2">
-                {DEPOSIT_CATEGORIES.map((cat) => {
-                  const isActive = activeCategory === cat.id;
+              <div className="grid grid-cols-4 gap-[6px]">
+                {(['popular', 'epay', 'banks', 'crypto'] as const).map((tabId) => {
+                  const isActive =
+                    tabId === 'banks'
+                      ? mobileBanksTabActive
+                      : !mobileBanksTabActive && activeCategory === tabId;
+                  const tabLabel =
+                    tabId === 'popular'
+                      ? 'POPULAR'
+                      : tabId === 'epay'
+                      ? 'E-PAY'
+                      : tabId === 'banks'
+                      ? 'BANKS'
+                      : 'CRYPTO';
+
                   return (
                     <button
-                      key={`m-tab-${cat.id}`}
+                      key={`m-tab-${tabId}`}
                       type="button"
-                      onClick={() => scrollMobileTo(cat.id)}
+                      onClick={() => {
+                        if (tabId === 'banks') {
+                          setMobileBanksTabActive(true);
+                          mobileScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                          return;
+                        }
+                        setMobileBanksTabActive(false);
+                        scrollMobileTo(tabId);
+                      }}
                       className={`mob-press w-full rounded-[7px] flex flex-col items-center justify-center transition-all cursor-pointer ${
-                        mobileCompactTabs ? 'h-[36px] py-0' : 'h-[66px] py-2 gap-1.5'
+                        mobileCompactTabs ? 'h-[34px] py-0' : 'h-[56px] py-1.5 gap-1'
                       } ${
                         isActive
                           ? 'keep-light-text bg-[#0FAF59] border border-[#14C466] text-white'
                           : 'bg-[#363A4A] border border-[#495066] text-white'
                       }`}
                     >
-                      {!mobileCompactTabs && (
-                        <CategoryIcon id={cat.id} className="w-[21px] h-[21px]" />
-                      )}
+                      {!mobileCompactTabs &&
+                        (tabId === 'banks' ? (
+                          <svg
+                            viewBox="0 0 24 24"
+                            className="w-[19px] h-[19px]"
+                            fill="currentColor"
+                            aria-hidden="true"
+                          >
+                            <path d="M4 6.5A2 2 0 0 1 6 4.5h11a2 2 0 0 1 2 2V8H4V6.5Zm-1 3.7a2 2 0 0 1 2-1.7h13.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7.3Zm3 3.3h4.5v1.6H6v-1.6Z" />
+                          </svg>
+                        ) : (
+                          <CategoryIcon id={tabId} className="w-[19px] h-[19px]" />
+                        ))}
                       <span
-                        className={`font-extrabold tracking-[0.03em] uppercase leading-none ${
-                          mobileCompactTabs ? 'text-[12px]' : 'text-[11.5px]'
+                        className={`font-extrabold tracking-[0.02em] uppercase leading-none whitespace-nowrap ${
+                          mobileCompactTabs ? 'text-[10.5px]' : 'text-[10.5px]'
                         }`}
                       >
-                        {cat.tabLabel}
+                        {tabLabel}
                       </span>
                     </button>
                   );
@@ -1282,26 +1313,52 @@ export const DepositModal: React.FC<DepositModalProps> = ({
               </div>
             </div>
 
-            <div className="px-3 pt-3 pb-10 flex flex-col gap-6">
-              {DEPOSIT_CATEGORIES.map((cat) => {
-                const methods = DEPOSIT_METHODS_BY_CATEGORY[cat.id];
-                return (
-                  <div
-                    key={`m-sec-${cat.id}`}
-                    ref={(el) => {
-                      mobileSectionRefs.current[cat.id] = el;
+            {mobileBanksTabActive ? (
+              <div className="px-3 pt-4 pb-10">
+                <h3 className="text-[17px] font-bold text-white mb-2.5 px-0.5 leading-tight tracking-[-0.01em]">
+                  Banks (0)
+                </h3>
+                <div className="rounded-[8px] bg-[#363A4A] border border-[#495066] px-4 py-6 text-center">
+                  <p className="text-[13.5px] font-semibold text-white mb-1">
+                    No bank cards available right now
+                  </p>
+                  <p className="text-[12px] text-[#9DA5BC] leading-relaxed mb-4">
+                    Please choose a method from Popular, E-Pay, or Crypto to continue your deposit.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileBanksTabActive(false);
+                      scrollMobileTo('popular');
                     }}
+                    className="keep-light-text h-[36px] px-5 rounded-[6px] bg-[#0FAF59] hover:bg-[#13C264] text-white text-[13px] font-bold cursor-pointer transition-colors"
                   >
-                    <h3 className="text-[19px] font-bold text-white mb-3 px-0.5 leading-tight tracking-[-0.01em]">
-                      {cat.sectionTitle} ({cat.count})
-                    </h3>
-                    <div className="flex flex-col gap-[7px]">
-                      {methods.map((method) => renderMethodCard(method, true))}
+                    View Popular Methods
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="px-2.5 pt-2 pb-6 flex flex-col gap-5">
+                {DEPOSIT_CATEGORIES.map((cat) => {
+                  const methods = DEPOSIT_METHODS_BY_CATEGORY[cat.id];
+                  return (
+                    <div
+                      key={`m-sec-${cat.id}`}
+                      ref={(el) => {
+                        mobileSectionRefs.current[cat.id] = el;
+                      }}
+                    >
+                      <h3 className="text-[17px] font-bold text-white mb-2 px-0.5 leading-tight tracking-[-0.01em]">
+                        {cat.sectionTitle} ({cat.count})
+                      </h3>
+                      <div className="flex flex-col gap-[6px]">
+                        {methods.map((method) => renderMethodCard(method, true))}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>

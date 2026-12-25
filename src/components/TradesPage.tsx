@@ -377,9 +377,9 @@ export const TradesPage: React.FC<TradesPageProps> = ({
 
   return (
     <div className="flex-1 min-h-0 w-full h-full overflow-y-auto dark-scroll bg-[#1C1F2D] font-['Roboto',Arial,Helvetica,sans-serif] text-white">
-      <div className="m-[8px] md:m-[10px] px-[10px] pt-[8px] pb-[12px] md:p-[10px] bg-[#212634] rounded-[6px] md:rounded-[4px] flex flex-col min-h-[calc(100%-16px)] md:min-h-[calc(100%-20px)]">
+      <div className="m-[6px] md:m-[10px] px-[10px] pt-[8px] pb-[12px] md:p-[10px] bg-[#212634] rounded-[6px] md:rounded-[4px] flex flex-col min-h-[calc(100%-12px)] md:min-h-[calc(100%-20px)]">
         {/* Top Sub-Navigation Header */}
-        <div className="mb-[6px] md:mb-[20px] min-h-[46px] shrink-0">
+        <div className="mb-[clamp(8px,1.4svh,12px)] md:mb-[20px] min-h-[46px] shrink-0">
           <SubNavHeader
             activeTab="trades"
             accountCurrency={accountCurrency}
@@ -392,14 +392,14 @@ export const TradesPage: React.FC<TradesPageProps> = ({
         </div>
 
         {/* Sub-Tabs: TRADE HISTORY / PENDING TRADES */}
-        <div className="flex items-center justify-center md:justify-start gap-[2px] px-[4px] sm:px-[10px] border-b border-white/[0.08] mb-[14px] md:mb-[22px] shrink-0 select-none">
+        <div className="flex items-center justify-center md:justify-start gap-[2px] px-[4px] sm:px-[10px] border-b border-white/[0.08] mb-[clamp(12px,2svh,16px)] md:mb-[22px] shrink-0 select-none">
           <button
             type="button"
             onClick={() => {
               setSubTab('history');
               setPage(1);
             }}
-            className={`px-[16px] sm:px-[22px] pb-[12px] md:pb-[13px] pt-[6px] text-[12.5px] md:text-[12px] font-bold tracking-[0.03em] md:tracking-[0.04em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+            className={`px-[16px] sm:px-[22px] pb-[12px] md:pb-[13px] pt-[6px] text-[13px] md:text-[12px] font-bold tracking-[0.03em] md:tracking-[0.04em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
               subTab === 'history'
                 ? 'border-[#026FD3] md:border-[#0088F0] text-[#026FD3] md:text-[#0088F0]'
                 : 'border-transparent text-[#7D859F] md:text-[#8E96B0] hover:text-white'
@@ -413,7 +413,7 @@ export const TradesPage: React.FC<TradesPageProps> = ({
               setSubTab('pending');
               setPage(1);
             }}
-            className={`px-[16px] sm:px-[22px] pb-[12px] md:pb-[13px] pt-[6px] text-[12.5px] md:text-[12px] font-bold tracking-[0.03em] md:tracking-[0.04em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+            className={`px-[16px] sm:px-[22px] pb-[12px] md:pb-[13px] pt-[6px] text-[13px] md:text-[12px] font-bold tracking-[0.03em] md:tracking-[0.04em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
               subTab === 'pending'
                 ? 'border-[#026FD3] md:border-[#0088F0] text-[#026FD3] md:text-[#0088F0]'
                 : 'border-transparent text-[#7D859F] md:text-[#8E96B0] hover:text-white'
@@ -424,9 +424,9 @@ export const TradesPage: React.FC<TradesPageProps> = ({
         </div>
 
         {/* Filters & Controls Row */}
-        <div className="flex flex-col md:flex-row md:flex-wrap md:items-center justify-between gap-[12px] md:gap-[14px] px-[2px] sm:px-[10px] lg:px-[14px] mb-[10px] md:mb-[24px] shrink-0">
+        <div className="flex flex-col md:flex-row md:flex-wrap md:items-center justify-between gap-[clamp(11px,1.8svh,14px)] md:gap-[14px] px-[2px] sm:px-[10px] lg:px-[14px] mb-[clamp(8px,1.4svh,12px)] md:mb-[24px] shrink-0">
           {/* Left: Date Range + Account Type */}
-          <div className="flex flex-col md:flex-row md:flex-wrap md:items-center gap-[12px] md:gap-[14px] w-full md:w-auto">
+          <div className="flex flex-col md:flex-row md:flex-wrap md:items-center gap-[clamp(11px,1.8svh,14px)] md:gap-[14px] w-full md:w-auto">
             {/* Date Range */}
             <div className="relative pt-[6px] w-full md:w-auto" ref={dateMenuRef}>
               <span className="absolute left-[11px] top-0 px-[4px] bg-[#212634] text-[10.5px] font-normal text-[#7E869E] leading-none z-10">
@@ -677,7 +677,7 @@ export const TradesPage: React.FC<TradesPageProps> = ({
                 return (
                   <div
                     key={`mob-${trade.id}`}
-                    className="px-[4px] py-[14px] border-b border-white/[0.08] last:border-b-0 flex flex-col gap-[6px]"
+                    className="px-[4px] py-[clamp(14px,2.2svh,18px)] border-b border-white/[0.08] last:border-b-0 flex flex-col gap-[clamp(7px,1.15svh,10px)]"
                   >
                     {/* Row 1: Asset + Profit */}
                     <div className="flex items-center justify-between gap-2 min-w-0">
@@ -691,7 +691,7 @@ export const TradesPage: React.FC<TradesPageProps> = ({
                         ) : (
                           <span className="w-[20px] h-[20px] rounded-full bg-[#323A52] shrink-0" />
                         )}
-                        <span className="text-[14px] font-bold text-white truncate">
+                        <span className="text-[15px] font-bold text-white truncate">
                           {trade.symbol}
                         </span>
                         {accountFilter === 'all' && (
@@ -709,11 +709,11 @@ export const TradesPage: React.FC<TradesPageProps> = ({
 
                       <div className="shrink-0 tabular-nums whitespace-nowrap">
                         {isWon ? (
-                          <span className="text-[14px] font-bold text-[#0FAF59]">
+                          <span className="text-[15px] font-bold text-[#0FAF59]">
                             {formatAmount(profitValue, currencySymbol)}
                           </span>
                         ) : isLost ? (
-                          <span className="text-[14px] font-bold text-[#DB4635]">
+                          <span className="text-[15px] font-bold text-[#DB4635]">
                             {formatAmount(0, currencySymbol)}
                           </span>
                         ) : isPending && onCancelPendingOrder ? (
@@ -725,7 +725,7 @@ export const TradesPage: React.FC<TradesPageProps> = ({
                             Cancel
                           </button>
                         ) : (
-                          <span className="text-[12.5px] font-medium text-white">
+                          <span className="text-[13px] font-medium text-white">
                             {isOpen ? 'Open' : 'Pending'}
                           </span>
                         )}
@@ -734,12 +734,12 @@ export const TradesPage: React.FC<TradesPageProps> = ({
 
                     {/* Row 2: Trade ID + dotted leader + Payout % + Chart icon */}
                     <div className="flex items-end justify-between gap-2 min-w-0">
-                      <span className="text-[11.5px] text-[#7E869E] tabular-nums truncate min-w-0">
+                      <span className="text-[12px] text-[#7E869E] tabular-nums truncate min-w-0">
                         {trade.id}
                       </span>
                       <span className="flex-1 min-w-[8px] border-b border-dotted border-[#3A4054] mb-[4px]" />
                       <div className="flex items-center gap-[6px] shrink-0">
-                        <span className="text-[12.5px] font-medium text-white tabular-nums">
+                        <span className="text-[13px] font-medium text-white tabular-nums">
                           {trade.payoutRate}%
                         </span>
                         <button
@@ -754,21 +754,21 @@ export const TradesPage: React.FC<TradesPageProps> = ({
                     </div>
 
                     {/* Row 3: Opening quote */}
-                    <div className="flex items-end justify-between gap-2 text-[12px] min-w-0">
+                    <div className="flex items-end justify-between gap-2 text-[12.5px] min-w-0">
                       <span className="text-[#6D758C] shrink-0">Opening quote</span>
                       <span className="flex-1 min-w-[6px] border-b border-dotted border-[#3A4054] mb-[4px]" />
                       <span className="flex items-center gap-[7px] shrink-0 tabular-nums whitespace-nowrap">
                         <span className="text-white font-normal">
                           {formatPrice(trade.entryPrice, decimals)}
                         </span>
-                        <span className="text-[#A8B0C6] text-[11.5px]">
+                        <span className="text-[#A8B0C6] text-[12px]">
                           {formatSlashDateTime(trade.openTime)}
                         </span>
                       </span>
                     </div>
 
                     {/* Row 4: Closing quote / Trigger price */}
-                    <div className="flex items-end justify-between gap-2 text-[12px] min-w-0">
+                    <div className="flex items-end justify-between gap-2 text-[12.5px] min-w-0">
                       <span className="text-[#6D758C] shrink-0">
                         {subTab === 'pending' ? 'Trigger price' : 'Closing quote'}
                       </span>
@@ -781,14 +781,14 @@ export const TradesPage: React.FC<TradesPageProps> = ({
                             ? 'Open'
                             : formatPrice(trade.closePrice, decimals)}
                         </span>
-                        <span className="text-[#A8B0C6] text-[11.5px]">
+                        <span className="text-[#A8B0C6] text-[12px]">
                           {formatSlashDateTime(trade.expiryTime)}
                         </span>
                       </span>
                     </div>
 
                     {/* Row 5: IP */}
-                    <div className="flex items-end justify-between gap-2 text-[12px] min-w-0">
+                    <div className="flex items-end justify-between gap-2 text-[12.5px] min-w-0">
                       <span className="text-[#6D758C] shrink-0">IP</span>
                       <span className="flex-1 min-w-[6px] border-b border-dotted border-[#3A4054] mb-[4px]" />
                       <span className="flex items-center gap-[7px] shrink-0 tabular-nums whitespace-nowrap">
@@ -798,7 +798,7 @@ export const TradesPage: React.FC<TradesPageProps> = ({
                     </div>
 
                     {/* Row 6: Amount */}
-                    <div className="flex items-end justify-between gap-2 text-[12px] min-w-0">
+                    <div className="flex items-end justify-between gap-2 text-[12.5px] min-w-0">
                       <span className="text-[#6D758C] shrink-0">Amount</span>
                       <span className="flex-1 min-w-[6px] border-b border-dotted border-[#3A4054] mb-[4px]" />
                       <span className="flex items-center gap-[7px] shrink-0 tabular-nums whitespace-nowrap">
@@ -815,7 +815,7 @@ export const TradesPage: React.FC<TradesPageProps> = ({
                             <ArrowDown className="w-[10px] h-[10px] stroke-[2.8]" />
                           )}
                         </span>
-                        <span className="text-[13px] font-bold text-white">
+                        <span className="text-[13.5px] font-bold text-white">
                           {formatAmount(trade.amount, currencySymbol)}
                         </span>
                       </span>

@@ -291,8 +291,69 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 }) => {
   const { settings, updateSettings } = useSettings();
   const [draft, setDraft] = useState<AccountProfileState>(profile);
+  const formatDobForDisplay = (raw: string): string => {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return '';
+    const parts = parseDobToParts(trimmed);
+    if (parts.month && parts.day && parts.year) {
+      return `${parts.month}/${parts.day}/${parts.year}`;
+    }
+    return trimmed;
+  };
+  const formatTypingDob = (raw: string): string => {
+    const digits = raw.replace(/\D/g, '').slice(0, 8);
+    if (digits.length <= 2) return digits;
+    if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+    return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+  };
+  const parseTypedMmDdYyyy = (
+    typed: string
+  ): { valid: boolean; isoDate?: string; error?: string } => {
+    const trimmed = typed.trim();
+    if (!trimmed) return { valid: true, isoDate: '' };
+    const match = trimmed.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!match) {
+      return { valid: false, error: 'Please enter a complete date (MM/DD/YYYY).' };
+    }
+    const month = Number(match[1]);
+    const day = Number(match[2]);
+    const year = Number(match[3]);
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    if (!Number.isInteger(year) || year < 1900 || year > currentYear) {
+      return { valid: false, error: `Please enter a valid year between 1900 and ${currentYear}.` };
+    }
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      return { valid: false, error: 'Month must be between 01 and 12.' };
+    }
+    if (!Number.isInteger(day) || day < 1 || day > 31) {
+      return { valid: false, error: 'Day must be between 01 and 31.' };
+    }
+    const candidate = new Date(year, month - 1, day);
+    if (
+      candidate.getFullYear() !== year ||
+      candidate.getMonth() !== month - 1 ||
+      candidate.getDate() !== day
+    ) {
+      return { valid: false, error: 'Please enter a valid calendar date.' };
+    }
+    if (candidate > now) {
+      return { valid: false, error: 'Date of birth cannot be in the future.' };
+    }
+    return {
+      valid: true,
+      isoDate: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+    };
+  };
+
+  const [dobDraft, setDobDraft] = useState<string>(() => formatDobForDisplay(profile.dob));
+  const lastProfileDobRef = useRef<string>(profile.dob);
   useEffect(() => {
     setDraft(profile);
+    if (profile.dob !== lastProfileDobRef.current) {
+      lastProfileDobRef.current = profile.dob;
+      setDobDraft(formatDobForDisplay(profile.dob));
+    }
   }, [profile]);
   const [savedToast, setSavedToast] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -307,18 +368,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   const savedToastTimerRef = useRef<number | null>(null);
 
   const isServerApproved = isServerVerifiedIdentity(verificationRecord);
-  const isPersonalInfoLocked = true;
+  const isDobLocked = isServerApproved;
   const lockedFirstName = verificationRecord?.firstName?.trim() || profile.firstName;
   const lockedLastName = verificationRecord?.lastName?.trim() || profile.lastName;
-  const lockedDob = verificationRecord?.dob?.trim() || profile.dob;
+  const lockedDob =
+    verificationRecord?.dob?.trim() || profile.dob.trim() || draft.dob.trim() || '';
   const lockedAddress = verificationRecord?.address?.trim() || profile.address;
-  const formattedLockedDob = (() => {
-    const parts = parseDobToParts(lockedDob);
-    if (parts.month && parts.day && parts.year) {
-      return `${parts.month}/${parts.day}/${parts.year}`;
-    }
-    return lockedDob || '';
-  })();
+  const formattedLockedDob = formatDobForDisplay(lockedDob);
   const prevServerApprovedRef = useRef<boolean>(isServerApproved);
   const prevStatusForBadgeRef = useRef<string | null>(
     verificationRecord?.verificationStatus ?? null
@@ -435,6 +491,17 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
     setDobError(null);
     setStep2Hint(null);
+
+    let nextDob = lockedDob;
+    if (!isDobLocked) {
+      const parsedDob = parseTypedMmDdYyyy(dobDraft);
+      if (!parsedDob.valid) {
+        setDobError(parsedDob.error || 'Please enter a valid date (MM/DD/YYYY).');
+        return;
+      }
+      nextDob = parsedDob.isoDate ?? '';
+    }
+
     setIsSaving(true);
     const nextLockedProfile: AccountProfileState = {
       ...profile,
@@ -442,13 +509,15 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       country: profile.country || draft.country,
       firstName: lockedFirstName,
       lastName: lockedLastName,
-      dob: lockedDob,
+      dob: nextDob,
       address: lockedAddress,
       uploadedDocName: profile.uploadedDocName,
     };
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
+      lastProfileDobRef.current = nextDob;
+      setDobDraft(formatDobForDisplay(nextDob));
       setDraft(nextLockedProfile);
       onSaveProfile(nextLockedProfile);
       setIsSaving(false);
@@ -525,7 +594,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
         onboardingRevealed ? 'mo-page-reveal' : ''
       }`}
     >
-      <div className="m-0 px-[20px] pt-[16px] pb-[24px] md:m-[10px] md:p-[18px] bg-[#212634] md:rounded-[4px] min-h-full md:min-h-[calc(100%-20px)]">
+      <div className="m-[6px] md:m-[10px] px-[14px] md:px-[18px] pt-[12px] md:pt-[18px] pb-[24px] bg-[#212634] rounded-[4px] min-h-[calc(100%-12px)] md:min-h-[calc(100%-20px)]">
         {/* Sub-nav header at very top above Personal data on both mobile & desktop */}
         <SubNavHeader
           activeTab="account"
@@ -537,19 +606,19 @@ export const AccountPage: React.FC<AccountPageProps> = ({
         />
 
         {/* 4-Column Account Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1.05fr_1.05fr_1fr_0.95fr] gap-5 md:gap-6 pt-[22px] md:pt-5 relative">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1.05fr_1.05fr_1fr_0.95fr] gap-5 md:gap-6 pt-[clamp(14px,2.2svh,22px)] md:pt-5 relative">
           {/* Column 1: Personal data */}
           <form
             onSubmit={handleSave}
             className="pb-6 border-b border-dashed border-[#343B52] md:pb-0 md:border-b-0 xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-0 md:gap-3.5"
           >
-            <h3 className="text-[18px] leading-[22px] md:text-[14px] font-bold text-white mb-[18px] md:mb-0">
+            <h3 className="text-[18px] leading-[22px] md:text-[14px] font-bold text-white mb-[clamp(12px,1.9svh,18px)] md:mb-0">
               Personal data:
             </h3>
 
             {/* Avatar + Delete/Add + Email + ID + Verified (exact DevTools box model) */}
             <div
-              className={`flex items-center mb-[22px] md:mb-0 md:gap-3.5 relative ${
+              className={`flex items-center mb-[clamp(14px,2.1svh,22px)] md:mb-0 md:gap-3.5 relative ${
                 tutorialStep === 1
                   ? 'z-[95] bg-[#212634] rounded-[8px] p-3 -m-3 mb-0 ring-1 ring-white/15 shadow-[0_12px_36px_rgba(0,0,0,0.45)]'
                   : ''
@@ -575,13 +644,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     <img
                       src={draft.avatarUrl}
                       alt="Profile Avatar"
-                      className="w-[68px] h-[68px] md:w-[62px] md:h-[62px] rounded-full object-cover border border-[#323A52] group-hover:border-[#0095FF] transition-colors"
+                      className="w-[74px] h-[74px] md:w-[62px] md:h-[62px] rounded-full object-cover border border-[#323A52] group-hover:border-[#0095FF] transition-colors"
                     />
                   ) : (
                     <img
                       src="/assets/icons/acc_avatar.png"
                       alt="Profile Avatar"
-                      className="w-[68px] h-[68px] md:w-[62px] md:h-[62px] rounded-full object-contain group-hover:opacity-85 transition-opacity"
+                      className="w-[74px] h-[74px] md:w-[62px] md:h-[62px] rounded-full object-contain group-hover:opacity-85 transition-opacity"
                     />
                   )}
                 </button>
@@ -594,7 +663,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     }}
                     title="Delete profile picture"
                     aria-label="Delete profile picture"
-                    className="absolute -top-0.5 -right-0.5 w-[24px] h-[24px] md:w-[22px] md:h-[22px] rounded-[6px] bg-[#3B4052] hover:bg-[#EC5543] border border-[#4E556B] hover:border-[#EC5543] flex items-center justify-center text-[#A9B1C7] hover:text-white cursor-pointer transition-colors"
+                    className="absolute -top-0.5 -right-0.5 w-[26px] h-[26px] md:w-[22px] md:h-[22px] rounded-[6px] bg-[#3B4052] hover:bg-[#EC5543] border border-[#4E556B] hover:border-[#EC5543] flex items-center justify-center text-[#A9B1C7] hover:text-white cursor-pointer transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5 md:w-3 md:h-3" />
                   </button>
@@ -607,15 +676,15 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     }}
                     title="Add profile picture"
                     aria-label="Add profile picture"
-                    className="absolute -top-0.5 -right-0.5 w-[24px] h-[24px] md:w-[22px] md:h-[22px] rounded-[6px] bg-[#3B4052] hover:bg-[#0095FF] border border-[#4E556B] hover:border-[#0095FF] flex items-center justify-center text-[#A9B1C7] hover:text-white cursor-pointer transition-colors"
+                    className="absolute -top-0.5 -right-0.5 w-[26px] h-[26px] md:w-[22px] md:h-[22px] rounded-[6px] bg-[#3B4052] hover:bg-[#0095FF] border border-[#4E556B] hover:border-[#0095FF] flex items-center justify-center text-[#A9B1C7] hover:text-white cursor-pointer transition-colors"
                   >
                     <Camera className="w-3.5 h-3.5 md:w-3 md:h-3" />
                   </button>
                 )}
               </div>
 
-              <div className="ml-[20px] md:ml-0 min-w-0 min-h-[63px] md:min-h-0 flex flex-col justify-start">
-                <div className="font-['Roboto',Arial,Helvetica,sans-serif] text-[14px] md:text-[12.5px] font-bold text-white truncate leading-[18px] h-[18px] md:h-auto md:leading-[1.25] m-0">
+              <div className="ml-[18px] md:ml-0 min-w-0 min-h-[63px] md:min-h-0 flex flex-col justify-start">
+                <div className="font-['Roboto',Arial,Helvetica,sans-serif] text-[14.5px] md:text-[12.5px] font-bold text-white truncate leading-[19px] h-[19px] md:h-auto md:leading-[1.25] m-0">
                   {accountEmail}
                 </div>
                 <div className="font-['Roboto',Arial,Helvetica,sans-serif] text-[14px] md:text-[11px] font-normal text-white/80 md:text-[#8E96B0] tabular-nums mt-[5px] md:mt-0.5 leading-[18px] h-[18px] md:h-auto md:leading-[1.25]">
@@ -710,7 +779,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
             {/* Spotlight wrapper for Step 2: Personal data form fields + Save */}
             <div
-              className={`flex flex-col gap-[14px] md:gap-3.5 relative transition-all duration-200 ${
+              className={`flex flex-col gap-[clamp(11px,1.9svh,15px)] md:gap-3.5 relative transition-all duration-200 ${
                 tutorialStep === 2
                   ? 'z-[95] bg-[#212634] rounded-[8px] p-3 -m-3 mt-0 ring-1 ring-white/15 shadow-[0_12px_36px_rgba(0,0,0,0.45)]'
                   : ''
@@ -748,7 +817,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   type="text"
                   value={draft.nickname}
                   onChange={(e) => setDraft({ ...draft, nickname: e.target.value })}
-                  className="w-full h-[48px] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none focus:border-[#0095FF]"
+                  className="w-full h-[clamp(46px,7.2svh,52px)] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none focus:border-[#0095FF]"
                 />
               </div>
 
@@ -765,7 +834,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   tabIndex={-1}
                   aria-readonly="true"
                   onFocus={(e) => e.currentTarget.blur()}
-                  className="w-full h-[48px] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none cursor-default select-none pointer-events-none"
+                  className="w-full h-[clamp(46px,7.2svh,52px)] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none cursor-default select-none pointer-events-none"
                 />
               </div>
 
@@ -782,25 +851,56 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   tabIndex={-1}
                   aria-readonly="true"
                   onFocus={(e) => e.currentTarget.blur()}
-                  className="w-full h-[48px] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none cursor-default select-none pointer-events-none"
+                  className="w-full h-[clamp(46px,7.2svh,52px)] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none cursor-default select-none pointer-events-none"
                 />
               </div>
 
-              {/* Date of birth (no lock icon, keyboard blocked) */}
+              {/* Date of birth (editable typing before verification, locked & displayed after verification) */}
               <div className="relative pt-[8px] md:pt-1.5">
                 <span className="absolute left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#7D859B] leading-none z-10 pointer-events-none">
                   Date of birth
                 </span>
-                <input
-                  type="text"
-                  value={formattedLockedDob}
-                  readOnly
-                  inputMode="none"
-                  tabIndex={-1}
-                  aria-readonly="true"
-                  onFocus={(e) => e.currentTarget.blur()}
-                  className="w-full h-[48px] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white tabular-nums focus:outline-none cursor-default select-none pointer-events-none"
-                />
+                {isDobLocked ? (
+                  <input
+                    type="text"
+                    value={formattedLockedDob}
+                    readOnly
+                    disabled
+                    inputMode="none"
+                    tabIndex={-1}
+                    aria-readonly="true"
+                    onFocus={(e) => e.currentTarget.blur()}
+                    className="w-full h-[clamp(46px,7.2svh,52px)] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white tabular-nums focus:outline-none cursor-default select-none pointer-events-none opacity-100 [-webkit-text-fill-color:#ffffff]"
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    value={dobDraft}
+                    onChange={(e) => {
+                      if (dobError) setDobError(null);
+                      const nextFormatted = formatTypingDob(e.target.value);
+                      setDobDraft(nextFormatted);
+                      const parsed = parseTypedMmDdYyyy(nextFormatted);
+                      if (parsed.valid && parsed.isoDate !== undefined) {
+                        setDraft((prev) => ({ ...prev, dob: parsed.isoDate || '' }));
+                      }
+                    }}
+                    placeholder="MM/DD/YYYY"
+                    inputMode="numeric"
+                    maxLength={10}
+                    autoComplete="bday"
+                    className={`w-full h-[clamp(46px,7.2svh,52px)] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border bg-transparent text-[15px] md:text-[13px] font-normal text-white placeholder:text-[#5B637A] tabular-nums focus:outline-none ${
+                      dobError
+                        ? 'border-[#EC5543] focus:border-[#EC5543]'
+                        : 'border-[#464D63] focus:border-[#0095FF]'
+                    }`}
+                  />
+                )}
+                {dobError && (
+                  <div className="text-[11.5px] md:text-[10.5px] text-[#EC5543] mt-1 px-0.5">
+                    {dobError}
+                  </div>
+                )}
               </div>
 
               {/* Email + Verified tag (keyboard blocked) */}
@@ -819,7 +919,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   tabIndex={-1}
                   aria-readonly="true"
                   onFocus={(e) => e.currentTarget.blur()}
-                  className="w-full h-[48px] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none cursor-default select-none pointer-events-none"
+                  className="w-full h-[clamp(46px,7.2svh,52px)] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none cursor-default select-none pointer-events-none"
                 />
               </div>
 
@@ -1378,6 +1478,44 @@ const COMPLETED_TOURNAMENTS: TournamentItem[] = [
   },
 ];
 
+const MOBILE_BANNER_THEMES: Record<
+  string,
+  { bg: string; objPos: string; leftScrim: string; rightScrim: string; bottomScrim: string }
+> = {
+  '/assets/tournaments/tour_2026.png': {
+    bg: '#01132E',
+    objPos: 'object-[52%_center]',
+    leftScrim:
+      'bg-[linear-gradient(25deg,rgba(1,19,46,0.97)_0%,rgba(1,19,46,0.82)_30%,rgba(1,19,46,0.2)_54%,transparent_72%)]',
+    rightScrim: 'bg-[linear-gradient(to_left,rgba(1,19,46,0.88)_0%,rgba(1,19,46,0.3)_30%,transparent_58%)]',
+    bottomScrim: 'bg-[linear-gradient(to_top,rgba(1,19,46,0.88)_0%,rgba(1,19,46,0.18)_42%,transparent_75%)]',
+  },
+  '/assets/tournaments/tour_wednesday.png': {
+    bg: '#1E0802',
+    objPos: 'object-[46%_center]',
+    leftScrim:
+      'bg-[linear-gradient(25deg,rgba(30,8,2,0.96)_0%,rgba(30,8,2,0.72)_28%,rgba(30,8,2,0.15)_52%,transparent_70%)]',
+    rightScrim: 'bg-[linear-gradient(to_left,rgba(30,8,2,0.88)_0%,rgba(30,8,2,0.28)_30%,transparent_58%)]',
+    bottomScrim: 'bg-[linear-gradient(to_top,rgba(30,8,2,0.86)_0%,rgba(30,8,2,0.15)_40%,transparent_72%)]',
+  },
+  '/assets/tournaments/tour_friday.png': {
+    bg: '#020B4A',
+    objPos: 'object-[47%_center]',
+    leftScrim:
+      'bg-[linear-gradient(25deg,rgba(2,11,74,0.9)_0%,rgba(2,11,74,0.55)_26%,transparent_55%)]',
+    rightScrim: 'bg-[linear-gradient(to_left,rgba(2,11,74,0.84)_0%,rgba(2,11,74,0.22)_28%,transparent_56%)]',
+    bottomScrim: 'bg-[linear-gradient(to_top,rgba(2,11,74,0.8)_0%,rgba(2,11,74,0.12)_38%,transparent_70%)]',
+  },
+  '/assets/tournaments/tour_weekend.png': {
+    bg: '#021A0D',
+    objPos: 'object-[48%_center]',
+    leftScrim:
+      'bg-[linear-gradient(25deg,rgba(2,26,13,0.95)_0%,rgba(2,26,13,0.68)_28%,transparent_56%)]',
+    rightScrim: 'bg-[linear-gradient(to_left,rgba(2,26,13,0.86)_0%,rgba(2,26,13,0.24)_28%,transparent_56%)]',
+    bottomScrim: 'bg-[linear-gradient(to_top,rgba(2,26,13,0.84)_0%,rgba(2,26,13,0.14)_40%,transparent_72%)]',
+  },
+};
+
 export const TournamentsPage: React.FC = () => {
   const [tab, setTab] = useState<'active' | 'completed'>('active');
   const [selectedTournament, setSelectedTournament] = useState<TournamentItem | null>(null);
@@ -1387,64 +1525,122 @@ export const TournamentsPage: React.FC = () => {
 
   return (
     <div className="flex-1 min-h-0 bg-[#1C1F2D] overflow-y-auto dark-scroll select-none relative">
-      <div className="m-[10px] p-[16px] sm:p-[20px] bg-[#212634] rounded-[4px] min-h-[calc(100%-20px)]">
-        <h1 className="text-[20px] font-bold text-white mb-4">Tournaments</h1>
+      <div className="m-[6px] md:m-[10px] p-[12px] sm:p-[16px] md:p-[20px] bg-[#212634] rounded-[4px] min-h-[calc(100%-12px)] md:min-h-[calc(100%-20px)]">
+        <h1 className="text-[20px] leading-[24px] font-bold text-white mb-3 md:mb-4">Tournaments</h1>
 
-        {/* ACTIVE 4 / COMPLETED Tabs */}
-        <div className="flex items-center gap-8 border-b border-[#2D3346] mb-6">
+        {/* ACTIVE / COMPLETED Tabs */}
+        <div className="grid grid-cols-2 md:flex md:items-center md:gap-8 border-b border-[#2D3346] mb-5 md:mb-6">
           <button
             type="button"
             onClick={() => setTab('active')}
-            className={`pb-3 text-[12px] font-bold tracking-[0.04em] flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+            className={`pb-2.5 md:pb-3 text-[12px] font-bold tracking-[0.04em] flex items-center justify-center md:justify-start gap-2 border-b-2 transition-colors cursor-pointer ${
               tab === 'active'
                 ? 'border-[#0095FF] text-white'
                 : 'border-transparent text-[#7D859F] hover:text-white'
             }`}
           >
             <span>ACTIVE</span>
-            <span className="min-w-[19px] h-[19px] px-1 rounded-full bg-[#0095FF] text-white text-[10.5px] font-bold flex items-center justify-center">
-              4
+            <span className="min-w-[19px] h-[19px] px-1 rounded-full bg-[#0095FF] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums">
+              {ACTIVE_TOURNAMENTS.length}
             </span>
           </button>
 
           <button
             type="button"
             onClick={() => setTab('completed')}
-            className={`pb-3 text-[12px] font-bold tracking-[0.04em] flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+            className={`pb-2.5 md:pb-3 text-[12px] font-bold tracking-[0.04em] flex items-center justify-center md:justify-start gap-2 border-b-2 transition-colors cursor-pointer ${
               tab === 'completed'
                 ? 'border-[#0095FF] text-white'
                 : 'border-transparent text-[#7D859F] hover:text-white'
             }`}
           >
             <span>COMPLETED</span>
-            <span className="min-w-[19px] h-[19px] px-1 rounded-full bg-[#32384D] text-[#B8C0D6] text-[10.5px] font-bold flex items-center justify-center">
+            <span className="hidden md:flex min-w-[19px] h-[19px] px-1 rounded-full bg-[#32384D] text-[#B8C0D6] text-[10.5px] font-bold items-center justify-center tabular-nums">
               {COMPLETED_TOURNAMENTS.length}
             </span>
           </button>
         </div>
 
         {/* Section Divider Heading */}
-        <div className="flex items-center gap-4 mb-6">
+        <div className="flex items-center gap-3 md:gap-4 mb-4 md:mb-6">
           <span className="flex-1 h-[1px] bg-[#2D3346]" />
-          <span className="text-[15px] sm:text-[16px] font-bold text-white">
+          <span className="text-[15.5px] sm:text-[16px] font-bold text-white whitespace-nowrap">
             {tab === 'active'
-              ? 'Available for participation (4)'
+              ? `Available for participation (${ACTIVE_TOURNAMENTS.length})`
               : `Completed tournaments (${COMPLETED_TOURNAMENTS.length})`}
           </span>
           <span className="flex-1 h-[1px] bg-[#2D3346]" />
         </div>
 
-        {/* 2x2 Cards Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Cards Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
           {list.map((tr) => {
             const isJoined = Boolean(joinedIds[tr.id]);
+            const mobileTheme =
+              MOBILE_BANNER_THEMES[tr.banner] ?? MOBILE_BANNER_THEMES['/assets/tournaments/tour_2026.png'];
+            const isUntilStart = tr.badgeText.toUpperCase().startsWith('UNTIL START');
             return (
               <div
                 key={tr.id}
                 className="rounded-[6px] overflow-hidden bg-[#353A4D] border border-[#3E455B] shadow-lg flex flex-col"
               >
-                {/* Top Cropped Banner Image */}
-                <div className="relative w-full aspect-[713/175] overflow-hidden bg-[#121622]">
+                {/* Mobile tall crisp trophy banner with HTML overlays (prevents cropping baked PNG text) */}
+                <div
+                  className="md:hidden relative w-full h-[clamp(168px,26svh,212px)] overflow-hidden"
+                  style={{ backgroundColor: mobileTheme.bg }}
+                >
+                  <img
+                    src={tr.banner}
+                    alt={tr.title}
+                    className={`w-full h-full object-cover ${mobileTheme.objPos} block scale-[1.06] ${
+                      tr.status === 'completed' ? 'brightness-70 saturate-75' : ''
+                    }`}
+                  />
+                  {/* Scrims blend baked side text seamlessly into theme color */}
+                  <div className={`absolute inset-0 pointer-events-none ${mobileTheme.leftScrim}`} />
+                  <div className={`absolute inset-0 pointer-events-none ${mobileTheme.rightScrim}`} />
+                  <div className={`absolute inset-0 pointer-events-none ${mobileTheme.bottomScrim}`} />
+                  {tr.status === 'completed' && (
+                    <div className="absolute inset-0 bg-[#0F131F]/45 pointer-events-none" />
+                  )}
+
+                  {/* Top-left Status Badge */}
+                  <span
+                    className={`absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-[5px] rounded-[4px] text-white text-[10.5px] font-extrabold tracking-[0.02em] leading-none shadow-sm ${
+                      tr.status === 'completed' ? 'bg-[#454D66]' : 'bg-[#0088F0]'
+                    }`}
+                  >
+                    {tr.status === 'active' && isUntilStart && (
+                      <Clock className="w-3 h-3 shrink-0 stroke-[2.5]" />
+                    )}
+                    <span>{tr.badgeText}</span>
+                  </span>
+
+                  {/* Bottom Title + Prize Pool */}
+                  <div className="absolute inset-x-0 bottom-0 px-3.5 pb-2.5 pt-8 flex items-end justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[19px] leading-[1.15] font-extrabold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)]">
+                        {tr.title}
+                      </div>
+                      {tr.status === 'completed' && tr.winner && (
+                        <div className="text-[11px] text-[#C8D0E4] mt-0.5 drop-shadow">
+                          Winner: <strong className="text-[#0FAF59]">{tr.winner}</strong>
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-[10px] font-bold tracking-[0.03em] text-[#BAC4DA] leading-tight drop-shadow">
+                        PRIZE POOL
+                      </div>
+                      <div className="text-[19px] font-extrabold text-[#0FAF59] tabular-nums leading-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)]">
+                        {tr.prizePool}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Desktop original full-width banner image */}
+                <div className="hidden md:block relative w-full aspect-[713/175] overflow-hidden bg-[#121622]">
                   <img
                     src={tr.banner}
                     alt={tr.title}
@@ -1474,32 +1670,41 @@ export const TournamentsPage: React.FC = () => {
                 </div>
 
                 {/* Card Body */}
-                <div className="p-4 sm:p-5 flex flex-col items-center gap-4">
-                  <div className="flex items-center justify-center gap-10 sm:gap-14 w-full">
+                <div className="p-[14px] md:p-5 flex flex-col items-center gap-[14px] md:gap-4">
+                  <div className="flex items-center justify-center gap-8 sm:gap-12 md:gap-14 w-full">
                     <div className="text-center">
-                      <div className="text-[18px] font-extrabold text-white tabular-nums">
+                      <div className="text-[19px] md:text-[18px] font-extrabold text-white tabular-nums leading-tight">
                         {tr.entryFee}
                       </div>
-                      <div className="text-[11px] text-[#9EA6BE] mt-0.5">Entry fee</div>
+                      <div className="text-[12px] md:text-[11px] text-[#B0B8CE] md:text-[#9EA6BE] mt-0.5">
+                        Entry fee
+                      </div>
                     </div>
-                    <div className="w-[1px] h-[36px] bg-[#484F66]" />
+                    <div className="w-[1px] h-[36px] bg-[#4D546D] md:bg-[#484F66]" />
                     <div className="text-center">
-                      <div className="text-[18px] font-extrabold text-white">{tr.duration}</div>
-                      <div className="text-[11px] text-[#9EA6BE] mt-0.5">Duration</div>
+                      <div className="text-[19px] md:text-[18px] font-extrabold text-white leading-tight">
+                        {tr.duration}
+                      </div>
+                      <div className="text-[12px] md:text-[11px] text-[#B0B8CE] md:text-[#9EA6BE] mt-0.5">
+                        Duration
+                      </div>
                     </div>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => setSelectedTournament(tr)}
-                    className={`w-full h-[38px] rounded-[4px] transition-colors text-white text-[13px] font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`w-full h-[clamp(42px,6.4svh,46px)] md:h-[38px] rounded-[4px] transition-colors text-white text-[14px] md:text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer ${
                       isJoined
                         ? 'bg-[#0FAF59] hover:bg-[#13C264]'
                         : 'bg-[#4E5466] hover:bg-[#5B6278]'
                     }`}
                   >
                     <span>{isJoined ? 'Joined · View Details' : 'Details'}</span>
-                    <Info className="w-3.5 h-3.5 opacity-90" />
+                    <span className="md:hidden w-[17px] h-[17px] rounded-full bg-white text-[#4E5466] text-[11px] font-black flex items-center justify-center leading-none">
+                      i
+                    </span>
+                    <Info className="hidden md:block w-3.5 h-3.5 opacity-90" />
                   </button>
                 </div>
               </div>
@@ -1693,7 +1898,7 @@ export const MarketPage: React.FC<MarketPageProps> = ({
 
   return (
     <div className="flex-1 min-h-0 bg-[#1C1F2D] overflow-y-auto dark-scroll select-none relative">
-      <div className="m-[10px] p-[14px] sm:p-[18px] bg-[#212634] rounded-[4px] min-h-[calc(100%-20px)]">
+      <div className="m-[6px] md:m-[10px] p-[10px] md:p-[14px] sm:p-[18px] bg-[#212634] rounded-[6px] md:rounded-[4px] min-h-[calc(100%-12px)] md:min-h-[calc(100%-20px)]">
         <SubNavHeader
           activeTab="market"
           accountCurrency={accountCurrency}
@@ -1704,8 +1909,8 @@ export const MarketPage: React.FC<MarketPageProps> = ({
           showRightBalances={false}
         />
 
-        {/* 3x2 Market Cards Grid matching Screenshot 010446 */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 pt-5">
+        {/* 3x2 Market Cards Grid matching Screenshot 010446 & mobile IMG_0528 */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 md:gap-5 pt-3.5 md:pt-5">
           {MARKET_CARDS.map((card) => {
             const list = promosByCard[card.id] ?? [];
             const isExpanded = Boolean(expandedCards[card.id]);
@@ -1714,7 +1919,7 @@ export const MarketPage: React.FC<MarketPageProps> = ({
             return (
               <div
                 key={card.id}
-                className="rounded-[6px] bg-[#212636] border border-[#2C3246] p-4 flex flex-col justify-between min-h-[346px] relative"
+                className="rounded-[8px] md:rounded-[6px] bg-[#212636] border border-[#2C3246] p-3.5 md:p-4 flex flex-col justify-between min-h-[clamp(360px,58svh,440px)] md:min-h-[346px] relative overflow-hidden md:overflow-visible"
               >
                 {/* Card Header */}
                 <div className="flex items-start justify-between gap-3">
@@ -1722,14 +1927,14 @@ export const MarketPage: React.FC<MarketPageProps> = ({
                     <img
                       src={card.icon}
                       alt={card.title}
-                      className="w-[48px] h-[48px] rounded-[10px] object-contain shrink-0"
+                      className="w-[46px] h-[46px] md:w-[48px] md:h-[48px] rounded-[10px] object-contain shrink-0"
                     />
                     <div>
-                      <h3 className="text-[16px] font-bold text-white leading-tight">
+                      <h3 className="text-[20px] md:text-[16px] font-bold text-white leading-tight">
                         {card.title}
                       </h3>
                       <div
-                        className={`text-[10px] font-bold tracking-[0.04em] uppercase mt-1 ${
+                        className={`text-[10.5px] md:text-[10px] font-bold tracking-[0.04em] uppercase mt-1 ${
                           list.length > 0 ? 'text-[#0FAF59]' : 'text-[#6A728D]'
                         }`}
                       >
@@ -1744,7 +1949,7 @@ export const MarketPage: React.FC<MarketPageProps> = ({
                     aria-label={`${card.title} info`}
                     className="text-[#4B536E] hover:text-[#9BA3BC] cursor-pointer p-1"
                   >
-                    <HelpCircle className="w-4 h-4" />
+                    <HelpCircle className="w-[18px] h-[18px] md:w-4 md:h-4" />
                   </button>
                 </div>
 
@@ -1755,21 +1960,21 @@ export const MarketPage: React.FC<MarketPageProps> = ({
                 )}
 
                 {/* Middle Table / Empty Box */}
-                <div className="mt-4 flex-1 flex flex-col">
-                  <div className="grid grid-cols-[1.2fr_1fr_auto] text-[9.5px] font-bold tracking-[0.04em] text-[#666E88] uppercase px-2 mb-2">
+                <div className="mt-3.5 md:mt-4 flex-1 flex flex-col">
+                  <div className="grid grid-cols-[1.2fr_1fr_auto] text-[10px] md:text-[9.5px] font-bold tracking-[0.04em] text-[#666E88] uppercase px-1.5 md:px-2 mb-2">
                     <span>PROMO CODE</span>
                     <span className="text-center">STATUS</span>
                     <span className="text-right">USING</span>
                   </div>
 
                   {list.length === 0 ? (
-                    <div className="flex-1 rounded-[5px] border border-[#2C3246] bg-[#1D2231] flex flex-col items-center justify-center p-5 text-center gap-2.5 min-h-[168px]">
+                    <div className="flex-1 rounded-[5px] border border-[#2C3246] bg-[#1D2231] flex flex-col items-center justify-center p-4 md:p-5 text-center gap-3 md:gap-2.5 min-h-[clamp(150px,24svh,200px)] md:min-h-[168px]">
                       <img
                         src="/assets/icons/mkt_empty_box.png"
                         alt="No promo codes"
-                        className="w-[31px] h-[24px] object-contain opacity-65"
+                        className="w-[38px] h-[30px] md:w-[31px] md:h-[24px] object-contain opacity-65"
                       />
-                      <p className="text-[11px] text-[#6E7691] max-w-[235px] leading-relaxed">
+                      <p className="text-[13px] md:text-[11px] text-[#6E7691] max-w-[250px] md:max-w-[235px] leading-relaxed">
                         You don&apos;t have a promo code history yet. You can add a promo code using
                         the button below.
                       </p>
@@ -1802,16 +2007,16 @@ export const MarketPage: React.FC<MarketPageProps> = ({
                   )}
                 </div>
 
-                {/* Footer: Show all + Enter promo code */}
-                <div className="flex items-center justify-between pt-4 mt-2">
+                {/* Footer: Show all + Enter promo code (stacked on mobile matching IMG_0528) */}
+                <div className="-mx-3.5 -mb-3.5 px-3.5 pb-3.5 pt-3 mt-3 bg-[#1B1F2C]/75 md:mx-0 md:mb-0 md:px-0 md:pb-0 md:pt-4 md:mt-2 md:bg-transparent flex flex-col items-stretch gap-2.5 md:flex-row md:items-center md:justify-between">
                   <button
                     type="button"
                     onClick={() =>
                       setExpandedCards((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
                     }
-                    className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#C8D0E5] hover:text-white cursor-pointer"
+                    className="flex items-center gap-2 md:gap-1.5 text-[13.5px] md:text-[11.5px] font-semibold text-[#C8D0E5] hover:text-white cursor-pointer self-start"
                   >
-                    <Clock className="w-3.5 h-3.5 text-[#9EA6BE]" />
+                    <Clock className="w-4 h-4 md:w-3.5 md:h-3.5 text-[#C8D0E5] md:text-[#9EA6BE]" />
                     <span>{isExpanded ? 'Show less' : 'Show all'}</span>
                   </button>
 
@@ -1821,7 +2026,7 @@ export const MarketPage: React.FC<MarketPageProps> = ({
                       setPromoInput('');
                       setPromoModalCard(card);
                     }}
-                    className="h-[34px] px-4 rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[12px] font-bold cursor-pointer"
+                    className="w-full md:w-auto h-[clamp(40px,6.2svh,46px)] md:h-[34px] px-4 rounded-[5px] md:rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] active:scale-[0.98] transition-all text-white text-[14px] md:text-[12px] font-bold cursor-pointer"
                   >
                     Enter promo code
                   </button>
