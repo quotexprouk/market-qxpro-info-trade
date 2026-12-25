@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Camera,
@@ -13,6 +13,7 @@ import {
   Loader2,
   Lock,
   Pencil,
+  Trash2,
   Trophy,
   Upload,
   X,
@@ -27,14 +28,14 @@ import {
   VerificationStepPopover,
   VerifyAccountIntroModal,
 } from './AccountVerificationGuide';
-import { SegmentedDobInput, validateAndFormatDob } from './SegmentedDobInput';
+import { parseDobToParts } from './SegmentedDobInput';
 import {
   VerifiedShieldBadge,
   VerifiedShieldIcon,
   isServerVerifiedIdentity,
 } from './VerifiedShieldBadge';
 import type { CloudIdentityVerification } from '../firebase';
-import { FloatingOverlayPortal, FloatingOverlaySelect } from './FloatingOverlayDropdown';
+import { FloatingOverlaySelect } from './FloatingOverlayDropdown';
 
 const COUNTRY_OPTIONS = [
   { value: '', label: 'Select country' },
@@ -100,10 +101,21 @@ export const SubNavHeader: React.FC<SubNavHeaderProps> = ({
   ];
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileWrapRef = useRef<HTMLDivElement>(null);
   const mobileTriggerRef = useRef<HTMLButtonElement>(null);
-  const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
   const activeTabObj = tabs.find((t) => t.id === activeTab) ?? tabs[0];
   const otherTabs = tabs.filter((t) => t.id !== activeTab);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (mobileWrapRef.current && !mobileWrapRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [mobileMenuOpen]);
 
   const curCfg = getCurrencyConfig(accountCurrency);
   const formattedBal = `${liveBalance.toLocaleString('en-US', {
@@ -112,9 +124,9 @@ export const SubNavHeader: React.FC<SubNavHeaderProps> = ({
   })}${currencySymbol}`;
 
   return (
-    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-4 md:border-b md:border-[#2A3042]">
-      {/* Mobile Floating Overlay Section Dropdown (< md) — never pushes Personal data down */}
-      <div className="relative md:hidden w-full">
+    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-0 md:pb-4 md:border-b md:border-[#2A3042]">
+      {/* Mobile Overlay Dropdown (< md) — stays at top, smoothly slides & fades down OVER Personal data without pushing content down */}
+      <div ref={mobileWrapRef} className="relative md:hidden w-full z-40">
         <button
           ref={mobileTriggerRef}
           type="button"
@@ -126,43 +138,43 @@ export const SubNavHeader: React.FC<SubNavHeaderProps> = ({
           }}
           aria-haspopup="menu"
           aria-expanded={mobileMenuOpen}
-          className="w-full h-[50px] px-4 rounded-[6px] bg-[#464D62] hover:bg-[#4F576E] active:bg-[#545D76] text-white text-[15.5px] font-bold flex items-center justify-between transition-colors cursor-pointer"
+          className="w-full h-[50px] px-4 rounded-[6px] bg-[#3E4357] hover:bg-[#464C62] active:bg-[#4C536B] text-white text-[15px] font-bold flex items-center justify-between transition-colors cursor-pointer"
         >
           <span>{activeTabObj.label}</span>
           <ChevronDown
-            className={`w-[18px] h-[18px] text-[#DCE2F0] stroke-[2.4] shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`w-[18px] h-[18px] text-[#DCE2F0] stroke-[2.2] shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               mobileMenuOpen ? 'rotate-180' : ''
             }`}
           />
         </button>
 
-        <FloatingOverlayPortal
-          open={mobileMenuOpen}
-          triggerRef={mobileTriggerRef}
-          onRequestClose={closeMobileMenu}
-          maxHeight={340}
-          className="bg-[#2B3040] border-[#363D52] shadow-[0_16px_40px_rgba(0,0,0,0.62)]"
+        <div
+          className="mob-subnav-overlay"
+          data-open={mobileMenuOpen ? 'true' : 'false'}
+          aria-hidden={!mobileMenuOpen}
         >
-          {({ close }) => (
-            <div role="menu" className="fp-dd-scroll overflow-y-auto dark-scroll divide-y divide-[#363D52]">
-              {otherTabs.map((t, idx) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="menuitem"
-                  style={{ animationDelay: `${idx * 18}ms` }}
-                  onClick={() => {
-                    close();
-                    onSelectTab(t.id);
-                  }}
-                  className="fp-dd-option w-full h-[46px] px-4 text-left text-[15px] font-bold text-white hover:bg-[#353B4F] active:bg-[#3C4359] flex items-center justify-between transition-colors cursor-pointer"
-                >
-                  <span>{t.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </FloatingOverlayPortal>
+          <div
+            role="menu"
+            className="rounded-[6px] bg-[#2C3042] border border-[#383E53] overflow-hidden divide-y divide-[#383E53] shadow-[0_14px_34px_rgba(0,0,0,0.62)]"
+          >
+            {otherTabs.map((t, idx) => (
+              <button
+                key={t.id}
+                type="button"
+                role="menuitem"
+                tabIndex={mobileMenuOpen ? 0 : -1}
+                style={{ animationDelay: `${idx * 22}ms` }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onSelectTab(t.id);
+                }}
+                className="mob-subnav-item-fade w-full h-[46px] px-4 text-left text-[15px] font-bold text-white hover:bg-[#353B4F] active:bg-[#3C4359] flex items-center transition-colors cursor-pointer"
+              >
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Desktop/Tablet Horizontal Pill Nav (>= md) */}
@@ -295,11 +307,18 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   const savedToastTimerRef = useRef<number | null>(null);
 
   const isServerApproved = isServerVerifiedIdentity(verificationRecord);
-  const isPersonalInfoLocked = isServerApproved;
+  const isPersonalInfoLocked = true;
   const lockedFirstName = verificationRecord?.firstName?.trim() || profile.firstName;
   const lockedLastName = verificationRecord?.lastName?.trim() || profile.lastName;
   const lockedDob = verificationRecord?.dob?.trim() || profile.dob;
   const lockedAddress = verificationRecord?.address?.trim() || profile.address;
+  const formattedLockedDob = (() => {
+    const parts = parseDobToParts(lockedDob);
+    if (parts.month && parts.day && parts.year) {
+      return `${parts.month}/${parts.day}/${parts.year}`;
+    }
+    return lockedDob || '';
+  })();
   const prevServerApprovedRef = useRef<boolean>(isServerApproved);
   const prevStatusForBadgeRef = useRef<string | null>(
     verificationRecord?.verificationStatus ?? null
@@ -414,79 +433,32 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     e.preventDefault();
     if (isSaving) return;
 
-    // After identity verification approval, allow independent Nickname (and Country) updates
-    // while keeping First Name, Last Name, Date of Birth, and Address permanently locked.
-    if (isPersonalInfoLocked) {
-      setDobError(null);
-      setStep2Hint(null);
-      setIsSaving(true);
-      const nextLockedProfile: AccountProfileState = {
-        ...profile,
-        nickname: draft.nickname.trim() || `#${accountId}`,
-        country: draft.country,
-        firstName: lockedFirstName,
-        lastName: lockedLastName,
-        dob: lockedDob,
-        address: lockedAddress,
-        uploadedDocName: profile.uploadedDocName,
-      };
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(() => {
-        saveTimerRef.current = null;
-        setDraft(nextLockedProfile);
-        onSaveProfile(nextLockedProfile);
-        setIsSaving(false);
-        setSavedToast(true);
-        if (savedToastTimerRef.current) window.clearTimeout(savedToastTimerRef.current);
-        savedToastTimerRef.current = window.setTimeout(() => setSavedToast(false), 2600);
-      }, 320);
-      return;
-    }
-
-    // Validate required personal fields & calendar date before saving
-    if (!draft.firstName.trim() || !draft.lastName.trim() || !draft.address.trim()) {
-      setDobError(null);
-      setStep2Hint('Please fill in First Name, Last Name, Date of birth, and Address.');
-      return;
-    }
-
-    const dobValidation = validateAndFormatDob(draft.dob);
-    if (!dobValidation.valid || !dobValidation.isoDate) {
-      setStep2Hint(null);
-      setDobError(dobValidation.error || 'Please enter a valid date in DD-MM-YYYY format.');
-      return;
-    }
-
     setDobError(null);
     setStep2Hint(null);
     setIsSaving(true);
-
-    const normalizedNext: AccountProfileState = {
+    const nextLockedProfile: AccountProfileState = {
       ...profile,
-      ...draft,
       nickname: draft.nickname.trim() || `#${accountId}`,
-      firstName: draft.firstName.trim(),
-      lastName: draft.lastName.trim(),
-      address: draft.address.trim(),
-      dob: dobValidation.isoDate, // consistent YYYY-MM-DD storage format
-      // Never mark account verified simply from saving personal info
+      country: profile.country || draft.country,
+      firstName: lockedFirstName,
+      lastName: lockedLastName,
+      dob: lockedDob,
+      address: lockedAddress,
       uploadedDocName: profile.uploadedDocName,
     };
-
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
-      setDraft(normalizedNext);
-      onSaveProfile(normalizedNext);
+      setDraft(nextLockedProfile);
+      onSaveProfile(nextLockedProfile);
       setIsSaving(false);
-      setDocExpanded(true);
       setSavedToast(true);
       if (savedToastTimerRef.current) window.clearTimeout(savedToastTimerRef.current);
       savedToastTimerRef.current = window.setTimeout(() => setSavedToast(false), 2600);
       if (tutorialStep === 2) {
         setTutorialStep(3);
       }
-    }, 450);
+    }, 320);
   };
 
   const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -553,7 +525,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({
         onboardingRevealed ? 'mo-page-reveal' : ''
       }`}
     >
-      <div className="m-[10px] p-[14px] sm:p-[18px] bg-[#212634] rounded-[4px] min-h-[calc(100%-20px)]">
+      <div className="m-0 px-[20px] pt-[16px] pb-[24px] md:m-[10px] md:p-[18px] bg-[#212634] md:rounded-[4px] min-h-full md:min-h-[calc(100%-20px)]">
+        {/* Sub-nav header at very top above Personal data on both mobile & desktop */}
         <SubNavHeader
           activeTab="account"
           accountCurrency={accountCurrency}
@@ -563,18 +536,20 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           onOpenExchangeCurrency={onOpenExchangeCurrency}
         />
 
-        {/* 4-Column Account Grid (stacked cleanly on mobile matching IMG_0321-0323) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1.05fr_1.05fr_1fr_0.95fr] gap-6 pt-3 md:pt-5 relative">
+        {/* 4-Column Account Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1.05fr_1.05fr_1fr_0.95fr] gap-5 md:gap-6 pt-[22px] md:pt-5 relative">
           {/* Column 1: Personal data */}
           <form
             onSubmit={handleSave}
-            className="xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-4 md:gap-3.5"
+            className="pb-6 border-b border-dashed border-[#343B52] md:pb-0 md:border-b-0 xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-0 md:gap-3.5"
           >
-            <h3 className="text-[19px] md:text-[14px] font-bold text-white">Personal data:</h3>
+            <h3 className="text-[18px] leading-[22px] md:text-[14px] font-bold text-white mb-[18px] md:mb-0">
+              Personal data:
+            </h3>
 
-            {/* Avatar + Upload Profile Picture + Email + ID + Status */}
+            {/* Avatar + Delete/Add + Email + ID + Verified (exact DevTools box model) */}
             <div
-              className={`flex items-center gap-4 md:gap-3.5 pb-1 relative ${
+              className={`flex items-center mb-[22px] md:mb-0 md:gap-3.5 relative ${
                 tutorialStep === 1
                   ? 'z-[95] bg-[#212634] rounded-[8px] p-3 -m-3 mb-0 ring-1 ring-white/15 shadow-[0_12px_36px_rgba(0,0,0,0.45)]'
                   : ''
@@ -588,38 +563,65 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 className="hidden"
                 aria-label="Upload profile picture"
               />
-              <button
-                type="button"
-                onClick={() => avatarInputRef.current?.click()}
-                title="Upload profile picture"
-                className="relative shrink-0 group cursor-pointer focus:outline-none"
-              >
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => avatarInputRef.current?.click()}
+                  title={draft.avatarUrl ? 'Change profile picture' : 'Add profile picture'}
+                  aria-label={draft.avatarUrl ? 'Change profile picture' : 'Add profile picture'}
+                  className="block cursor-pointer focus:outline-none group"
+                >
+                  {draft.avatarUrl ? (
+                    <img
+                      src={draft.avatarUrl}
+                      alt="Profile Avatar"
+                      className="w-[68px] h-[68px] md:w-[62px] md:h-[62px] rounded-full object-cover border border-[#323A52] group-hover:border-[#0095FF] transition-colors"
+                    />
+                  ) : (
+                    <img
+                      src="/assets/icons/acc_avatar.png"
+                      alt="Profile Avatar"
+                      className="w-[68px] h-[68px] md:w-[62px] md:h-[62px] rounded-full object-contain group-hover:opacity-85 transition-opacity"
+                    />
+                  )}
+                </button>
                 {draft.avatarUrl ? (
-                  <img
-                    src={draft.avatarUrl}
-                    alt="Profile Avatar"
-                    className="w-[78px] h-[78px] md:w-[62px] md:h-[62px] rounded-full object-cover border-2 border-[#3E4661] group-hover:border-[#0095FF] transition-colors"
-                  />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRemoveAvatar();
+                    }}
+                    title="Delete profile picture"
+                    aria-label="Delete profile picture"
+                    className="absolute -top-0.5 -right-0.5 w-[24px] h-[24px] md:w-[22px] md:h-[22px] rounded-[6px] bg-[#3B4052] hover:bg-[#EC5543] border border-[#4E556B] hover:border-[#EC5543] flex items-center justify-center text-[#A9B1C7] hover:text-white cursor-pointer transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                  </button>
                 ) : (
-                  <img
-                    src="/assets/icons/acc_avatar.png"
-                    alt="Profile Avatar"
-                    className="w-[78px] h-[80px] md:w-[62px] md:h-[64px] object-contain group-hover:opacity-85 transition-opacity"
-                  />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      avatarInputRef.current?.click();
+                    }}
+                    title="Add profile picture"
+                    aria-label="Add profile picture"
+                    className="absolute -top-0.5 -right-0.5 w-[24px] h-[24px] md:w-[22px] md:h-[22px] rounded-[6px] bg-[#3B4052] hover:bg-[#0095FF] border border-[#4E556B] hover:border-[#0095FF] flex items-center justify-center text-[#A9B1C7] hover:text-white cursor-pointer transition-colors"
+                  >
+                    <Camera className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                  </button>
                 )}
-                <span className="absolute -top-0.5 -right-0.5 w-[26px] h-[26px] md:w-[22px] md:h-[22px] rounded-[6px] md:rounded-full bg-[#363C50] group-hover:bg-[#0095FF] border border-[#464D66] group-hover:border-[#0095FF] flex items-center justify-center text-[#9EA6BE] group-hover:text-white transition-colors">
-                  <Camera className="w-3.5 h-3.5 md:w-3 md:h-3" />
-                </span>
-              </button>
+              </div>
 
-              <div className="min-w-0">
-                <div className="text-[15.5px] md:text-[12.5px] font-bold text-white truncate">
+              <div className="ml-[20px] md:ml-0 min-w-0 min-h-[63px] md:min-h-0 flex flex-col justify-start">
+                <div className="font-['Roboto',Arial,Helvetica,sans-serif] text-[14px] md:text-[12.5px] font-bold text-white truncate leading-[18px] h-[18px] md:h-auto md:leading-[1.25] m-0">
                   {accountEmail}
                 </div>
-                <div className="text-[13.5px] md:text-[11px] text-[#C6CCE0] md:text-[#8E96B0] tabular-nums mt-1 md:mt-0.5">
+                <div className="font-['Roboto',Arial,Helvetica,sans-serif] text-[14px] md:text-[11px] font-normal text-white/80 md:text-[#8E96B0] tabular-nums mt-[5px] md:mt-0.5 leading-[18px] h-[18px] md:h-auto md:leading-[1.25]">
                   ID: {accountId}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 mt-1.5 md:mt-1 min-h-[20px]">
+                <div className="flex items-center mt-[6px] md:mt-1 min-h-[16px] md:min-h-[18px]">
                   {isServerApproved ? (
                     badgeTransitioning ? (
                       <span
@@ -681,25 +683,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                       <span>Not verified</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => avatarInputRef.current?.click()}
-                    className="hidden md:inline-block text-[10.5px] font-bold text-[#0095FF] hover:text-[#3CB0FF] cursor-pointer transition-colors"
-                  >
-                    {draft.avatarUrl ? 'Change photo' : 'Upload photo'}
-                  </button>
-                  {draft.avatarUrl && (
-                    <button
-                      type="button"
-                      onClick={handleRemoveAvatar}
-                      className="text-[11.5px] md:text-[10.5px] font-semibold text-[#8E96B0] hover:text-[#EC5543] cursor-pointer transition-colors"
-                    >
-                      Remove
-                    </button>
-                  )}
                 </div>
                 {avatarError && (
-                  <div className="text-[11px] md:text-[10.5px] text-[#EC5543] mt-1">{avatarError}</div>
+                  <div className="text-[11px] md:text-[10.5px] text-[#EC5543] mt-0.5">{avatarError}</div>
                 )}
               </div>
 
@@ -724,7 +710,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
             {/* Spotlight wrapper for Step 2: Personal data form fields + Save */}
             <div
-              className={`flex flex-col gap-4 md:gap-3.5 relative transition-all duration-200 ${
+              className={`flex flex-col gap-[14px] md:gap-3.5 relative transition-all duration-200 ${
                 tutorialStep === 2
                   ? 'z-[95] bg-[#212634] rounded-[8px] p-3 -m-3 mt-0 ring-1 ring-white/15 shadow-[0_12px_36px_rgba(0,0,0,0.45)]'
                   : ''
@@ -741,9 +727,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     setTutorialStep(1);
                   }}
                   onNext={() => {
-                    if (!isPersonalInfoLocked && !isIdentitySaved && isDraftIdentityComplete) {
-                      onSaveProfile(draft);
-                    }
                     setStep2Hint(null);
                     setTutorialStep(3);
                   }}
@@ -756,173 +739,125 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 />
               )}
 
-              {/* Nickname */}
-              <div className="relative pt-2 md:pt-1.5">
-                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+              {/* Nickname (editable) */}
+              <div className="relative pt-[8px] md:pt-1.5">
+                <span className="absolute left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#7D859B] leading-none z-10 pointer-events-none">
                   Nickname
                 </span>
                 <input
                   type="text"
                   value={draft.nickname}
                   onChange={(e) => setDraft({ ...draft, nickname: e.target.value })}
-                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] font-medium text-white focus:outline-none focus:border-[#0095FF]"
+                  className="w-full h-[48px] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none focus:border-[#0095FF]"
                 />
               </div>
 
-              {/* First Name */}
-              <div className="relative pt-2 md:pt-1.5">
-                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+              {/* First Name (no lock icon, keyboard blocked) */}
+              <div className="relative pt-[8px] md:pt-1.5">
+                <span className="absolute left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#7D859B] leading-none z-10 pointer-events-none">
                   First Name
                 </span>
                 <input
                   type="text"
-                  value={isPersonalInfoLocked ? lockedFirstName : draft.firstName}
-                  readOnly={isPersonalInfoLocked}
-                  disabled={isPersonalInfoLocked}
-                  tabIndex={isPersonalInfoLocked ? -1 : undefined}
-                  aria-readonly={isPersonalInfoLocked || undefined}
-                  onChange={(e) => {
-                    if (isPersonalInfoLocked) return;
-                    setStep2Hint(null);
-                    setDraft({ ...draft, firstName: e.target.value });
-                  }}
-                  placeholder="Empty"
-                  className={`w-full h-[52px] md:h-[40px] px-4 md:px-3 ${
-                    isPersonalInfoLocked ? 'pr-9 md:pr-8' : ''
-                  } rounded-[6px] md:rounded-[5px] border text-[15px] md:text-[13px] placeholder-[#565E78] focus:outline-none ${
-                    isPersonalInfoLocked
-                      ? 'border-[#2B3144] bg-[#1B1F2C]/65 text-[#8E96B0] pointer-events-none select-none cursor-not-allowed'
-                      : 'border-[#434A61] md:border-[#32384D] bg-transparent text-white focus:border-[#0095FF]'
-                  }`}
+                  value={lockedFirstName}
+                  readOnly
+                  inputMode="none"
+                  tabIndex={-1}
+                  aria-readonly="true"
+                  onFocus={(e) => e.currentTarget.blur()}
+                  className="w-full h-[48px] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none cursor-default select-none pointer-events-none"
                 />
-                {isPersonalInfoLocked && (
-                  <Lock
-                    aria-label="Locked after verification"
-                    className="w-3.5 h-3.5 text-[#6D7691] absolute right-3.5 md:right-3 top-1/2 translate-y-[-25%] pointer-events-none"
-                  />
-                )}
               </div>
 
-              {/* Last Name */}
-              <div className="relative pt-2 md:pt-1.5">
-                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+              {/* Last Name (no lock icon, keyboard blocked) */}
+              <div className="relative pt-[8px] md:pt-1.5">
+                <span className="absolute left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#7D859B] leading-none z-10 pointer-events-none">
                   Last Name
                 </span>
                 <input
                   type="text"
-                  value={isPersonalInfoLocked ? lockedLastName : draft.lastName}
-                  readOnly={isPersonalInfoLocked}
-                  disabled={isPersonalInfoLocked}
-                  tabIndex={isPersonalInfoLocked ? -1 : undefined}
-                  aria-readonly={isPersonalInfoLocked || undefined}
-                  onChange={(e) => {
-                    if (isPersonalInfoLocked) return;
-                    setStep2Hint(null);
-                    setDraft({ ...draft, lastName: e.target.value });
-                  }}
-                  placeholder="Empty"
-                  className={`w-full h-[52px] md:h-[40px] px-4 md:px-3 ${
-                    isPersonalInfoLocked ? 'pr-9 md:pr-8' : ''
-                  } rounded-[6px] md:rounded-[5px] border text-[15px] md:text-[13px] placeholder-[#565E78] focus:outline-none ${
-                    isPersonalInfoLocked
-                      ? 'border-[#2B3144] bg-[#1B1F2C]/65 text-[#8E96B0] pointer-events-none select-none cursor-not-allowed'
-                      : 'border-[#434A61] md:border-[#32384D] bg-transparent text-white focus:border-[#0095FF]'
-                  }`}
+                  value={lockedLastName}
+                  readOnly
+                  inputMode="none"
+                  tabIndex={-1}
+                  aria-readonly="true"
+                  onFocus={(e) => e.currentTarget.blur()}
+                  className="w-full h-[48px] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none cursor-default select-none pointer-events-none"
                 />
-                {isPersonalInfoLocked && (
-                  <Lock
-                    aria-label="Locked after verification"
-                    className="w-3.5 h-3.5 text-[#6D7691] absolute right-3.5 md:right-3 top-1/2 translate-y-[-25%] pointer-events-none"
-                  />
-                )}
               </div>
 
-              {/* Date of birth (DD-MM-YYYY segmented input matching reference video) */}
-              <SegmentedDobInput
-                value={isPersonalInfoLocked ? lockedDob : draft.dob}
-                hasError={!isPersonalInfoLocked && Boolean(dobError)}
-                disabled={isSaving || isPersonalInfoLocked}
-                locked={isPersonalInfoLocked}
-                onChange={(nextDob) => {
-                  if (isPersonalInfoLocked) return;
-                  setStep2Hint(null);
-                  setDobError(null);
-                  setDraft((prev) => ({ ...prev, dob: nextDob }));
-                }}
-              />
-              {!isPersonalInfoLocked && dobError && (
-                <div className="text-[11.5px] font-medium text-[#FF7A6B] -mt-2">{dobError}</div>
-              )}
+              {/* Date of birth (no lock icon, keyboard blocked) */}
+              <div className="relative pt-[8px] md:pt-1.5">
+                <span className="absolute left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#7D859B] leading-none z-10 pointer-events-none">
+                  Date of birth
+                </span>
+                <input
+                  type="text"
+                  value={formattedLockedDob}
+                  readOnly
+                  inputMode="none"
+                  tabIndex={-1}
+                  aria-readonly="true"
+                  onFocus={(e) => e.currentTarget.blur()}
+                  className="w-full h-[48px] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white tabular-nums focus:outline-none cursor-default select-none pointer-events-none"
+                />
+              </div>
 
-              {/* Email + Verified tag */}
-              <div className="relative pt-2 md:pt-1.5">
-                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+              {/* Email + Verified tag (keyboard blocked) */}
+              <div className="relative pt-[8px] md:pt-1.5">
+                <span className="absolute left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#7D859B] leading-none z-10 pointer-events-none">
                   Email
                 </span>
-                <span className="absolute right-3.5 md:right-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10px] font-bold text-[#0FAF59] leading-none z-10">
+                <span className="absolute right-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[11.5px] md:text-[10px] font-semibold text-[#0FAF59] leading-none z-10 pointer-events-none">
                   Verified
                 </span>
                 <input
                   type="email"
-                  readOnly
                   value={accountEmail}
-                  className="w-full h-[52px] md:h-[40px] px-4 md:px-3 rounded-[6px] md:rounded-[5px] border border-[#434A61] md:border-[#32384D] bg-transparent text-[15px] md:text-[13px] text-[#B8C0D6] md:text-[#8E96B0] focus:outline-none"
+                  readOnly
+                  inputMode="none"
+                  tabIndex={-1}
+                  aria-readonly="true"
+                  onFocus={(e) => e.currentTarget.blur()}
+                  className="w-full h-[48px] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none cursor-default select-none pointer-events-none"
                 />
               </div>
 
-              {/* Country */}
+              {/* Country (keyboard & click blocked, matching screenshot chevron) */}
               <FloatingOverlaySelect
                 label="Country"
                 value={draft.country}
                 options={COUNTRY_OPTIONS}
-                placeholder="Select country"
-                triggerClassName="h-[52px] md:h-[40px] px-4 md:px-3 pr-10 rounded-[6px] md:rounded-[5px] text-[15px] md:text-[13px] font-normal"
-                onChange={(nextCountry) => setDraft({ ...draft, country: nextCountry })}
+                placeholder=""
+                readOnly
+                chevronClassName="text-[#7D859B]"
+                labelClassName="left-3 text-[12px] md:text-[10.5px] text-[#7D859B]"
+                triggerClassName="h-[48px] md:h-[40px] px-3.5 md:px-3 pr-10 rounded-[5px] text-[15px] md:text-[13px] font-normal"
+                onChange={() => {}}
                 maxHeight={260}
               />
 
-              {/* Address */}
-              <div className="relative pt-2 md:pt-1.5">
-                <span className="absolute left-3.5 md:left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#8E96B0] md:text-[#7D859F] leading-none z-10">
+              {/* Address (no lock icon, keyboard blocked) */}
+              <div className="relative pt-[8px] md:pt-1.5">
+                <span className="absolute left-3 top-0 px-1.5 md:px-1 bg-[#212634] text-[12px] md:text-[10.5px] text-[#7D859B] leading-none z-10 pointer-events-none">
                   Address
                 </span>
                 <input
                   type="text"
-                  value={isPersonalInfoLocked ? lockedAddress : draft.address}
-                  readOnly={isPersonalInfoLocked}
-                  disabled={isPersonalInfoLocked}
-                  tabIndex={isPersonalInfoLocked ? -1 : undefined}
-                  aria-readonly={isPersonalInfoLocked || undefined}
-                  onChange={(e) => {
-                    if (isPersonalInfoLocked) return;
-                    setStep2Hint(null);
-                    setDraft({ ...draft, address: e.target.value });
-                  }}
-                  placeholder="Empty"
-                  className={`w-full h-[52px] md:h-[40px] px-4 md:px-3 ${
-                    isPersonalInfoLocked ? 'pr-9 md:pr-8' : ''
-                  } rounded-[6px] md:rounded-[5px] border text-[15px] md:text-[13px] placeholder-[#565E78] focus:outline-none ${
-                    isPersonalInfoLocked
-                      ? 'border-[#2B3144] bg-[#1B1F2C]/65 text-[#8E96B0] pointer-events-none select-none cursor-not-allowed'
-                      : 'border-[#434A61] md:border-[#32384D] bg-transparent text-white focus:border-[#0095FF]'
-                  }`}
+                  value={lockedAddress}
+                  readOnly
+                  inputMode="none"
+                  tabIndex={-1}
+                  aria-readonly="true"
+                  onFocus={(e) => e.currentTarget.blur()}
+                  className="w-full h-[48px] md:h-[40px] px-3.5 md:px-3 rounded-[5px] border border-[#464D63] bg-transparent text-[15px] md:text-[13px] font-normal text-white focus:outline-none cursor-default select-none pointer-events-none"
                 />
-                {isPersonalInfoLocked && (
-                  <Lock
-                    aria-label="Locked after verification"
-                    className="w-3.5 h-3.5 text-[#6D7691] absolute right-3.5 md:right-3 top-1/2 translate-y-[-25%] pointer-events-none"
-                  />
-                )}
               </div>
-
-              {!isPersonalInfoLocked && step2Hint && (
-                <div className="text-[11.5px] font-medium text-[#FF7A6B] -mt-1">{step2Hint}</div>
-              )}
 
               <button
                 type="submit"
                 disabled={isSaving}
-                className={`mt-1 h-[48px] md:h-[40px] w-full rounded-[6px] md:rounded-[5px] bg-[#0088F0] transition-all text-white text-[14.5px] md:text-[13px] font-bold flex items-center justify-center gap-2 ${
+                className={`mt-1 h-[48px] md:h-[40px] w-full rounded-[5px] bg-[#0088F0] transition-all text-white text-[15px] md:text-[13px] font-bold flex items-center justify-center gap-2 ${
                   isSaving
                     ? 'opacity-85 cursor-wait'
                     : 'hover:bg-[#1997FA] active:scale-[0.99] cursor-pointer'
@@ -943,7 +878,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           </form>
 
           {/* Column 2: Documents verification */}
-          <div className="pt-6 md:pt-0 border-t border-dashed border-[#343B52] md:border-t-0 xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-3.5">
+          <div className="pt-4 md:pt-0 border-t border-dashed border-[#343B52] md:border-t-0 xl:border-r xl:border-dashed xl:border-[#2E3448] xl:pr-6 flex flex-col gap-3.5">
             <h3 className="text-[19px] md:text-[14px] font-bold text-white">Documents verification:</h3>
 
             <div

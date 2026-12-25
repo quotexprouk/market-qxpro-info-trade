@@ -262,10 +262,10 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
 
   return (
     <div className="flex md:hidden flex-col w-full max-w-full bg-[#2B3040] shrink-0 select-none z-30">
-      {/* Mobile Trade Ticket */}
-      <div className="mob-dock-inner px-2 min-[340px]:px-3 pt-2 min-[340px]:pt-2.5 pb-2 min-[340px]:pb-2.5 flex flex-col gap-2 min-[340px]:gap-2.5">
+      {/* Mobile Trade Ticket — exact DevTools box model: p-[10px], ~173px total height */}
+      <div className="mob-dock-inner p-[10px] flex flex-col">
         {/* Row 1: Pair Selector + PENDING TRADE */}
-        <div className="flex flex-wrap min-[340px]:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 min-w-0">
+        <div className="flex flex-wrap min-[340px]:flex-nowrap items-center justify-between gap-x-2 gap-y-1 min-w-0 h-[22px]">
           <button
             type="button"
             onClick={onOpenPairPicker}
@@ -274,19 +274,19 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             <img
               src={activePair.largeIcon ?? activePair.icon}
               alt={activePair.symbol}
-              className="w-[18px] h-[17px] min-[340px]:w-[22px] min-[340px]:h-[20px] object-contain shrink-0"
+              className="w-[18px] h-[16px] min-[340px]:w-[20px] min-[340px]:h-[18px] object-contain shrink-0"
             />
-            <span className="text-[12.5px] min-[340px]:text-[14px] font-bold text-white truncate min-w-0">
+            <span className="text-[12px] min-[340px]:text-[13px] font-bold text-white truncate min-w-0 leading-none">
               {activePair.symbol}
             </span>
-            <span className="text-[12.5px] min-[340px]:text-[14px] font-bold text-[#FF8A00] tabular-nums shrink-0 ml-0.5">
+            <span className="text-[12px] min-[340px]:text-[13px] font-bold text-[#FF8A00] tabular-nums shrink-0 ml-0.5 leading-none">
               {activePair.payout}%
             </span>
             <ChevronDown className="w-3.5 h-3.5 text-[#D6DBE8] shrink-0" />
           </button>
 
-          <div className="flex items-center gap-1.5 min-[340px]:gap-2 shrink-0 ml-auto">
-            <span className="text-[10.5px] min-[340px]:text-[11px] font-bold tracking-[0.02em] text-[#2B99FF] whitespace-nowrap">
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            <span className="text-[10px] min-[340px]:text-[10.5px] font-bold tracking-[0.02em] text-[#2B99FF] whitespace-nowrap leading-none">
               {t('pendingTrade')}
             </span>
             <button
@@ -295,14 +295,14 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
               aria-checked={pendingTrade}
               aria-label="Toggle pending trade"
               onClick={onTogglePending}
-              className={`mob-press w-[34px] h-[21px] min-[340px]:w-[36px] min-[340px]:h-[22px] rounded-full border-[1.5px] border-[#0085FC] transition-colors duration-200 relative cursor-pointer shrink-0 ${
+              className={`mob-press w-[32px] h-[19px] min-[340px]:w-[34px] min-[340px]:h-[20px] rounded-full border-[1.5px] border-[#0085FC] transition-colors duration-200 relative cursor-pointer shrink-0 ${
                 pendingTrade
                   ? 'bg-[#0085FC]/20'
                   : 'bg-transparent hover:bg-[#0085FC]/10'
               }`}
             >
               <span
-                className={`absolute top-1/2 -translate-y-1/2 left-[2.5px] w-[13px] h-[13px] min-[340px]:w-[14px] min-[340px]:h-[14px] rounded-full transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                className={`absolute top-1/2 -translate-y-1/2 left-[2.5px] w-[12px] h-[12px] rounded-full transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                   pendingTrade
                     ? 'translate-x-[13px] min-[340px]:translate-x-[14px] bg-[#2B99FF]'
                     : 'translate-x-0 bg-[#0085FC]'
@@ -315,11 +315,11 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
         {/* Row 2: Time & Investment side-by-side */}
         <div
           data-tutorial-target="trade-settings"
-          className="grid grid-cols-1 min-[240px]:grid-cols-2 gap-2 min-[340px]:gap-3 min-w-0"
+          className="mt-[8px] grid grid-cols-1 min-[240px]:grid-cols-2 gap-2 min-[340px]:gap-[10px] min-w-0"
         >
           {/* Time Box (exact reference match) */}
-          <div className="relative pt-1.5 min-w-0" ref={timeBoxRef}>
-            <span className="absolute left-2.5 min-[340px]:left-3 top-[1px] px-1 min-[340px]:px-1.5 bg-[#2B3040] text-[10.5px] min-[340px]:text-[11px] font-normal text-[#6B6F7A] z-10 leading-none truncate max-w-[calc(100%-16px)] pointer-events-none">
+          <div className="relative pt-[6px] min-w-0" ref={timeBoxRef}>
+            <span className="absolute left-2.5 min-[340px]:left-3 top-[1px] px-1 min-[340px]:px-1.5 bg-[#2B3040] text-[10px] min-[340px]:text-[10.5px] font-normal text-[#6B6F7A] z-10 leading-none truncate max-w-[calc(100%-16px)] pointer-events-none">
               {timeAsClock ? t('timeLabel') : t('timerLabel')}
             </span>
             <div
@@ -328,7 +328,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                   setTimePickerOpen((v) => !v);
                 }
               }}
-              className={`mob-dock-input-box mob-press border rounded-[6px] h-[40px] min-[340px]:h-[44px] px-3 flex items-center justify-start cursor-pointer min-w-0 transition-colors focus-within:border-[#2B99FF] ${
+              className={`mob-dock-input-box mob-press border rounded-[6px] h-[38px] px-3 flex items-center justify-start cursor-pointer min-w-0 transition-colors focus-within:border-[#2B99FF] ${
                 timePickerOpen || timeEditing
                   ? 'border-[#2B99FF]'
                   : 'border-[#555966] hover:border-[#6D7282]'
@@ -472,20 +472,20 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
           </div>
 
           {/* Investment Box (exact reference match) */}
-          <div className="relative pt-1.5 min-w-0">
-            <span className="absolute left-2.5 min-[340px]:left-3 top-[1px] px-1 min-[340px]:px-1.5 bg-[#2B3040] text-[10.5px] min-[340px]:text-[11px] font-normal text-[#6B6F7A] z-10 leading-none truncate max-w-[calc(100%-16px)] pointer-events-none">
+          <div className="relative pt-[6px] min-w-0">
+            <span className="absolute left-2.5 min-[340px]:left-3 top-[1px] px-1 min-[340px]:px-1.5 bg-[#2B3040] text-[10px] min-[340px]:text-[10.5px] font-normal text-[#6B6F7A] z-10 leading-none truncate max-w-[calc(100%-16px)] pointer-events-none">
               {t('investment')}
             </span>
             <div className="relative">
-              <div className="mob-dock-input-box border border-[#555966] hover:border-[#6D7282] focus-within:border-[#2B99FF] transition-colors rounded-[6px] h-[40px] min-[340px]:h-[44px] px-1.5 min-[340px]:px-2.5 flex items-center justify-between gap-1.5 min-w-0 overflow-hidden">
-                <div className="flex items-center gap-1.5 min-[340px]:gap-2 min-w-0 flex-1 overflow-hidden">
+              <div className="mob-dock-input-box border border-[#555966] hover:border-[#6D7282] focus-within:border-[#2B99FF] transition-colors rounded-[6px] h-[38px] px-1.5 min-[340px]:px-2 flex items-center justify-between gap-1.5 min-w-0 overflow-hidden">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
                   <button
                     type="button"
                     onClick={() => handleInvestStep(-1)}
                     aria-label="Decrease investment"
-                    className="mob-press-strong w-[22px] h-[22px] min-[340px]:w-[24px] min-[340px]:h-[24px] rounded-full bg-[#414553] hover:bg-[#4F5464] text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                    className="mob-press-strong w-[21px] h-[21px] min-[340px]:w-[22px] min-[340px]:h-[22px] rounded-full bg-[#414553] hover:bg-[#4F5464] text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors"
                   >
-                    <Minus className="w-3 h-3 min-[340px]:w-3.5 min-[340px]:h-3.5 stroke-[2.5]" />
+                    <Minus className="w-3 h-3 stroke-[2.5]" />
                   </button>
                 <div className="flex items-center justify-start gap-1 min-w-0 overflow-hidden">
                   <div className="inline-grid items-center min-w-0">
@@ -558,9 +558,9 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                 type="button"
                 onClick={() => handleInvestStep(1)}
                 aria-label="Increase investment"
-                className="mob-press-strong w-[22px] h-[22px] min-[340px]:w-[24px] min-[340px]:h-[24px] rounded-full bg-[#414553] hover:bg-[#4F5464] text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                className="mob-press-strong w-[21px] h-[21px] min-[340px]:w-[22px] min-[340px]:h-[22px] rounded-full bg-[#414553] hover:bg-[#4F5464] text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors"
               >
-                <Plus className="w-3 h-3 min-[340px]:w-3.5 min-[340px]:h-3.5 stroke-[2.5]" />
+                <Plus className="w-3 h-3 stroke-[2.5]" />
               </button>
               </div>
               <button
@@ -569,7 +569,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
                   setInvestEditing(false);
                   onToggleInvestPercentMode();
                 }}
-                className="mob-press absolute left-1/2 -translate-x-1/2 bottom-0 translate-y-1/2 px-1.5 min-[340px]:px-2 bg-[#2B3040] text-[10px] min-[340px]:text-[10.5px] font-bold tracking-[0.03em] leading-none text-[#2B99FF] hover:text-[#55AEFF] transition-colors cursor-pointer whitespace-nowrap z-10"
+                className="mob-press absolute left-1/2 -translate-x-1/2 bottom-0 translate-y-1/2 px-1.5 min-[340px]:px-2 bg-[#2B3040] text-[9.5px] min-[340px]:text-[10px] font-bold tracking-[0.03em] leading-none text-[#2B99FF] hover:text-[#55AEFF] transition-colors cursor-pointer whitespace-nowrap z-10"
               >
                 {t('switchLabel')}
               </button>
@@ -578,35 +578,36 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
         </div>
 
         {/* Row 3: Payout (and Investment row directly underneath when in % mode) */}
-        <div className="flex flex-col gap-1 pt-1 min-w-0">
-          <div className="flex items-end justify-between text-[12px] min-[340px]:text-[13px] min-w-0 gap-1">
+        <div className="mt-[10px] flex flex-col gap-1 min-w-0">
+          <div className="flex items-end justify-between text-[11.5px] min-[340px]:text-[12px] leading-[18px] min-w-0 gap-1">
             <span className="text-[#95959D] font-normal shrink-0">{t('payout')}</span>
             <span className="flex-1 min-w-[8px] border-b border-dotted border-[#464A58] mx-1.5 min-[340px]:mx-2 mb-[4px]" />
-            <span className="text-white font-bold tabular-nums text-[12.5px] min-[340px]:text-[13.5px] whitespace-nowrap shrink-0">
+            <span className="text-white font-bold tabular-nums text-[12px] min-[340px]:text-[12.5px] whitespace-nowrap shrink-0">
               {payoutAmount} {currencySymbol}
             </span>
           </div>
           {investPercentMode && (
-            <div className="flex items-end justify-between text-[12px] min-[340px]:text-[13px] min-w-0 gap-1">
+            <div className="flex items-end justify-between text-[11.5px] min-[340px]:text-[12px] leading-[18px] min-w-0 gap-1">
               <span className="text-[#95959D] font-normal shrink-0">{t('investment')}</span>
               <span className="flex-1 min-w-[8px] border-b border-dotted border-[#464A58] mx-1.5 min-[340px]:mx-2 mb-[4px]" />
-              <span className="text-[#E6EAF2] font-semibold tabular-nums text-[12px] min-[340px]:text-[13px] whitespace-nowrap shrink-0">
+              <span className="text-[#E6EAF2] font-semibold tabular-nums text-[11.5px] min-[340px]:text-[12px] whitespace-nowrap shrink-0">
                 {effectiveStakeDisplay} {currencySymbol}
               </span>
             </div>
           )}
         </div>
 
-        {/* Row 4: Side-by-side Buy & Sell (exact reference colors & proportions) */}
+        {/* Row 4: Side-by-side Buy & Sell — exact DevTools box model: mt-[14px], h-[38px] */}
         <div
+          id="trade-button"
           data-tutorial-target="buy-sell-controls"
-          className="grid grid-cols-2 gap-2 min-[340px]:gap-3 pt-0.5 min-w-0"
+          className="mt-[14px] grid grid-cols-2 gap-2 min-[340px]:gap-[10px] min-w-0"
         >
           <button
             type="button"
             disabled={dailyLimitBlocked || submittingDir !== null}
             onClick={() => handleTradePress('buy')}
-            className={`mob-dock-action-btn mob-press-strong h-[42px] min-[340px]:h-[44px] min-w-0 rounded-[6px] bg-[#0FAF59] hover:bg-[#12BD61] active:bg-[#0D9D50] disabled:cursor-not-allowed transition-all px-2.5 min-[340px]:px-3.5 flex items-center justify-between gap-1 text-white font-bold text-[13.5px] min-[340px]:text-[15px] cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.1)] ${
+            className={`mob-dock-action-btn mob-press-strong h-[38px] min-w-0 rounded-[6px] bg-[#0FAF59] hover:bg-[#12BD61] active:bg-[#0D9D50] disabled:cursor-not-allowed transition-all px-2.5 min-[340px]:px-3 flex items-center justify-between gap-1 text-white font-bold text-[13px] min-[340px]:text-[14px] leading-none cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.1)] ${
               dailyLimitBlocked
                 ? 'opacity-50'
                 : submittingDir === 'sell'
@@ -615,11 +616,11 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             }`}
           >
             <span className="truncate">{t('buy')}</span>
-            <span className="w-[20px] h-[20px] min-[340px]:w-[22px] min-[340px]:h-[22px] rounded-full bg-[#57C78B] flex items-center justify-center shrink-0">
+            <span className="w-[18px] h-[18px] min-[340px]:w-[20px] min-[340px]:h-[20px] rounded-full bg-[#57C78B] flex items-center justify-center shrink-0">
               {submittingDir === 'buy' ? (
-                <Loader2 className="w-3 h-3 min-[340px]:w-3.5 min-[340px]:h-3.5 animate-spin stroke-[2.7] text-white" />
+                <Loader2 className="w-3 h-3 animate-spin stroke-[2.7] text-white" />
               ) : (
-                <ArrowUp className="w-3 h-3 min-[340px]:w-3.5 min-[340px]:h-3.5 stroke-[2.7] text-white" />
+                <ArrowUp className="w-3 h-3 stroke-[2.7] text-white" />
               )}
             </span>
           </button>
@@ -628,7 +629,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             type="button"
             disabled={dailyLimitBlocked || submittingDir !== null}
             onClick={() => handleTradePress('sell')}
-            className={`mob-dock-action-btn mob-press-strong h-[42px] min-[340px]:h-[44px] min-w-0 rounded-[6px] bg-[#DB4635] hover:bg-[#E45140] active:bg-[#C63D2D] disabled:cursor-not-allowed transition-all px-2.5 min-[340px]:px-3.5 flex items-center justify-between gap-1 text-white font-bold text-[13.5px] min-[340px]:text-[15px] cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.1)] ${
+            className={`mob-dock-action-btn mob-press-strong h-[38px] min-w-0 rounded-[6px] bg-[#DB4635] hover:bg-[#E45140] active:bg-[#C63D2D] disabled:cursor-not-allowed transition-all px-2.5 min-[340px]:px-3 flex items-center justify-between gap-1 text-white font-bold text-[13px] min-[340px]:text-[14px] leading-none cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.1)] ${
               dailyLimitBlocked
                 ? 'opacity-50'
                 : submittingDir === 'buy'
@@ -637,11 +638,11 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
             }`}
           >
             <span className="truncate">{t('sell')}</span>
-            <span className="w-[20px] h-[20px] min-[340px]:w-[22px] min-[340px]:h-[22px] rounded-full bg-[#E67E72] flex items-center justify-center shrink-0">
+            <span className="w-[18px] h-[18px] min-[340px]:w-[20px] min-[340px]:h-[20px] rounded-full bg-[#E67E72] flex items-center justify-center shrink-0">
               {submittingDir === 'sell' ? (
-                <Loader2 className="w-3 h-3 min-[340px]:w-3.5 min-[340px]:h-3.5 animate-spin stroke-[2.7] text-white" />
+                <Loader2 className="w-3 h-3 animate-spin stroke-[2.7] text-white" />
               ) : (
-                <ArrowDown className="w-3 h-3 min-[340px]:w-3.5 min-[340px]:h-3.5 stroke-[2.7] text-white" />
+                <ArrowDown className="w-3 h-3 stroke-[2.7] text-white" />
               )}
             </span>
           </button>

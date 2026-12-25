@@ -837,6 +837,61 @@
         "updatedAt"
       ]
     },
+    "ConsumedDeposit": {
+      "title": "ConsumedDeposit",
+      "description": "Immutable SHA-256 hash record of a consumed Binance Pay transaction ID preventing duplicate crediting across server restarts and accounts.",
+      "type": "object",
+      "properties": {
+        "txHash": {
+          "type": "string",
+          "description": "Lowercase 64-character SHA-256 hex hash of the Binance Pay transaction ID.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user whose order claimed this transaction.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "orderId": {
+          "type": "string",
+          "description": "Deposit order ID associated with this claimed transaction.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "amount": {
+          "type": "number",
+          "description": "Matched incoming payment amount."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Matched uppercase currency code.",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[A-Z]{2,8}$"
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Epoch ms when the transaction was claimed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the transaction was claimed."
+        }
+      },
+      "required": [
+        "txHash",
+        "ownerUid",
+        "orderId",
+        "amount",
+        "currency",
+        "createdAtMs",
+        "createdAt"
+      ]
+    },
     "UserChartState": {
       "title": "UserChartState",
       "description": "Private cross-device synced chart workspace state including timeframe, chart style, drawings, and indicators.",
@@ -1493,6 +1548,96 @@
         "updatedAt"
       ]
     },
+    "CryptoWallet": {
+      "title": "CryptoWallet",
+      "description": "Public non-PII crypto deposit wallet address and QR code entry managed strictly by verified Super Admins under Payment Policy.",
+      "type": "object",
+      "properties": {
+        "walletId": {
+          "type": "string",
+          "description": "Document ID matching the crypto wallet entry.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "asset": {
+          "type": "string",
+          "description": "Crypto asset symbol (e.g., USDT, BTC, ETH, USDC).",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "network": {
+          "type": "string",
+          "description": "Short network code (e.g., BSC, TRX, ETH, BTC).",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "networkLabel": {
+          "type": "string",
+          "description": "Display network name (e.g., BNB Smart Chain (BEP20)).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "address": {
+          "type": "string",
+          "description": "On-chain deposit wallet address.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "qrImage": {
+          "type": "string",
+          "description": "QR image URL (https:// or /assets/) or compressed base64 data URI (<= 180000 chars).",
+          "maxLength": 180000
+        },
+        "contractEnding": {
+          "type": "string",
+          "description": "Optional last characters of the token contract address.",
+          "maxLength": 20
+        },
+        "minDepositText": {
+          "type": "string",
+          "description": "Optional minimum deposit display text (e.g., More than 0.01 USDT).",
+          "maxLength": 60
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional deposit network info note shown above the QR code.",
+          "maxLength": 240
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether this crypto deposit network is active for users."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display order priority (0-1000)."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Epoch ms when this wallet entry was last updated."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "walletId",
+        "asset",
+        "network",
+        "networkLabel",
+        "address",
+        "qrImage",
+        "contractEnding",
+        "minDepositText",
+        "note",
+        "enabled",
+        "sortOrder",
+        "updatedAtMs",
+        "updatedAt"
+      ]
+    },
     "SupportChat": {
       "title": "SupportChat",
       "description": "Real-time per-user E-Pay (bKash/Nagad) live support conversation thread readable strictly by the owning user and verified admins.",
@@ -1718,6 +1863,82 @@
         "createdAtMs",
         "createdAt"
       ]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Real-time member support request ticket (Verification, Deposit/Withdrawal, Other issue) visible strictly to the owning user and verified admins.",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accountUid": { "type": "string", "maxLength": 32 },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "subjectType": { "type": "string", "enum": ["verification", "deposit_withdrawal", "other"] },
+        "subjectLabel": { "type": "string", "maxLength": 120 },
+        "subIssue": { "type": "string", "maxLength": 240 },
+        "transactionId": { "type": "string", "maxLength": 64 },
+        "transactionSummary": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["open", "answered", "closed"] },
+        "lastMessageText": { "type": "string", "maxLength": 500 },
+        "lastMessageSenderRole": { "type": "string", "enum": ["user", "admin"] },
+        "lastMessageAtMs": { "type": "number" },
+        "unreadByAdmin": { "type": "number" },
+        "unreadByUser": { "type": "number" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ticketId",
+        "ownerUid",
+        "accountUid",
+        "userEmail",
+        "userName",
+        "subjectType",
+        "subjectLabel",
+        "subIssue",
+        "transactionId",
+        "transactionSummary",
+        "status",
+        "lastMessageText",
+        "lastMessageSenderRole",
+        "lastMessageAtMs",
+        "unreadByAdmin",
+        "unreadByUser",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupportTicketMessage": {
+      "title": "SupportTicketMessage",
+      "description": "Immutable message inside a member support ticket thread, with optional compressed image attachment previews.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ticketId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderRole": { "type": "string", "enum": ["user", "admin"] },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "attachments": { "type": "array", "description": "Up to 3 compressed image data-URL previews." },
+        "attachmentNames": { "type": "array", "description": "Display names matching attachments array." },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "messageId",
+        "ticketId",
+        "senderUid",
+        "senderRole",
+        "senderName",
+        "text",
+        "attachments",
+        "attachmentNames",
+        "createdAtMs",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1805,6 +2026,12 @@
       },
       "description": "Singleton global payment policy configuration readable publicly for checkout/display and writable strictly by verified Super Admins."
     },
+    "/paymentPolicies/{policyId}/cryptoWallets/{walletId}": {
+      "schema": {
+        "$ref": "#/entities/CryptoWallet"
+      },
+      "description": "Configurable crypto deposit wallet addresses and QR images readable publicly for checkout and writable strictly by verified Super Admins."
+    },
     "/supportChats/{chatId}": {
       "schema": {
         "$ref": "#/entities/SupportChat"
@@ -1816,6 +2043,24 @@
         "$ref": "#/entities/SupportMessage"
       },
       "description": "Immutable live chat messages inside a user's E-Pay support thread."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": {
+        "$ref": "#/entities/SupportTicket"
+      },
+      "description": "Real-time member support tickets (Verification, Deposit/Withdrawal, Other issue) accessible only by the ticket owner and verified admins."
+    },
+    "/supportTickets/{ticketId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/SupportTicketMessage"
+      },
+      "description": "Immutable messages and compressed image previews inside a member support ticket thread."
+    },
+    "/consumedDeposits/{txHash}": {
+      "schema": {
+        "$ref": "#/entities/ConsumedDeposit"
+      },
+      "description": "Immutable SHA-256 hashes of consumed Binance Pay transaction IDs preventing double-crediting across restarts and accounts."
     }
   }
 }

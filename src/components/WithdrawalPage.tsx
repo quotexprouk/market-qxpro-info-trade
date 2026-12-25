@@ -436,6 +436,7 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
   const receiveMenuRef = useRef<HTMLDivElement>(null);
   const otpTimerRef = useRef<number | null>(null);
   const otpAutoOpenTimerRef = useRef<number | null>(null);
+  const isSubmittingWithdrawalRef = useRef<boolean>(false);
 
   useEffect(() => {
     return () => {
@@ -821,7 +822,8 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
     setOtpCreatedAtMs(null);
   };
 
-  const handleOtpVerifySuccess = () => {
+  const handleOtpVerifySuccess = async () => {
+    if (isSubmittingWithdrawalRef.current) return;
     if (otpAutoOpenTimerRef.current !== null) {
       window.clearTimeout(otpAutoOpenTimerRef.current);
       otpAutoOpenTimerRef.current = null;
@@ -840,41 +842,59 @@ export const WithdrawalPage: React.FC<WithdrawalPageProps> = ({
     const createdAtMs = now.getTime();
     const existingIds = combinedHistory.map((item) => item.id);
     const requestId = generateUniqueTransactionId(existingIds);
-    const newItem: WithdrawalRequestItem = {
-      id: requestId,
-      dateStr,
-      timeStr,
-      createdAtMs,
-      status: 'pending',
-      method: draft.methodName,
-      amount: draft.amount,
-      receiveType: draft.receiveType,
-      accountDetails: draft.accountDetails || undefined,
-    };
 
-    const nextList = [newItem, ...requests].slice(0, 200);
-    setRequests(nextList);
-    saveLocalWithdrawals(accountId, nextList);
-    onWithdraw(draft.amount);
-    if (onSubmitCloudWithdrawal) {
-      void onSubmitCloudWithdrawal({
-        requestId,
+    isSubmittingWithdrawalRef.current = true;
+    try {
+      if (onSubmitCloudWithdrawal) {
+        let savedToCloud = false;
+        try {
+          savedToCloud = await onSubmitCloudWithdrawal({
+            requestId,
+            dateStr,
+            timeStr,
+            createdAtMs,
+            method: draft.methodName,
+            methodId: draft.methodId,
+            amount: draft.amount,
+            firstName: draft.firstName,
+            lastName: draft.lastName,
+            receiveType: draft.receiveType,
+            accountDetails: draft.accountDetails,
+          });
+        } catch (err) {
+          console.error('Cloud withdrawal submit error:', err);
+          savedToCloud = false;
+        }
+        if (!savedToCloud) {
+          setFeedback({
+            kind: 'error',
+            text: 'Withdrawal request could not be saved to the server. Your balance was NOT deducted. Please verify your email and connection, then try again.',
+          });
+          return;
+        }
+      }
+
+      const newItem: WithdrawalRequestItem = {
+        id: requestId,
         dateStr,
         timeStr,
         createdAtMs,
+        status: 'pending',
         method: draft.methodName,
-        methodId: draft.methodId,
         amount: draft.amount,
-        firstName: draft.firstName,
-        lastName: draft.lastName,
         receiveType: draft.receiveType,
-        accountDetails: draft.accountDetails,
-      }).catch((err) => {
-        console.error('Cloud withdrawal submit warning:', err);
-      });
+        accountDetails: draft.accountDetails || undefined,
+      };
+
+      const nextList = [newItem, ...requests].slice(0, 200);
+      setRequests(nextList);
+      saveLocalWithdrawals(accountId, nextList);
+      onWithdraw(draft.amount);
+      setFeedback(null);
+      setWithdrawalSuccessVisible(true);
+    } finally {
+      isSubmittingWithdrawalRef.current = false;
     }
-    setFeedback(null);
-    setWithdrawalSuccessVisible(true);
   };
 
   const renderFaqColumn = (items: FaqItem[]) => (

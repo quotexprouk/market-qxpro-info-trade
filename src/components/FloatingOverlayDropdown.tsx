@@ -264,6 +264,8 @@ interface FloatingOverlaySelectProps<T extends string | number> {
   onChange: (value: T) => void;
   maxHeight?: number;
   disabled?: boolean;
+  readOnly?: boolean;
+  chevronClassName?: string;
   ariaLabel?: string;
 }
 
@@ -278,11 +280,14 @@ export function FloatingOverlaySelect<T extends string | number>({
   onChange,
   maxHeight = 264,
   disabled = false,
+  readOnly = false,
+  chevronClassName = 'text-[#9BA3BC]',
   ariaLabel,
 }: FloatingOverlaySelectProps<T>) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const selectedRef = useRef<HTMLButtonElement>(null);
+  const isBlocked = disabled || readOnly;
 
   const selectedOption = options.find((opt) => opt.value === value);
   const displayText = selectedOption ? selectedOption.label : placeholder;
@@ -300,7 +305,7 @@ export function FloatingOverlaySelect<T extends string | number>({
   const handleClose = useCallback(() => setOpen(false), []);
 
   return (
-    <div className="relative pt-2 md:pt-1.5">
+    <div className="relative pt-[6px] md:pt-1.5">
       <span
         className={`absolute top-0 px-1.5 md:px-1 bg-[#212634] leading-none z-10 pointer-events-none ${labelClassName}`}
       >
@@ -317,28 +322,34 @@ export function FloatingOverlaySelect<T extends string | number>({
         ref={triggerRef}
         type="button"
         disabled={disabled}
+        tabIndex={readOnly ? -1 : undefined}
+        aria-readonly={readOnly || undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel || label}
         onClick={() => {
-          if (disabled) return;
+          if (isBlocked) return;
           // Dismiss any previously focused editable input keyboard so dropdown sits cleanly
           if (document.activeElement instanceof HTMLElement && document.activeElement !== triggerRef.current) {
             document.activeElement.blur();
           }
           setOpen((v) => !v);
         }}
-        className={`w-full border bg-[#212634] text-left flex items-center transition-colors focus:outline-none cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-          open
-            ? 'border-[#0095FF]'
-            : 'border-[#434A61] md:border-[#32384D] hover:border-[#565E78]'
-        } ${isPlaceholder ? 'text-[#6D7691]' : 'text-white'} ${triggerClassName}`}
+        className={`w-full border text-left flex items-center transition-colors focus:outline-none ${
+          readOnly
+            ? 'bg-transparent border-[#464D63] cursor-default pointer-events-none'
+            : `bg-[#212634] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                open
+                  ? 'border-[#0095FF]'
+                  : 'border-[#434A61] md:border-[#32384D] hover:border-[#565E78]'
+              }`
+        } ${isPlaceholder && !readOnly ? 'text-[#6D7691]' : 'text-white'} ${triggerClassName}`}
       >
         <span className="truncate block w-full">{displayText}</span>
       </button>
 
       <ChevronDown
-        className={`w-4 h-4 text-[#9BA3BC] absolute right-3.5 top-1/2 translate-y-[-25%] pointer-events-none transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`w-4 h-4 ${chevronClassName} absolute right-3.5 top-1/2 translate-y-[-25%] pointer-events-none transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           open ? 'rotate-180 text-white' : ''
         }`}
       />

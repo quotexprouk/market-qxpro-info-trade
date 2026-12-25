@@ -4,6 +4,7 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  Coins,
   CreditCard,
   Plus,
   QrCode,
@@ -25,8 +26,9 @@ import {
   sanitizePublicPaymentQrUrl,
   savePaymentPolicy,
 } from '../firebase';
+import { CryptoPaymentSystemPanel } from './CryptoPaymentSystemPanel';
 
-export type PaymentPolicyTab = 'binance' | 'limits' | 'server' | 'availability';
+export type PaymentPolicyTab = 'binance' | 'crypto' | 'limits' | 'server' | 'availability';
 
 interface BinanceServerStatus {
   loaded: boolean;
@@ -62,6 +64,15 @@ const TAB_META: Array<{
     iconBg: 'bg-[#14253B]',
     iconBorder: 'border-[#0095FF]/55',
     icon: <QrCode className="w-4 h-4 text-[#4DB8FF]" />,
+  },
+  {
+    id: 'crypto',
+    title: 'Crypto Payment System',
+    subtitle: 'Manage on-chain deposit addresses & QR codes (USDT BEP20, TRC20, ERC20, BTC & custom)',
+    accentText: 'text-[#F0B90B]',
+    iconBg: 'bg-[#2C2410]',
+    iconBorder: 'border-[#F0B90B]/55',
+    icon: <Coins className="w-4 h-4 text-[#F0B90B]" />,
   },
   {
     id: 'limits',
@@ -369,7 +380,7 @@ export const PaymentPolicyOverlay: React.FC<PaymentPolicyOverlayProps> = ({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {isSuperAdmin && (
+                {isSuperAdmin && activeTab !== 'crypto' && (
                   <>
                     <button
                       type="button"
@@ -664,7 +675,12 @@ export const PaymentPolicyOverlay: React.FC<PaymentPolicyOverlayProps> = ({
                   </div>
                 )}
 
-                {/* TAB 2: LIMITS & FEES */}
+                {/* TAB 2: CRYPTO PAYMENT SYSTEM (WALLET ADDRESSES & QR SETS) */}
+                {activeTab === 'crypto' && (
+                  <CryptoPaymentSystemPanel isSuperAdmin={isSuperAdmin} />
+                )}
+
+                {/* TAB 3: LIMITS & FEES */}
                 {activeTab === 'limits' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     <label className="flex flex-col gap-1.5 rounded-[8px] bg-[#181C29] border border-[#2C3348] p-4">

@@ -157,33 +157,33 @@ export const MobileTradesDrawer: React.FC<MobileTradesDrawerProps> = ({
 
   return (
     <div
-      className="mob-drawer-up flex md:hidden flex-col w-full h-[46dvh] min-h-[260px] max-h-[430px] bg-[#222634] border-t border-[#2E3447] rounded-t-[10px] shrink-0 select-none z-30 overflow-hidden shadow-[0_-12px_32px_rgba(0,0,0,0.45)]"
+      className="mob-drawer-up fixed inset-x-0 bottom-0 flex md:hidden flex-col w-full h-[304px] bg-[#2B3040] select-none z-[55] overflow-hidden shadow-[0_-12px_32px_rgba(0,0,0,0.48)]"
       style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       {/* Top Tabs */}
-      <div className="flex items-stretch shrink-0 h-[44px] bg-[#2C3142]">
+      <div className="flex items-stretch shrink-0 h-[46px] bg-[#363C50]">
         <button
           type="button"
           onClick={() => setActiveTab('trades')}
           aria-label={t('trades')}
-          className={`mob-press flex-1 flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+          className={`mob-press flex-1 flex items-center justify-center gap-2.5 transition-colors cursor-pointer ${
             activeTab === 'trades'
-              ? 'bg-[#222634] border-t-[2px] border-t-[#0095FF] text-white'
-              : 'bg-[#2C3142] text-[#DCE1EE] rounded-br-[8px]'
+              ? 'bg-[#2B3040] border-t-[2px] border-t-[#0095FF] text-white'
+              : 'bg-[#363C50] text-[#DCE1EE] rounded-br-[6px]'
           }`}
         >
           {activeTab === 'trades' ? (
-            <span className="text-[14px] font-bold text-white leading-none">
+            <span className="text-[15px] font-bold text-white leading-none">
               {t('trades')}
             </span>
           ) : (
             <svg
-              width="17"
-              height="17"
+              width="19"
+              height="19"
               viewBox="0 0 16 16"
               fill="none"
               aria-hidden="true"
-              className="w-[17px] h-[17px] shrink-0 text-[#DCE1EE]"
+              className="w-[19px] h-[19px] shrink-0 text-[#DCE1EE]"
             >
               <path
                 d="M2.5 5.2H13M13 5.2L10.3 2.7M13 5.2L10.3 7.7M13.5 10.8H3M3 10.8L5.7 8.3M3 10.8L5.7 13.3"
@@ -194,7 +194,7 @@ export const MobileTradesDrawer: React.FC<MobileTradesDrawerProps> = ({
               />
             </svg>
           )}
-          <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[#3E4558] text-[#DCE1EE] text-[11px] font-bold flex items-center justify-center tabular-nums leading-none">
+          <span className="min-w-[24px] h-[24px] px-1.5 rounded-full bg-[#43495A] text-[#DCE1EE] text-[12px] font-bold flex items-center justify-center tabular-nums leading-none">
             {openTradesCount}
           </span>
         </button>
@@ -203,20 +203,20 @@ export const MobileTradesDrawer: React.FC<MobileTradesDrawerProps> = ({
           type="button"
           onClick={() => setActiveTab('orders')}
           aria-label={t('orders')}
-          className={`mob-press flex-1 flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+          className={`mob-press flex-1 flex items-center justify-center gap-2.5 transition-colors cursor-pointer ${
             activeTab === 'orders'
-              ? 'bg-[#222634] border-t-[2px] border-t-[#0095FF] text-white'
-              : 'bg-[#2C3142] text-[#DCE1EE] rounded-bl-[8px]'
+              ? 'bg-[#2B3040] border-t-[2px] border-t-[#0095FF] text-white'
+              : 'bg-[#363C50] text-[#DCE1EE] rounded-bl-[6px]'
           }`}
         >
           {activeTab === 'orders' ? (
-            <span className="text-[14px] font-bold text-white leading-none">
+            <span className="text-[15px] font-bold text-white leading-none">
               {t('orders')}
             </span>
           ) : (
-            <Clock className="w-[17px] h-[17px] stroke-[2.2] text-[#DCE1EE] shrink-0" />
+            <Clock className="w-[20px] h-[20px] stroke-[2.2] text-[#DCE1EE] shrink-0" />
           )}
-          <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[#3E4558] text-[#DCE1EE] text-[11px] font-bold flex items-center justify-center tabular-nums leading-none">
+          <span className="min-w-[24px] h-[24px] px-1.5 rounded-full bg-[#43495A] text-[#DCE1EE] text-[12px] font-bold flex items-center justify-center tabular-nums leading-none">
             {orders.length}
           </span>
         </button>
@@ -240,21 +240,23 @@ export const MobileTradesDrawer: React.FC<MobileTradesDrawerProps> = ({
             </p>
           </div>
         ) : (
-          <div className="flex flex-col pb-3">
+          <div className="flex flex-col pb-2">
             {groupedByDate.map((group) => (
               <div key={group.dateLabel} className="flex flex-col">
-                {/* Date Group Header matching IMG_0300 */}
-                <div className="flex items-center justify-center gap-2 pt-3.5 pb-2.5">
-                  <span className="text-[12.5px] font-bold tracking-[0.04em] text-[#8F97B0] uppercase leading-none">
-                    {group.dateLabel}
-                  </span>
-                  <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-[#43495A] text-[12px] font-bold text-[#DCE1EE] flex items-center justify-center tabular-nums leading-none">
-                    {group.items.length}
-                  </span>
+                {/* Date Group Header matching screenshot */}
+                <div className="flex items-center justify-center h-[48px] shrink-0">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#343A4B]/70">
+                    <span className="text-[11.5px] font-bold tracking-[0.04em] text-[#9EA7BE] uppercase leading-none">
+                      {group.dateLabel}
+                    </span>
+                    <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-[#4F5669] text-[11.5px] font-bold text-[#DCE1EE] flex items-center justify-center tabular-nums leading-none">
+                      {group.items.length}
+                    </span>
+                  </div>
                 </div>
 
-                {/* Trade Rows matching IMG_0300 */}
-                <div className="divide-y divide-[#2E3447]/80">
+                {/* Trade Rows matching spacious screenshot proportions */}
+                <div className="pl-2 divide-y divide-[#3B4256]/80">
                   {group.items.map((tr) => {
                     const pairObj = allPairs.find((p) => p.id === tr.pairId) ?? activePair;
                     const refPrice = tr.pairId === activePair.id ? currentPrice : tr.entryPrice;
@@ -299,7 +301,7 @@ export const MobileTradesDrawer: React.FC<MobileTradesDrawerProps> = ({
                     const isExpanded = Boolean(expandedTradeIds[tr.id]);
 
                     return (
-                      <div key={tr.id} className="px-3.5 py-3 hover:bg-[#2A2F40]/60 transition-colors">
+                      <div key={tr.id} className="pr-3 pl-0.5 hover:bg-[#33394B]/60 transition-colors">
                         <button
                           type="button"
                           onClick={() =>
@@ -308,52 +310,52 @@ export const MobileTradesDrawer: React.FC<MobileTradesDrawerProps> = ({
                               [tr.id]: !prev[tr.id],
                             }))
                           }
-                          className="mob-press relative w-full pl-6 text-left flex flex-col cursor-pointer"
+                          className="mob-press relative w-full min-h-[64px] pl-[26px] py-[11px] text-left flex flex-col justify-center cursor-pointer"
                         >
                           <ChevronDown
-                            className={`w-[15px] h-[15px] text-[#9BA3BC] absolute left-0 top-[2px] transition-transform ${
+                            className={`w-[14px] h-[14px] text-[#A2AAC2] absolute left-0 top-[14px] transition-transform ${
                               isExpanded ? 'rotate-180' : ''
                             }`}
                           />
 
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center justify-between gap-2 leading-[20px]">
                             <div className="flex items-center gap-2 min-w-0">
                               <img
                                 src={pairObj.largeIcon ?? pairObj.icon}
                                 alt={tr.symbol}
-                                className="w-[22px] h-[20px] object-contain shrink-0"
+                                className="w-[23px] h-[19px] object-contain shrink-0"
                               />
                               <span className="text-[14.5px] font-bold text-white truncate">
                                 {tr.symbol}
                               </span>
                             </div>
-                            <span className="text-[14.5px] font-normal tabular-nums text-[#D8DFEE] shrink-0">
+                            <span className="text-[14px] font-medium tabular-nums text-[#DCE1EE] shrink-0">
                               {rightTimerText}
                             </span>
                           </div>
 
-                          <div className="mt-2 flex items-center justify-between gap-2">
+                          <div className="mt-[6px] flex items-center justify-between gap-2 leading-[19px]">
                             <div className="flex items-center gap-2">
                               <span
-                                className={`w-[18px] h-[18px] rounded-full flex items-center justify-center shrink-0 ${
+                                className={`w-[20px] h-[20px] rounded-full flex items-center justify-center shrink-0 ${
                                   tr.direction === 'buy'
-                                    ? 'bg-[#0FAF59]/20 text-[#0FAF59]'
-                                    : 'bg-[#EC5543]/20 text-[#EC5543]'
+                                    ? 'bg-[#0FAF59]/22 text-[#0FAF59]'
+                                    : 'bg-[#EC5543]/22 text-[#EC5543]'
                                 }`}
                               >
                                 {tr.direction === 'buy' ? (
-                                  <ArrowUp className="w-[11px] h-[11px] stroke-[2.8]" />
+                                  <ArrowUp className="w-[11.5px] h-[11.5px] stroke-[2.8]" />
                                 ) : (
-                                  <ArrowDown className="w-[11px] h-[11px] stroke-[2.8]" />
+                                  <ArrowDown className="w-[11.5px] h-[11.5px] stroke-[2.8]" />
                                 )}
                               </span>
-                              <span className="text-[14.5px] font-semibold tabular-nums text-[#0FAF59]">
+                              <span className="text-[14px] font-semibold tabular-nums text-[#0FAF59]">
                                 {formattedStake} {currencySymbol}
                               </span>
                             </div>
 
                             <span
-                              className={`text-[14.5px] font-semibold tabular-nums ${
+                              className={`text-[14px] font-semibold tabular-nums ${
                                 settings.hideTradeResults
                                   ? 'text-[#9EA6BE]'
                                   : tr.status === 'lost' || (!isWinning && !isDraw && isOpen)
@@ -369,7 +371,7 @@ export const MobileTradesDrawer: React.FC<MobileTradesDrawerProps> = ({
                         </button>
 
                         {isExpanded && (
-                          <div className="mob-fade-pop pt-1.5 pl-6">
+                          <div className="mob-fade-pop pt-1.5 pb-3 pl-[26px]">
                             <MobileTradeMiniChart
                               trade={tr}
                               currentRefPrice={refPrice}

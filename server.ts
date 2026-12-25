@@ -609,6 +609,67 @@ async function startServer() {
       return;
     }
 
+    // Atomically claim matched TxID hash in Firestore via server REQUEST_TIME so restarts/publishes/other users can never reuse it
+    const claimTxAtomic = async (
+      txId: string,
+      amt: number
+    ): Promise<'claimed' | 'duplicate' | 'error'> => {
+      if (!firebaseProjectId || !firebaseDatabaseId) {
+        return 'claimed';
+      }
+      const txHash = crypto.createHash('sha256').update(txId).digest('hex');
+      const docName = `projects/${firebaseProjectId}/databases/${firebaseDatabaseId}/documents/consumedDeposits/${txHash}`;
+      const commitBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseProjectId
+      )}/databases/${encodeURIComponent(firebaseDatabaseId)}/documents:commit`;
+      const commitUrl = firebaseApiKey
+        ? `${commitBase}?key=${encodeURIComponent(firebaseApiKey)}`
+        : commitBase;
+
+      try {
+        const fsRes = await fetch(commitUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            writes: [
+              {
+                update: {
+                  name: docName,
+                  fields: {
+                    txHash: { stringValue: txHash },
+                    ownerUid: { stringValue: verifiedUser.uid },
+                    orderId: { stringValue: orderId.slice(0, 64) },
+                    amount: { doubleValue: Number(amt.toFixed(6)) },
+                    currency: { stringValue: currencyRaw },
+                    createdAtMs: { integerValue: String(now) },
+                  },
+                },
+                currentDocument: { exists: false },
+                updateTransforms: [
+                  {
+                    fieldPath: 'createdAt',
+                    setToServerValue: 'REQUEST_TIME',
+                  },
+                ],
+              },
+            ],
+          }),
+        });
+        if (fsRes.ok) return 'claimed';
+        if (fsRes.status === 409) return 'duplicate';
+        const errBody = await fsRes.text().catch(() => '');
+        if (errBody.includes('ALREADY_EXISTS') || errBody.includes('already exists')) {
+          return 'duplicate';
+        }
+        return 'error';
+      } catch {
+        return 'error';
+      }
+    };
+
     // Look for exact incoming amount match after order creation timestamp
     const windowStartMs = createdAtMs - 15 * 1000;
     let matchedTx: BinancePayTransaction | null = null;
@@ -630,6 +691,20 @@ async function startServer() {
 
       // Exact amount match (allow tiny float rounding tolerance < 0.005)
       if (Math.abs(txAmount - expectedAmount) < 0.005) {
+        const claimStatus = await claimTxAtomic(txId, txAmount);
+        if (claimStatus === 'duplicate') {
+          consumedTxIds.set(txId, now);
+          continue;
+        }
+        if (claimStatus === 'error') {
+          res.status(503).json({
+            status: 'error',
+            configured: true,
+            matched: false,
+            message: 'Unable to record payment confirmation right now. Please retry shortly.',
+          });
+          return;
+        }
         matchedTx = tx;
         matchedTxId = txId;
         matchedAmount = txAmount;

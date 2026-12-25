@@ -11,6 +11,7 @@ import {
   Copy,
   Headphones,
   HelpCircle,
+  Info,
   Loader2,
   Moon,
   Paperclip,
@@ -23,13 +24,17 @@ import {
 } from 'lucide-react';
 import { DepositPaymentMethod } from '../data/depositMethods';
 import { CurrencyCode } from '../types/trading';
+import { matchActiveCryptoWallet } from '../utils/paymentAvailability';
 import {
   auth,
   CloudPaymentPolicy,
+  CryptoWalletRecord,
   DEFAULT_BINANCE_QR_RULES,
+  DEFAULT_CRYPTO_WALLETS,
   DEFAULT_PAYMENT_POLICY,
   getCurrentFirebaseIdToken,
   subscribeAuthUser,
+  subscribeCryptoWallets,
   subscribeMySupportChat,
   subscribePaymentPolicy,
 } from '../firebase';
@@ -145,10 +150,16 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
     pollIntervalMs: 6000,
   });
   const [paymentPolicy, setPaymentPolicy] = useState<CloudPaymentPolicy>(DEFAULT_PAYMENT_POLICY);
+  const [cryptoWallets, setCryptoWallets] = useState<CryptoWalletRecord[]>(DEFAULT_CRYPTO_WALLETS);
+  const [selectedCryptoAsset, setSelectedCryptoAsset] = useState<string>('USDT');
+  const [selectedCryptoWalletId, setSelectedCryptoWalletId] = useState<string>('');
+  const [assetMenuOpen, setAssetMenuOpen] = useState(false);
+  const [networkMenuOpen, setNetworkMenuOpen] = useState(false);
+  const [binanceMode, setBinanceMode] = useState<'pay' | 'onchain'>('pay');
   const policyExpiryAppliedRef = useRef(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<
-    'order' | 'amount' | 'payId' | 'tx' | 'summary' | null
+    'order' | 'amount' | 'payId' | 'tx' | 'summary' | 'cryptoAddr' | null
   >(null);
 
   const helpWrapRef = useRef<HTMLDivElement>(null);
@@ -163,6 +174,44 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
     const key = `${method.id} ${method.name}`.toLowerCase();
     return key.includes('bkash') || key.includes('nagad');
   }, [method.id, method.name]);
+  const activeCryptoWallets = useMemo(
+    () => cryptoWallets.filter((w) => w.enabled),
+    [cryptoWallets]
+  );
+  const cryptoAssetList = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const w of activeCryptoWallets) {
+      if (!seen.has(w.asset)) {
+        seen.add(w.asset);
+        out.push(w.asset);
+      }
+    }
+    return out;
+  }, [activeCryptoWallets]);
+  const directMatchedWallet = useMemo(
+    () => matchActiveCryptoWallet(method, activeCryptoWallets),
+    [activeCryptoWallets, method]
+  );
+  const isUnconfiguredMethod =
+    !isBinancePay && !isEpaySupportMethod && !directMatchedWallet;
+  const isCryptoOnchainView =
+    !isEpaySupportMethod &&
+    !isUnconfiguredMethod &&
+    activeCryptoWallets.length > 0 &&
+    ((isBinancePay && binanceMode === 'onchain') || Boolean(directMatchedWallet));
+  const networksForSelectedAsset = useMemo(
+    () => activeCryptoWallets.filter((w) => w.asset === selectedCryptoAsset),
+    [activeCryptoWallets, selectedCryptoAsset]
+  );
+  const selectedCryptoWallet = useMemo(() => {
+    if (selectedCryptoWalletId) {
+      const exact = activeCryptoWallets.find((w) => w.walletId === selectedCryptoWalletId);
+      if (exact) return exact;
+    }
+    if (directMatchedWallet) return directMatchedWallet;
+    return networksForSelectedAsset[0] || activeCryptoWallets[0] || null;
+  }, [activeCryptoWallets, directMatchedWallet, networksForSelectedAsset, selectedCryptoWalletId]);
   const displayUnit = useMemo(() => {
     if (isBinancePay || method.category === 'crypto' || accountCurrency === 'USD') {
       return 'USDT';
@@ -262,6 +311,32 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
     );
     return () => unsub();
   }, []);
+
+  // Subscribe to live Crypto Payment System wallet addresses & QR images
+  useEffect(() => {
+    const unsub = subscribeCryptoWallets(
+      (list) => {
+        setCryptoWallets(list);
+      },
+      () => {
+        // Fallback to built-in 4 defaults smoothly
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (directMatchedWallet) {
+      setSelectedCryptoAsset(directMatchedWallet.asset);
+      setSelectedCryptoWalletId(directMatchedWallet.walletId);
+      return;
+    }
+    if (activeCryptoWallets.length === 0) return;
+    if (!selectedCryptoWalletId || !activeCryptoWallets.some((w) => w.walletId === selectedCryptoWalletId)) {
+      setSelectedCryptoAsset(activeCryptoWallets[0].asset);
+      setSelectedCryptoWalletId(activeCryptoWallets[0].walletId);
+    }
+  }, [activeCryptoWallets, directMatchedWallet, selectedCryptoWalletId]);
 
   const effectivePayId = useMemo(
     () => (paymentPolicy.binancePayId || binanceCfg.payId || '').trim(),
@@ -418,16 +493,14 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
     return () => window.clearInterval(interval);
   }, []);
 
-  // Generate crisp QR code matching the order details (disabled for bKash/Nagad support-only methods)
+  // Generate crisp QR code only for configured Binance Pay orders (no fake QR for unavailable methods)
   useEffect(() => {
-    if (isEpaySupportMethod) {
+    if (isEpaySupportMethod || isUnconfiguredMethod || !isBinancePay) {
       setQrDataUrl(null);
       return;
     }
     let active = true;
-    const payload = isBinancePay
-      ? `https://app.binance.com/en/pay?merchant=Quotex&orderId=${orderId}&amount=${formatCleanAmount(amount)}&currency=${displayUnit}`
-      : `quotex://pay?method=${encodeURIComponent(method.name)}&orderId=${orderId}&amount=${formatCleanAmount(amount)}&currency=${displayUnit}`;
+    const payload = `https://app.binance.com/en/pay?merchant=Quotex&orderId=${orderId}&amount=${formatCleanAmount(amount)}&currency=${displayUnit}`;
 
     QRCode.toDataURL(payload, {
       errorCorrectionLevel: 'H',
@@ -448,7 +521,7 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
     return () => {
       active = false;
     };
-  }, [amount, displayUnit, isBinancePay, isEpaySupportMethod, method.name, orderId]);
+  }, [amount, displayUnit, isBinancePay, isEpaySupportMethod, isUnconfiguredMethod, orderId]);
 
   // Escape key handling
   useEffect(() => {
@@ -487,7 +560,7 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
 
   const copyText = (
     text: string,
-    field: 'order' | 'amount' | 'payId' | 'tx' | 'summary'
+    field: 'order' | 'amount' | 'payId' | 'tx' | 'summary' | 'cryptoAddr'
   ) => {
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).catch(() => {});
@@ -798,9 +871,9 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
             </button>
           </motion.section>
         </main>
-      ) : isEpaySupportMethod ? (
+      ) : isEpaySupportMethod || isUnconfiguredMethod ? (
       <>
-      {/* bKash / Nagad: Temporarily Unavailable — No QR / No Number — Live Support Flow */}
+      {/* Unconfigured or E-Pay support-only method: Temporarily Unavailable (no fake QR or number) */}
       <main className="w-full max-w-[446px] mx-auto px-4 my-auto py-4 sm:py-6 flex flex-col gap-[13px]">
         <motion.section
           initial={{ opacity: 0, y: 10 }}
@@ -844,8 +917,9 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
             className="mt-2.5 text-[13px] leading-[1.58] max-w-[350px]"
             style={{ color: palette.mutedText }}
           >
-            Automated {method.name} payment is currently unavailable. Please contact our live
-            support team — we will guide you step by step so you can complete your deposit easily.
+            {isUnconfiguredMethod
+              ? `${method.name} is not currently configured for deposits. Please go back and select Binance Pay, USDT (BEP-20 / TRC-20 / ERC-20), Bitcoin (BTC), bKash, or Nagad — or contact live support for help.`
+              : `Automated ${method.name} payment is currently unavailable. Please contact our live support team — we will guide you step by step so you can complete your deposit easily.`}
           </p>
 
           <button
@@ -1008,7 +1082,345 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
           </section>
         )}
 
-        {/* Card 2: QR Code + "How to pay with Binance ?" */}
+        {/* Binance Pay Mode Switcher: Pay ID vs On-Chain Crypto Deposit QR & Addresses */}
+        {isBinancePay && activeCryptoWallets.length > 0 && (
+          <div
+            className="rounded-[10px] p-1 grid grid-cols-2 gap-1 shadow-[0_4px_14px_rgba(0,0,0,0.14)]"
+            style={{
+              backgroundColor: palette.cardBg,
+              border: `1px solid ${palette.cardBorder}`,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setBinanceMode('pay');
+                setAssetMenuOpen(false);
+                setNetworkMenuOpen(false);
+              }}
+              className={`h-[36px] rounded-[7px] text-[12.5px] font-bold transition-all cursor-pointer ${
+                binanceMode === 'pay'
+                  ? 'bg-[#F0B90B] text-[#0B0E11] shadow-sm'
+                  : isLightTheme
+                  ? 'text-[#475569] hover:bg-[#E2E8F0]'
+                  : 'text-[#94A3B8] hover:text-white hover:bg-[#283344]'
+              }`}
+            >
+              Binance Pay ID
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBinanceMode('onchain');
+                setShowHowToPay(false);
+              }}
+              className={`h-[36px] rounded-[7px] text-[12.5px] font-bold transition-all cursor-pointer ${
+                binanceMode === 'onchain'
+                  ? 'bg-[#F0B90B] text-[#0B0E11] shadow-sm'
+                  : isLightTheme
+                  ? 'text-[#475569] hover:bg-[#E2E8F0]'
+                  : 'text-[#94A3B8] hover:text-white hover:bg-[#283344]'
+              }`}
+            >
+              Crypto Address ({activeCryptoWallets.length})
+            </button>
+          </div>
+        )}
+
+        {/* Card 2A: Live Crypto On-Chain Deposit Address & QR (matching Binance screenshots) */}
+        {isCryptoOnchainView && selectedCryptoWallet ? (
+          <section
+            className="rounded-[10px] px-5 py-5 flex flex-col gap-4 relative z-20 shadow-[0_6px_22px_rgba(0,0,0,0.16)]"
+            style={{
+              backgroundColor: palette.cardBg,
+              border: `1px solid ${palette.cardBorder}`,
+            }}
+          >
+            {/* Step 1: Select Asset */}
+            <div className="relative">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="w-[18px] h-[18px] rotate-45 rounded-[3px] bg-[#E2E8F0] text-[#0F172A] flex items-center justify-center text-[10px] font-black shrink-0">
+                  <Check className="w-3 h-3 -rotate-45 stroke-[3]" />
+                </span>
+                <span className="text-[14px] font-bold" style={{ color: palette.titleText }}>
+                  Select Asset
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAssetMenuOpen((v) => !v);
+                  setNetworkMenuOpen(false);
+                }}
+                className="w-full h-[46px] px-3.5 rounded-[8px] flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: isLightTheme ? '#F8FAFC' : '#141B26',
+                  border: `1px solid ${assetMenuOpen ? '#F0B90B' : palette.cardBorder}`,
+                }}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`w-[24px] h-[24px] rounded-full flex items-center justify-center text-[11px] font-black shrink-0 ${
+                      selectedCryptoWallet.asset === 'BTC'
+                        ? 'bg-[#F7931A] text-white'
+                        : 'bg-[#26A17B] text-white'
+                    }`}
+                  >
+                    {selectedCryptoWallet.asset === 'BTC'
+                      ? '₿'
+                      : selectedCryptoWallet.asset === 'USDT'
+                      ? '₮'
+                      : selectedCryptoWallet.asset.slice(0, 1)}
+                  </span>
+                  <span className="text-[14px] font-bold" style={{ color: palette.titleText }}>
+                    {selectedCryptoWallet.asset}
+                  </span>
+                  <span className="text-[12.5px] truncate" style={{ color: palette.mutedText }}>
+                    {selectedCryptoWallet.asset === 'BTC' ? 'Bitcoin' : selectedCryptoWallet.asset}
+                  </span>
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 shrink-0 transition-transform ${assetMenuOpen ? 'rotate-180' : ''}`}
+                  style={{ color: palette.mutedText }}
+                />
+              </button>
+
+              {assetMenuOpen && (
+                <div
+                  className="mt-1.5 rounded-[8px] overflow-hidden shadow-xl z-40 relative"
+                  style={{
+                    backgroundColor: palette.popoverBg,
+                    border: `1px solid ${palette.popoverBorder}`,
+                  }}
+                >
+                  {cryptoAssetList.map((asset) => {
+                    const isAct = asset === selectedCryptoWallet.asset;
+                    return (
+                      <button
+                        key={asset}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCryptoAsset(asset);
+                          const firstNet = activeCryptoWallets.find((w) => w.asset === asset);
+                          if (firstNet) setSelectedCryptoWalletId(firstNet.walletId);
+                          setAssetMenuOpen(false);
+                        }}
+                        className={`w-full px-3.5 py-2.5 flex items-center justify-between text-left cursor-pointer text-[13.5px] font-bold ${
+                          isAct
+                            ? isLightTheme
+                              ? 'bg-[#E2E8F0]'
+                              : 'bg-[#364154]'
+                            : isLightTheme
+                            ? 'hover:bg-[#F1F5F9]'
+                            : 'hover:bg-[#323C4E]'
+                        }`}
+                        style={{ color: palette.titleText }}
+                      >
+                        <span>
+                          {asset}
+                          <span className="ml-2 text-[12px] font-normal" style={{ color: palette.mutedText }}>
+                            {asset === 'BTC' ? 'Bitcoin' : asset}
+                          </span>
+                        </span>
+                        {isAct && <Check className="w-4 h-4 text-[#F0B90B]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Step 2: Select Network */}
+            <div className="relative">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="w-[18px] h-[18px] rotate-45 rounded-[3px] bg-[#E2E8F0] text-[#0F172A] flex items-center justify-center text-[10px] font-black shrink-0">
+                  <Check className="w-3 h-3 -rotate-45 stroke-[3]" />
+                </span>
+                <span className="text-[14px] font-bold" style={{ color: palette.titleText }}>
+                  Select Network
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setNetworkMenuOpen((v) => !v);
+                  setAssetMenuOpen(false);
+                }}
+                className="w-full h-[46px] px-3.5 rounded-[8px] flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: isLightTheme ? '#F8FAFC' : '#141B26',
+                  border: `1px solid ${networkMenuOpen ? '#F0B90B' : palette.cardBorder}`,
+                }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[14px] font-bold" style={{ color: palette.titleText }}>
+                    {selectedCryptoWallet.network}
+                  </span>
+                  <span className="text-[12.5px] truncate" style={{ color: palette.mutedText }}>
+                    {selectedCryptoWallet.networkLabel}
+                  </span>
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 shrink-0 transition-transform ${networkMenuOpen ? 'rotate-180' : ''}`}
+                  style={{ color: palette.mutedText }}
+                />
+              </button>
+
+              {networkMenuOpen && (
+                <div
+                  className="mt-1.5 rounded-[8px] overflow-hidden shadow-xl z-40 relative"
+                  style={{
+                    backgroundColor: palette.popoverBg,
+                    border: `1px solid ${palette.popoverBorder}`,
+                  }}
+                >
+                  {networksForSelectedAsset.map((net) => {
+                    const isAct = net.walletId === selectedCryptoWallet.walletId;
+                    return (
+                      <button
+                        key={net.walletId}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCryptoWalletId(net.walletId);
+                          setNetworkMenuOpen(false);
+                        }}
+                        className={`w-full px-3.5 py-2.5 flex items-center justify-between text-left cursor-pointer text-[13px] ${
+                          isAct
+                            ? isLightTheme
+                              ? 'bg-[#E2E8F0]'
+                              : 'bg-[#364154]'
+                            : isLightTheme
+                            ? 'hover:bg-[#F1F5F9]'
+                            : 'hover:bg-[#323C4E]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold" style={{ color: palette.titleText }}>
+                            {net.network}
+                          </span>
+                          <span className="ml-2 text-[12px]" style={{ color: palette.mutedText }}>
+                            {net.networkLabel}
+                          </span>
+                        </div>
+                        {isAct && <Check className="w-4 h-4 text-[#F0B90B] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {selectedCryptoWallet.contractEnding && (
+                <div className="mt-2 flex items-center justify-between text-[12px]">
+                  <span style={{ color: palette.mutedText }}>Contract address ending in</span>
+                  <span className="font-bold tabular-nums" style={{ color: palette.titleText }}>
+                    {selectedCryptoWallet.contractEnding} &rsaquo;
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Step 3: Deposit Address + QR */}
+            <div>
+              <div className="flex items-center gap-2 mb-2.5">
+                <span className="w-[18px] h-[18px] rotate-45 rounded-[3px] bg-[#E2E8F0] text-[#0F172A] flex items-center justify-center text-[10px] font-black shrink-0">
+                  <span className="-rotate-45">3</span>
+                </span>
+                <span className="text-[14px] font-bold" style={{ color: palette.titleText }}>
+                  Deposit Address
+                </span>
+              </div>
+
+              <div
+                className="rounded-[10px] p-3.5 flex flex-col gap-3"
+                style={{
+                  backgroundColor: isLightTheme ? '#F8FAFC' : '#141B26',
+                  border: `1px solid ${palette.cardBorder}`,
+                }}
+              >
+                {selectedCryptoWallet.note && (
+                  <div
+                    className="rounded-[7px] px-3 py-2 flex items-start gap-2 text-[11.5px] leading-snug"
+                    style={{
+                      backgroundColor: isLightTheme ? '#E2E8F0' : '#263042',
+                      color: isLightTheme ? '#334155' : '#DCE1EE',
+                    }}
+                  >
+                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#94A3B8]" />
+                    <span>{selectedCryptoWallet.note}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3.5">
+                  <div className="w-[104px] h-[104px] sm:w-[112px] sm:h-[112px] rounded-[10px] bg-white p-[5px] flex items-center justify-center shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.18)]">
+                    {selectedCryptoWallet.qrImage ? (
+                      <img
+                        src={selectedCryptoWallet.qrImage}
+                        alt={`${selectedCryptoWallet.asset} ${selectedCryptoWallet.network} Deposit QR`}
+                        draggable={false}
+                        className="w-full h-full object-contain rounded-[4px]"
+                      />
+                    ) : (
+                      <div className="text-[10px] font-bold text-[#64748B] text-center">No QR</div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[11.5px] mb-1" style={{ color: palette.mutedText }}>
+                      Address
+                    </div>
+                    <div className="flex items-start justify-between gap-2">
+                      <code
+                        className="text-[12.5px] sm:text-[13px] font-mono font-semibold break-all leading-[1.42] select-all"
+                        style={{ color: palette.titleText }}
+                      >
+                        <span className="text-[#F0B90B]">
+                          {selectedCryptoWallet.address.slice(0, 6)}
+                        </span>
+                        <span>
+                          {selectedCryptoWallet.address.slice(
+                            6,
+                            Math.max(6, selectedCryptoWallet.address.length - 6)
+                          )}
+                        </span>
+                        {selectedCryptoWallet.address.length > 12 && (
+                          <span className="text-[#F0B90B]">
+                            {selectedCryptoWallet.address.slice(-6)}
+                          </span>
+                        )}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => copyText(selectedCryptoWallet.address, 'cryptoAddr')}
+                        title="Copy deposit address"
+                        className="p-2 rounded-[6px] shrink-0 cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: isLightTheme ? '#E2E8F0' : '#263042',
+                          color: copiedField === 'cryptoAddr' ? '#10B981' : palette.bodyText,
+                        }}
+                      >
+                        {copiedField === 'cryptoAddr' ? (
+                          <Check className="w-4 h-4" />
+                        ) : (
+                          <Copy className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {selectedCryptoWallet.minDepositText && (
+                <div className="mt-2.5 flex items-center justify-between text-[12px]">
+                  <span style={{ color: palette.mutedText }}>Minimum deposit</span>
+                  <span className="font-bold" style={{ color: palette.titleText }}>
+                    {selectedCryptoWallet.minDepositText}
+                  </span>
+                </div>
+              )}
+            </div>
+          </section>
+        ) : (
+        /* Card 2B: QR Code + "How to pay with Binance ?" */
         <section
           className="rounded-[10px] px-6 py-7 flex flex-col items-center relative z-20 shadow-[0_6px_22px_rgba(0,0,0,0.16)]"
           style={{
@@ -1197,6 +1609,7 @@ export const CompletePaymentPage: React.FC<CompletePaymentPageProps> = ({
             </AnimatePresence>
           </div>
         </section>
+        )}
 
         {/* Card 3: Order Details Summary */}
         <section

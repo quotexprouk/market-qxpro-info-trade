@@ -79,7 +79,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   autoScrolling: true,
   oneClickTrade: true,
   performanceMode: true,
-  shortOrderLabel: false,
+  shortOrderLabel: true,
   hideTradeResults: false,
   skipSignalConfirmation: false,
   upCandleColor: '#0FAF59',
@@ -91,6 +91,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
 
 const STORAGE_KEY = 'qx_platform_settings_v2';
 const LEGACY_STORAGE_KEY = 'qx_platform_settings_v1';
+const SHORT_ORDER_MIGRATION_KEY = 'qx_short_order_default_on_v1';
 const BG_IDB_NAME = 'qx_platform_media_v1';
 const BG_IDB_STORE = 'assets';
 const BG_IDB_KEY = 'chartBackgroundImage';
@@ -820,9 +821,18 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const [settings, setSettings] = useState<PlatformSettings>(() => {
     try {
+      const didMigrateShortOrder = localStorage.getItem(SHORT_ORDER_MIGRATION_KEY) === '1';
+      if (!didMigrateShortOrder) {
+        localStorage.setItem(SHORT_ORDER_MIGRATION_KEY, '1');
+      }
       const savedV2 = localStorage.getItem(STORAGE_KEY);
       if (savedV2) {
-        return { ...DEFAULT_PLATFORM_SETTINGS, ...JSON.parse(savedV2) };
+        const parsedV2 = JSON.parse(savedV2) as Partial<PlatformSettings>;
+        return {
+          ...DEFAULT_PLATFORM_SETTINGS,
+          ...parsedV2,
+          shortOrderLabel: didMigrateShortOrder ? (parsedV2.shortOrderLabel ?? true) : true,
+        };
       }
       const savedV1 = localStorage.getItem(LEGACY_STORAGE_KEY);
       if (savedV1) {
@@ -831,6 +841,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ...DEFAULT_PLATFORM_SETTINGS,
           ...parsedV1,
           timezoneOffsetMin: DEFAULT_PLATFORM_SETTINGS.timezoneOffsetMin,
+          shortOrderLabel: didMigrateShortOrder ? (parsedV1.shortOrderLabel ?? true) : true,
         };
       }
     } catch {

@@ -26,11 +26,15 @@ import { getCurrencyConfig } from '../data/currencies';
 import { CompletePaymentPage } from './CompletePaymentPage';
 import {
   CloudPaymentPolicy,
+  CryptoWalletRecord,
+  DEFAULT_CRYPTO_WALLETS,
   DEFAULT_PAYMENT_POLICY,
   createDepositRequestInCloud,
   markDepositRequestSucceeded,
+  subscribeCryptoWallets,
   subscribePaymentPolicy,
 } from '../firebase';
+import { getDepositMethodAvailability } from '../utils/paymentAvailability';
 
 interface DepositModalProps {
   accountCurrency: CurrencyCode;
@@ -107,12 +111,23 @@ export const DepositModal: React.FC<DepositModalProps> = ({
   const [appliedPromo, setAppliedPromo] = useState<DepositPromoCode | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
   const [paymentPolicy, setPaymentPolicy] = useState<CloudPaymentPolicy>(DEFAULT_PAYMENT_POLICY);
+  const [cryptoWallets, setCryptoWallets] = useState<CryptoWalletRecord[]>(DEFAULT_CRYPTO_WALLETS);
 
   useEffect(() => {
     const unsub = subscribePaymentPolicy(
       (nextPolicy) => setPaymentPolicy(nextPolicy),
       () => {
         // Fallback smoothly to default policy
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const unsub = subscribeCryptoWallets(
+      (list) => setCryptoWallets(list),
+      () => {
+        // Keep current wallets on transient listener error
       }
     );
     return () => unsub();
@@ -311,13 +326,10 @@ export const DepositModal: React.FC<DepositModalProps> = ({
     method: DepositPaymentMethod,
     isMobileView: boolean
   ) => {
-    const isBinanceMethod = method.name.toLowerCase().includes('binance');
-    const isChannelDisabled =
-      paymentPolicy.maintenanceMode ||
-      !paymentPolicy.depositsEnabled ||
-      (isBinanceMethod && !paymentPolicy.binancePayEnabled);
+    const availability = getDepositMethodAvailability(method, paymentPolicy, cryptoWallets);
+    const isChannelDisabled = !availability.available;
     const minLabel = isChannelDisabled
-      ? 'Unavailable'
+      ? 'Temporarily unavailable'
       : `Min. ${formatMoney(policyMinDeposit)}`;
 
     return (
@@ -325,7 +337,11 @@ export const DepositModal: React.FC<DepositModalProps> = ({
         key={`${isMobileView ? 'm' : 'd'}-${method.id}`}
         type="button"
         onClick={() => handleSelectMethod(method, isMobileView)}
-        className={`w-full bg-white hover:bg-[#F7F9FC] active:scale-[0.992] transition-all text-left flex items-center justify-between gap-2 cursor-pointer select-none shadow-[0_1px_2px_rgba(0,0,0,0.08)] ${
+        className={`w-full transition-all text-left flex items-center justify-between gap-2 cursor-pointer select-none shadow-[0_1px_2px_rgba(0,0,0,0.08)] ${
+          isChannelDisabled
+            ? 'bg-[#EEF1F6] hover:bg-[#E7EBF2] opacity-85'
+            : 'bg-white hover:bg-[#F7F9FC] active:scale-[0.992]'
+        } ${
           isMobileView
             ? 'min-h-[58px] px-3.5 py-2.5 rounded-[7px]'
             : method.lastUsed
@@ -362,7 +378,15 @@ export const DepositModal: React.FC<DepositModalProps> = ({
               {method.name}
             </span>
 
-            {method.lastUsed ? (
+            {isChannelDisabled ? (
+              <span
+                className={`mt-[2px] text-[#C2410C] font-semibold leading-[1.18] truncate ${
+                  isMobileView ? 'text-[11.5px]' : 'text-[9.8px]'
+                }`}
+              >
+                Temporarily unavailable
+              </span>
+            ) : method.lastUsed ? (
               <span
                 className={`mt-1 inline-flex items-center gap-1 rounded-[4px] bg-[#E8ECF2] text-[#4C556A] font-semibold leading-none w-fit ${
                   isMobileView ? 'px-1.5 py-[4px] text-[11px]' : 'px-1.5 py-[3px] text-[10px]'
@@ -383,7 +407,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
           </div>
         </div>
 
-        {method.repeat ? (
+        {method.repeat && !isChannelDisabled ? (
           <span
             className={`keep-light-text shrink-0 rounded-[4px] bg-[#0FAF59] hover:bg-[#13C264] text-white font-bold flex items-center justify-center leading-none transition-colors ${
               isMobileView
@@ -459,18 +483,22 @@ export const DepositModal: React.FC<DepositModalProps> = ({
     if (!selectedMethod) return null;
     const minVal = policyMinDeposit;
     const maxVal = policyMaxDeposit;
-    const isBinanceMethod = selectedMethod.name.toLowerCase().includes('binance');
-    const isDepositsBlocked =
-      paymentPolicy.maintenanceMode ||
-      !paymentPolicy.depositsEnabled ||
-      (isBinanceMethod && !paymentPolicy.binancePayEnabled);
-    const blockMessage = paymentPolicy.maintenanceMode
-      ? paymentPolicy.paymentNotice || 'Deposits are temporarily under maintenance. Please wait.'
-      : !paymentPolicy.depositsEnabled
-      ? 'Deposits are currently paused by Payment Policy.'
-      : isBinanceMethod && !paymentPolicy.binancePayEnabled
-      ? 'Binance Pay deposits are currently disabled by Payment Policy.'
-      : null;
+    const methodAvailability = getDepositMethodAvailability(
+      selectedMethod,
+      paymentPolicy,
+      cryptoWallets
+    );
+    const isDepositsBlocked = !methodAvailability.available;
+    const blockMessage =
+      methodAvailability.reason === 'maintenance'
+        ? paymentPolicy.paymentNotice || 'Deposits are temporarily under maintenance. Please wait.'
+        : methodAvailability.reason === 'deposits_paused'
+        ? 'Deposits are currently paused by Payment Policy.'
+        : methodAvailability.reason === 'binance_disabled'
+        ? 'Binance Pay deposits are currently disabled by Payment Policy.'
+        : methodAvailability.reason === 'not_configured'
+        ? `${selectedMethod.name} is temporarily unavailable. Please choose Binance Pay, USDT (BEP-20 / TRC-20 / ERC-20), Bitcoin (BTC), bKash, or Nagad.`
+        : null;
 
     const isBelowMethodMin = parsedAmount < minVal;
     const isAboveMethodMax = parsedAmount > maxVal;

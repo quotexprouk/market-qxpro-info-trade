@@ -847,25 +847,30 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
       {/* TOP -> LEADER BOARD OF THE DAY */}
       {subMode === 'leaderboard' && (
         <>
-          {/* Header matching reference 280px panel */}
-          <div className="px-3.5 pt-3 pb-2 flex items-start justify-between shrink-0">
-            <div className="flex items-start gap-2">
+          <div
+            key="lb-view"
+            className="mob-more-slide-fade flex flex-col flex-1 min-h-0 overflow-hidden"
+          >
+          {/* Header matching Screenshot 1 on mobile & compact 280px panel on desktop */}
+          <div className="px-3.5 pt-3 pb-2.5 md:pt-3 md:pb-2 flex items-start justify-between shrink-0">
+            <div className="flex items-start gap-2.5 md:gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setInspectedTrader(null);
+                  setShowRatingInfo(false);
                   setSubMode('menu');
                 }}
                 aria-label="Back to More"
-                className="mt-1 text-[#8E96B0] hover:text-white cursor-pointer transition-colors"
+                className="mob-press mt-0.5 md:mt-1 w-[26px] h-[26px] md:w-auto md:h-auto rounded-full bg-[#2A2E3E] md:bg-transparent hover:bg-[#34394D] md:hover:bg-transparent text-[#D7DCE8] md:text-[#8E96B0] hover:text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
               >
-                <ChevronLeft className="w-[15px] h-[15px]" />
+                <ChevronLeft className="w-[16px] h-[16px] md:w-[15px] md:h-[15px] stroke-[2.2]" />
               </button>
               <div>
-                <h2 className="text-[17px] font-bold text-white leading-[1.15]">
+                <h2 className="text-[21px] md:text-[17px] font-bold text-white leading-[1.12] md:leading-[1.15]">
                   {t('leaderboardTitle')}
                 </h2>
-                <div className="text-[10.5px] font-medium text-[#7D859F] leading-tight mt-0.5">
+                <div className="text-[13px] md:text-[10.5px] font-semibold md:font-medium text-[#6F768C] md:text-[#7D859F] leading-tight mt-1 md:mt-0.5">
                   {t('ofTheDay')}
                 </div>
               </div>
@@ -874,14 +879,14 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close Leader Board"
-              className="text-[#7D859F] hover:text-white cursor-pointer mt-1 transition-colors"
+              className="mob-press text-[#7D859F] hover:text-white cursor-pointer p-1 -mr-1 md:p-0 md:mr-0 mt-0.5 md:mt-1 transition-colors"
             >
-              <X className="w-[14px] h-[14px]" />
+              <X className="w-[20px] h-[20px] md:w-[14px] md:h-[14px] stroke-[1.8]" />
             </button>
           </div>
 
-          {/* Current User Summary Card */}
-          <div className="px-3.5 pb-2 shrink-0">
+          {/* Current User Summary Card + How does this rating work? */}
+          <div className="px-3.5 pb-2.5 md:pb-2 shrink-0">
             <div
               onMouseEnter={() => {
                 const meInList = rankedList.find((r) => r.isCurrentUser);
@@ -903,36 +908,33 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                 );
               }}
               onMouseLeave={() => setInspectedTrader(null)}
-              className="rounded-[6px] bg-[#282A38] hover:bg-[#2E3141] px-3 py-2.5 cursor-pointer transition-colors"
+              className="rounded-[6px] bg-[#262936] md:bg-[#282A38] hover:bg-[#2E3141] px-3.5 md:px-3 py-2.5 cursor-pointer transition-colors"
             >
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#3D404E] relative">
-                <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center justify-between gap-2 pb-2.5 md:pb-2 border-b border-[#383C4C] md:border-[#3D404E] relative">
+                <div className="flex items-center gap-2.5 md:gap-2 min-w-0">
                   <img
                     src={getLeaderboardFlagIcon(userDisplayCountry)}
                     alt={userDisplayCountry}
-                    className="w-[16px] h-[16px] rounded-full object-cover shrink-0"
+                    className="w-[22px] h-[22px] md:w-[16px] md:h-[16px] rounded-full object-cover shrink-0"
                   />
-                  <span className="text-[12px] font-semibold text-[#EBEEF5] break-words leading-tight">
+                  <span className="text-[15.5px] md:text-[12px] font-normal md:font-semibold text-[#F2F4F8] md:text-[#EBEEF5] truncate md:whitespace-normal md:break-words leading-tight">
                     {userDisplayName}
                   </span>
                 </div>
                 <span
-                  className={`font-['Roboto',sans-serif] text-[12px] font-bold tabular-nums tracking-[0.01em] whitespace-nowrap shrink-0 ${
+                  className={`font-['Roboto',sans-serif] text-[15.5px] md:text-[12px] font-bold tabular-nums tracking-[0.01em] whitespace-nowrap shrink-0 ${
                     userDisplayProfit < 0 ? 'text-[#EC5543]' : 'text-[#0FAF59]'
                   }`}
                 >
                   {fmtMoney(userDisplayProfit)}
                 </span>
-                <span
-                  className={`absolute left-0 -bottom-[1px] w-[16px] h-[1.5px] rounded-full ${
-                    userDisplayProfit < 0 ? 'bg-[#EC5543]' : 'bg-[#0FAF59]'
-                  }`}
-                />
               </div>
-              <div className="pt-2 flex items-center justify-start text-[10.5px]">
+              <div className="pt-2.5 md:pt-2 flex items-center justify-start text-[13px] md:text-[10.5px]">
                 <div>
-                  <span className="text-[#8E96B0] font-medium">Your position:</span>
-                  <span className="font-['Roboto',sans-serif] font-bold text-white tabular-nums ml-1.5">
+                  <span className="text-[#8D94A8] md:text-[#8E96B0] font-semibold md:font-medium">
+                    Your position:
+                  </span>
+                  <span className="font-['Roboto',sans-serif] font-bold text-white tabular-nums ml-2 md:ml-1.5">
                     {formatLeaderboardPosition(userRank)}
                   </span>
                 </div>
@@ -943,20 +945,21 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
             <button
               type="button"
               onClick={() => setShowRatingInfo((v) => !v)}
-              className="mt-2 w-full h-[36px] rounded-[5px] bg-[#19273E] hover:bg-[#1E2E4A] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="mob-press mt-2.5 md:mt-2 w-full h-[44px] md:h-[36px] rounded-[6px] md:rounded-[5px] bg-[#182740] md:bg-[#19273E] hover:bg-[#1E3150] flex items-center justify-center gap-2.5 md:gap-2 transition-colors cursor-pointer"
             >
               <img
                 src="/assets/icons/more/lb_gift_box.png"
                 alt="Rating Info"
-                className="w-[16px] h-[15px] object-contain"
+                className="w-[22px] h-[20px] md:w-[16px] md:h-[15px] object-contain"
               />
-              <span className="text-[11px] font-bold text-[#0095FF]">
+              <span className="text-[13.5px] md:text-[11px] font-bold text-[#0095FF]">
                 How does this rating work?
               </span>
             </button>
 
+            {/* Desktop inline info box */}
             {showRatingInfo && (
-              <div className="mt-2 p-2.5 rounded-[5px] bg-[#19273E] text-[10px] text-[#B6BED4] leading-relaxed">
+              <div className="hidden md:block mt-2 p-2.5 rounded-[5px] bg-[#19273E] text-[10px] text-[#B6BED4] leading-relaxed">
                 Leaderboard ranks top 20 daily traders by Live Balance net profit only and
                 refreshes automatically every morning at 06:00 AM. Losses subtract from your daily
                 profit, and Demo Account trades never count.
@@ -964,10 +967,10 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
             )}
           </div>
 
-          {/* Leaderboard Top 20 Rows */}
+          {/* Leaderboard Top 20 Rows — 13 rows visible on mobile iPhone 12 Pro screen above bottom nav */}
           <div
             onMouseLeave={() => setInspectedTrader(null)}
-            className="flex-1 overflow-y-auto dark-scroll px-3 pr-1.5 pb-3"
+            className="flex-1 overflow-y-auto dark-scroll px-3.5 md:px-3 md:pr-1.5 pb-1 md:pb-3"
           >
             {rankedList.map((tr) => {
               const isHighlighted = liveInspectedTrader?.name === tr.name || tr.isCurrentUser;
@@ -976,55 +979,57 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   key={tr.isCurrentUser ? '__current_user__' : `${tr.name}-${tr.country}`}
                   onMouseEnter={() => setInspectedTrader(tr)}
                   onMouseLeave={() => setInspectedTrader(null)}
-                  className={`w-full min-h-[44px] py-1.5 px-1.5 rounded-[5px] border-b border-[#262938] flex items-center justify-between gap-1.5 text-left transition-colors md:cursor-pointer ${
-                    isHighlighted ? 'bg-[#2B3040] border-b-transparent' : 'bg-[#1C1F2D] md:hover:bg-[#2B3040]'
+                  className={`w-full h-[44px] min-h-[44px] md:h-auto md:py-1.5 px-1 md:px-1.5 md:rounded-[5px] border-b border-[#2A2E3D] md:border-[#262938] flex items-center justify-between gap-2 md:gap-1.5 text-left transition-colors md:cursor-pointer ${
+                    isHighlighted
+                      ? 'bg-[#262936] md:bg-[#2B3040] md:border-b-transparent'
+                      : 'bg-[#1C1F2D] md:hover:bg-[#2B3040]'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                  <div className="flex items-center gap-2.5 md:gap-1.5 min-w-0 flex-1">
                     {/* Rank Medal / Number */}
-                    <div className="w-[16px] flex items-center justify-center shrink-0">
+                    <div className="w-[22px] md:w-[16px] flex items-center justify-center shrink-0">
                       {tr.rank === 1 ? (
                         <img
                           src="/assets/icons/more/lb_medal_1.png"
                           alt="#1"
-                          className="w-[16px] h-[16px] object-contain"
+                          className="w-[20px] h-[20px] md:w-[16px] md:h-[16px] object-contain"
                         />
                       ) : tr.rank === 2 ? (
                         <img
                           src="/assets/icons/more/lb_medal_2.png"
                           alt="#2"
-                          className="w-[15px] h-[15px] object-contain"
+                          className="w-[20px] h-[20px] md:w-[15px] md:h-[15px] object-contain"
                         />
                       ) : tr.rank === 3 ? (
                         <img
                           src="/assets/icons/more/lb_medal_3.png"
                           alt="#3"
-                          className="w-[15px] h-[16px] object-contain"
+                          className="w-[20px] h-[20px] md:w-[15px] md:h-[16px] object-contain"
                         />
                       ) : (
-                        <span className="font-['Roboto',sans-serif] text-[10.5px] font-semibold text-[#7D859F] tabular-nums">
+                        <span className="font-['Roboto',sans-serif] text-[13.5px] md:text-[10.5px] font-medium md:font-semibold text-[#7A8197] md:text-[#7D859F] tabular-nums">
                           {tr.rank}
                         </span>
                       )}
                     </div>
 
                     {/* Overlapping Country Flag + Avatar */}
-                    <div className="flex items-center shrink-0 -space-x-1.5">
+                    <div className="flex items-center shrink-0 -space-x-2 md:-space-x-1.5">
                       <img
                         src={tr.flagIcon}
                         alt={tr.country}
-                        className="w-[15px] h-[15px] rounded-full object-cover border border-[#1C1F2D] z-10"
+                        className="w-[20px] h-[20px] md:w-[15px] md:h-[15px] rounded-full object-cover border border-[#1C1F2D] z-10"
                       />
                       <img
                         src={tr.avatarIcon}
                         alt={tr.name}
-                        className="w-[17px] h-[17px] rounded-full object-cover border border-[#1C1F2D]"
+                        className="w-[21px] h-[21px] md:w-[17px] md:h-[17px] rounded-full object-cover border border-[#1C1F2D]"
                       />
                     </div>
 
                     <span
-                      className={`text-[10.5px] font-medium leading-[1.2] break-words min-w-0 ${
-                        tr.isCurrentUser ? 'text-[#3DB1FF]' : 'text-[#EBEEF5]'
+                      className={`text-[13.5px] md:text-[10.5px] font-medium leading-[1.2] truncate md:whitespace-normal md:break-words min-w-0 ${
+                        tr.isCurrentUser ? 'text-[#3DB1FF]' : 'text-[#F0F2F7] md:text-[#EBEEF5]'
                       }`}
                     >
                       {tr.name}
@@ -1032,7 +1037,7 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
                   </div>
 
                   <span
-                    className={`font-['Roboto',sans-serif] text-[11.5px] font-bold tabular-nums tracking-[0.01em] whitespace-nowrap shrink-0 ${
+                    className={`font-['Roboto',sans-serif] text-[13.5px] md:text-[11.5px] font-bold tabular-nums tracking-[0.01em] whitespace-nowrap shrink-0 ${
                       tr.profit < 0 ? 'text-[#EC5543]' : 'text-[#0FAF59]'
                     }`}
                   >
@@ -1042,6 +1047,107 @@ export const MoreSlidePanel: React.FC<MoreSlidePanelProps> = ({
               );
             })}
           </div>
+          </div>
+
+          {/* Mobile Full-Screen "Top / How does it work?" Overlay matching Screenshot 2 */}
+          {showRatingInfo && (
+            <div className="md:hidden fixed inset-0 z-[70] bg-[#2C303F] mob-more-slide-fade flex flex-col px-4 pt-5 pb-6 overflow-y-auto select-none">
+              <button
+                type="button"
+                onClick={() => setShowRatingInfo(false)}
+                aria-label="Close rating info"
+                className="mob-press absolute top-4 right-4 p-1 text-[#8E96AB] hover:text-white cursor-pointer transition-colors"
+              >
+                <X className="w-[22px] h-[22px] stroke-[1.9]" />
+              </button>
+
+              <div className="flex items-center gap-4 pr-8">
+                <div className="w-[56px] h-[56px] rounded-[10px] bg-[#3E4354] flex items-center justify-center shrink-0">
+                  <img
+                    src="/assets/icons/more/lb_gift_box.png"
+                    alt="Top"
+                    className="w-[34px] h-[32px] object-contain"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[14.5px] font-medium text-[#8B92A6] leading-tight">
+                    Top
+                  </div>
+                  <h2 className="text-[24px] font-bold text-white leading-[1.15] mt-1">
+                    How does it work?
+                  </h2>
+                </div>
+              </div>
+
+              <div className="mt-5 rounded-[10px] border border-dashed border-[#494F64] px-4 py-4">
+                <p className="text-[14.5px] text-[#9EA6BA] leading-[1.45]">
+                  All traders on our platform participate in this rating. Main features of the rating:
+                </p>
+                <ul className="mt-4 space-y-3.5 text-[14.5px] text-[#E6E9F2] leading-[1.4]">
+                  <li className="flex items-start gap-3">
+                    <span className="w-[6px] h-[6px] rounded-full bg-[#0088F0] shrink-0 mt-[8px]" />
+                    <span>Calculated every day, from 00:00 UTC to 23:59 UTC</span>
+                  </li>
+                  <li className="flex items-start gap-3">
+                    <span className="w-[6px] h-[6px] rounded-full bg-[#0088F0] shrink-0 mt-[8px]" />
+                    <span>Participants can only be those who trade in live mode</span>
+                  </li>
+                  <li className="flex items-start gap-3">
+                    <span className="w-[6px] h-[6px] rounded-full bg-[#0088F0] shrink-0 mt-[8px]" />
+                    <span>Your position depends on the amount of earned money</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="mt-6">
+                <h3 className="text-[16px] font-bold text-white">
+                  My rating in the Leader Board
+                </h3>
+
+                <div className="mt-6 h-[18px] w-full rounded-full bg-[#44495A] overflow-hidden">
+                  {userDisplayProfit > 0 && (
+                    <div
+                      className="h-full rounded-full bg-[#0FAF59] transition-all duration-300"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(
+                            4,
+                            (userDisplayProfit /
+                              Math.max(30000, rankedList[0]?.profit || 30000)) *
+                              100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  )}
+                </div>
+
+                <div className="mt-5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <img
+                      src={getLeaderboardFlagIcon(userDisplayCountry)}
+                      alt={userDisplayCountry}
+                      className="w-[18px] h-[18px] rounded-full object-cover shrink-0"
+                    />
+                    <span className="text-[14px] text-[#DCE0EC] tabular-nums truncate">
+                      {accountId}
+                    </span>
+                  </div>
+                  <div className="text-[13.5px] whitespace-nowrap shrink-0 tabular-nums">
+                    <span className="text-[#8B92A6]">Your position:</span>
+                    <span className="text-[#DCE0EC] font-medium ml-1">
+                      {formatLeaderboardPosition(userRank)}
+                    </span>
+                    <span className="mx-1.5 text-[#8B92A6]">•</span>
+                    <span className="text-[#DCE0EC] font-medium">
+                      {fmtMoney(userDisplayProfit)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Floating Trader Detail Popover — Desktop (PC) Hover Only, Auto-Hides on Mouse Leave */}
           {liveInspectedTrader && (

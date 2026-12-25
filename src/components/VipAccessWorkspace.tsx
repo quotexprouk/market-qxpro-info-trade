@@ -14,6 +14,7 @@ import {
   Clock,
   Cloud,
   CloudOff,
+  Coins,
   Copy,
   CreditCard,
   Eye,
@@ -29,6 +30,7 @@ import {
   LogOut,
   Mail,
   MessageSquarePlus,
+  MessageSquareText,
   Percent,
   Power,
   QrCode,
@@ -65,12 +67,15 @@ import {
   CloudPaymentPolicy,
   CloudVerifiedDocumentVault,
   CloudWithdrawalRequest,
+  DEFAULT_CRYPTO_WALLETS,
   DEFAULT_PAYMENT_POLICY,
   DepositRequestStatus,
   GlobalNotificationAction,
   GlobalNotificationRecord,
   IdentityRejectedSide,
   subscribeAllSupportChats,
+  subscribeAllSupportTickets,
+  subscribeCryptoWallets,
   subscribePaymentPolicy,
   SuperAdminEditDepositInput,
   SuperAdminEditWithdrawalInput,
@@ -79,6 +84,7 @@ import {
   WithdrawalRequestStatus,
 } from '../firebase';
 import { EpaySupportOverlay } from './EpaySupportWorkspace';
+import { MemberSupportOverlay } from './MemberSupportWorkspace';
 import { PaymentPolicyOverlay, PaymentPolicyTab } from './PaymentPolicyWorkspace';
 import { DepositServiceOverlay } from './DepositServiceWorkspace';
 import { WithdrawalFeeOverlay } from './WithdrawalFeeWorkspace';
@@ -1621,8 +1627,14 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
   const [paymentPolicy, setPaymentPolicy] = useState<CloudPaymentPolicy>(DEFAULT_PAYMENT_POLICY);
   const [paymentPolicyOpen, setPaymentPolicyOpen] = useState(false);
   const [paymentPolicyTab, setPaymentPolicyTab] = useState<PaymentPolicyTab>('binance');
+  const [cryptoWalletStats, setCryptoWalletStats] = useState({
+    total: DEFAULT_CRYPTO_WALLETS.length,
+    active: DEFAULT_CRYPTO_WALLETS.filter((w) => w.enabled).length,
+  });
   const [epaySupportOpen, setEpaySupportOpen] = useState(false);
   const [epaySupportStats, setEpaySupportStats] = useState({ total: 0, open: 0, unread: 0 });
+  const [memberSupportOpen, setMemberSupportOpen] = useState(false);
+  const [memberSupportStats, setMemberSupportStats] = useState({ total: 0, open: 0, unread: 0 });
   const [binanceServerStatus, setBinanceServerStatus] = useState({
     loaded: false,
     configured: false,
@@ -1643,6 +1655,35 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
       () => {
         // Keep silent if non-admin or rules are syncing
       }
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const unsub = subscribeAllSupportTickets(
+      (list) => {
+        setMemberSupportStats({
+          total: list.length,
+          open: list.filter((t) => t.status === 'open').length,
+          unread: list.filter((t) => t.unreadByAdmin > 0).length,
+        });
+      },
+      () => {
+        // Keep silent if non-admin or rules are syncing
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const unsub = subscribeCryptoWallets(
+      (list) => {
+        setCryptoWalletStats({
+          total: list.length,
+          active: list.filter((w) => w.enabled).length,
+        });
+      },
+      () => {}
     );
     return () => unsub();
   }, []);
@@ -3360,6 +3401,30 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          setPaymentPolicyTab('crypto');
+                          setPaymentPolicyOpen(true);
+                        }}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#F0B90B]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#2C2410] border border-[#F0B90B]/55 flex items-center justify-center shrink-0">
+                            <Coins className="w-[18px] h-[18px] text-[#F0B90B]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate">
+                              CRYPTO PAYMENT SYSTEM
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                              {cryptoWalletStats.active} active networks &bull; {cryptoWalletStats.total} QR &amp; address sets
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#F0B90B] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
                           setPaymentPolicyTab('limits');
                           setPaymentPolicyOpen(true);
                         }}
@@ -3458,9 +3523,9 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
               <div className="flex items-center gap-3.5 min-w-0">
                 <div className="w-[42px] h-[42px] sm:w-[46px] sm:h-[46px] rounded-[9px] bg-[#2A2112] border border-[#F5A623]/55 flex items-center justify-center shrink-0 relative">
                   <Headphones className="w-5 h-5 text-[#FFC470]" />
-                  {epaySupportStats.unread > 0 && (
+                  {epaySupportStats.unread + memberSupportStats.unread > 0 && (
                     <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#F5A623] text-[#141720] text-[10px] font-extrabold flex items-center justify-center absolute -top-1.5 -right-1.5 shadow tabular-nums">
-                      {epaySupportStats.unread}
+                      {epaySupportStats.unread + memberSupportStats.unread}
                     </span>
                   )}
                 </div>
@@ -3468,9 +3533,9 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                   <h2 className="text-[16px] sm:text-[17.5px] font-extrabold text-white leading-snug truncate">
                     Support Center
                   </h2>
-                  {epaySupportStats.unread > 0 && (
+                  {epaySupportStats.unread + memberSupportStats.unread > 0 && (
                     <span className="px-2 py-0.5 rounded-full bg-[#F5A623]/20 border border-[#F5A623]/55 text-[#FFC470] text-[10.5px] font-extrabold shrink-0 tabular-nums">
-                      {epaySupportStats.unread} new
+                      {epaySupportStats.unread + memberSupportStats.unread} new
                     </span>
                   )}
                 </div>
@@ -3533,6 +3598,33 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
                           </div>
                         </div>
                         <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#FFC470] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setMemberSupportOpen(true)}
+                        className="group min-h-[82px] px-4 py-3.5 rounded-[8px] bg-[#181C29] hover:bg-[#1D2233] border border-[#2C3348] hover:border-[#2F8BFF]/70 flex items-center justify-between gap-3 cursor-pointer transition-all text-left w-full"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-[42px] h-[42px] rounded-[9px] bg-[#162844] border border-[#2F8BFF]/45 flex items-center justify-center shrink-0">
+                            <MessageSquareText className="w-5 h-5 text-[#58A6FF]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-white uppercase tracking-[0.03em] truncate flex items-center gap-2">
+                              <span>MEMBER SUPPORT</span>
+                              {memberSupportStats.unread > 0 && (
+                                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#2F8BFF] text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                                  {memberSupportStats.unread}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11.5px] text-[#8E96B0] truncate mt-0.5 tabular-nums">
+                              Tickets &amp; Replies &bull; {memberSupportStats.open} Open &bull;{' '}
+                              {memberSupportStats.total} Total
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[#6B7490] group-hover:text-[#58A6FF] group-hover:translate-x-0.5 transition-all shrink-0" />
                       </button>
                     </div>
                   </div>
@@ -6028,6 +6120,12 @@ export const VipAccessPage: React.FC<VipAccessPageProps> = ({
       <EpaySupportOverlay
         open={epaySupportOpen}
         onClose={() => setEpaySupportOpen(false)}
+      />
+
+      {/* Live Member Support / Request Center Fullscreen Admin Workspace */}
+      <MemberSupportOverlay
+        open={memberSupportOpen}
+        onClose={() => setMemberSupportOpen(false)}
       />
     </div>
   );

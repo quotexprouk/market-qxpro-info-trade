@@ -4308,6 +4308,323 @@ export async function savePaymentPolicy(
 }
 
 /* ============================================================================
+   CRYPTO PAYMENT SYSTEM (DEPOSIT ADDRESSES & QR CODES — SUPER ADMIN CONTROL)
+   ============================================================================ */
+
+const CRYPTO_WALLETS_SUBCOLLECTION = 'cryptoWallets';
+const MAX_CRYPTO_QR_DATA_LEN = 180000;
+
+export interface CryptoWalletRecord {
+  walletId: string;
+  asset: string;
+  network: string;
+  networkLabel: string;
+  address: string;
+  qrImage: string;
+  contractEnding: string;
+  minDepositText: string;
+  note: string;
+  enabled: boolean;
+  sortOrder: number;
+  updatedAtMs: number;
+}
+
+export const DEFAULT_CRYPTO_WALLETS: CryptoWalletRecord[] = [
+  {
+    walletId: 'usdt_bsc_bep20',
+    asset: 'USDT',
+    network: 'BSC',
+    networkLabel: 'BNB Smart Chain (BEP20)',
+    address: '0x2e6861df5ff8c1f87a8df62e9fb7a2bda48daedd',
+    qrImage: '/assets/crypto-qr/usdt_bep20.png',
+    contractEnding: '97955',
+    minDepositText: 'More than 0.01 USDT',
+    note: '',
+    enabled: true,
+    sortOrder: 10,
+    updatedAtMs: 0,
+  },
+  {
+    walletId: 'usdt_trx_trc20',
+    asset: 'USDT',
+    network: 'TRX',
+    networkLabel: 'Tron (TRC20)',
+    address: 'TGNiHN8u7av53nrbNL29rXJu5jrpG1cAbA',
+    qrImage: '/assets/crypto-qr/usdt_trc20.png',
+    contractEnding: 'jLj6t',
+    minDepositText: 'More than 0.01 USDT',
+    note: '',
+    enabled: true,
+    sortOrder: 20,
+    updatedAtMs: 0,
+  },
+  {
+    walletId: 'usdt_eth_erc20',
+    asset: 'USDT',
+    network: 'ETH',
+    networkLabel: 'Ethereum (ERC20)',
+    address: '0x2e6861df5ff8c1f87a8df62e9fb7a2bda48daedd',
+    qrImage: '/assets/crypto-qr/usdt_erc20.png',
+    contractEnding: '31ec7',
+    minDepositText: 'More than 0.001 USDT',
+    note: '',
+    enabled: true,
+    sortOrder: 30,
+    updatedAtMs: 0,
+  },
+  {
+    walletId: 'btc_bitcoin',
+    asset: 'BTC',
+    network: 'BTC',
+    networkLabel: 'Bitcoin',
+    address: '16JuNVkQPpnTxSatNJeYkptYDqyngVBgr',
+    qrImage: '/assets/crypto-qr/btc_bitcoin.png',
+    contractEnding: '',
+    minDepositText: 'More than 0.000005 BTC',
+    note: 'Binance supports deposits from all BTC addresses (starting with "1", "3", "bc1p" and "bc1q")',
+    enabled: true,
+    sortOrder: 40,
+    updatedAtMs: 0,
+  },
+];
+
+export function sanitizeCryptoQrImage(raw: unknown): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed || trimmed.length > MAX_CRYPTO_QR_DATA_LEN) return '';
+  if (trimmed.startsWith('/assets/') && !trimmed.includes('..') && trimmed.length <= 500) {
+    return trimmed;
+  }
+  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' && parsed.toString().length <= 500) {
+      return parsed.toString();
+    }
+  } catch {
+    // Invalid URL
+  }
+  return '';
+}
+
+export async function compressCryptoQrFile(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please select a valid PNG, JPG, or WebP QR image.');
+  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read QR image file.'));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not decode QR image.'));
+    el.src = dataUrl;
+  });
+
+  const maxSide = 420;
+  const scale = Math.min(1, maxSide / Math.max(img.width, img.height, 1));
+  const w = Math.max(120, Math.round(img.width * scale));
+  const h = Math.max(120, Math.round(img.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Image processing unavailable.');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+
+  // Try crisp PNG first if small enough, otherwise WebP/JPEG compression
+  const pngOut = canvas.toDataURL('image/png');
+  if (pngOut.length <= MAX_CRYPTO_QR_DATA_LEN) return pngOut;
+
+  for (const quality of [0.92, 0.85, 0.78, 0.68, 0.56]) {
+    const webpOut = canvas.toDataURL('image/webp', quality);
+    if (webpOut.startsWith('data:image/webp;base64,') && webpOut.length <= MAX_CRYPTO_QR_DATA_LEN) {
+      return webpOut;
+    }
+    const jpgOut = canvas.toDataURL('image/jpeg', quality);
+    if (jpgOut.length <= MAX_CRYPTO_QR_DATA_LEN) {
+      return jpgOut;
+    }
+  }
+  throw new Error('QR image is too large. Please upload a smaller cropped QR image.');
+}
+
+function mapDocToCryptoWallet(id: string, d: Record<string, unknown>): CryptoWalletRecord {
+  return {
+    walletId: (typeof d.walletId === 'string' && d.walletId.trim() ? d.walletId : id)
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64),
+    asset: (typeof d.asset === 'string' ? d.asset.trim() : '').slice(0, 20),
+    network: (typeof d.network === 'string' ? d.network.trim() : '').slice(0, 30),
+    networkLabel: (typeof d.networkLabel === 'string' ? d.networkLabel.trim() : '').slice(0, 60),
+    address: (typeof d.address === 'string' ? d.address.trim() : '').slice(0, 160),
+    qrImage: sanitizeCryptoQrImage(d.qrImage),
+    contractEnding: (typeof d.contractEnding === 'string' ? d.contractEnding.trim() : '').slice(0, 20),
+    minDepositText: (typeof d.minDepositText === 'string' ? d.minDepositText.trim() : '').slice(0, 60),
+    note: (typeof d.note === 'string' ? d.note.trim() : '').slice(0, 240),
+    enabled: d.enabled !== false,
+    sortOrder: Math.max(0, Math.min(1000, Number(d.sortOrder ?? 100) || 0)),
+    updatedAtMs: Math.max(0, Number(d.updatedAtMs ?? 0) || 0),
+  };
+}
+
+export function subscribeCryptoWallets(
+  onData: (wallets: CryptoWalletRecord[], isFromCloud: boolean) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const colRef = collection(
+    db,
+    PAYMENT_POLICIES_COLLECTION,
+    GLOBAL_PAYMENT_POLICY_ID,
+    CRYPTO_WALLETS_SUBCOLLECTION
+  );
+  const q = query(colRef, limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        onData(DEFAULT_CRYPTO_WALLETS, false);
+        return;
+      }
+      const list = snap.docs
+        .map((docSnap) => mapDocToCryptoWallet(docSnap.id, docSnap.data() as Record<string, unknown>))
+        .filter((w) => w.walletId && w.asset && w.network && w.address)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.asset.localeCompare(b.asset));
+      onData(list.length > 0 ? list : DEFAULT_CRYPTO_WALLETS, list.length > 0);
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        onData(DEFAULT_CRYPTO_WALLETS, false);
+        if (onError) onError(error);
+        return;
+      }
+      try {
+        handleFirestoreError(
+          error,
+          OperationType.LIST,
+          `${PAYMENT_POLICIES_COLLECTION}/${GLOBAL_PAYMENT_POLICY_ID}/${CRYPTO_WALLETS_SUBCOLLECTION}`
+        );
+      } catch (wrapped) {
+        onData(DEFAULT_CRYPTO_WALLETS, false);
+        if (onError) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function saveCryptoWallet(
+  input: Omit<CryptoWalletRecord, 'updatedAtMs'>
+): Promise<CryptoWalletRecord> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  if (!isVerifiedSuperAdmin(user)) throw new Error('SUPER_ADMIN_ONLY');
+
+  const safeId = input.walletId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  if (!safeId) throw new Error('INVALID_WALLET_ID');
+  const asset = input.asset.trim().toUpperCase().slice(0, 20);
+  const network = input.network.trim().toUpperCase().slice(0, 30);
+  const networkLabel = (input.networkLabel.trim() || network).slice(0, 60);
+  const address = input.address.trim().slice(0, 160);
+  const qrImage = sanitizeCryptoQrImage(input.qrImage);
+  if (!asset || !network || !address) {
+    throw new Error('Asset, Network, and Deposit Address are required.');
+  }
+  if (input.qrImage.trim() && !qrImage) {
+    throw new Error('QR image must be a valid https:// URL, /assets/ path, or uploaded image.');
+  }
+
+  const nowMs = Date.now();
+  const payload = {
+    walletId: safeId,
+    asset,
+    network,
+    networkLabel,
+    address,
+    qrImage,
+    contractEnding: input.contractEnding.trim().slice(0, 20),
+    minDepositText: input.minDepositText.trim().slice(0, 60),
+    note: input.note.trim().slice(0, 240),
+    enabled: Boolean(input.enabled),
+    sortOrder: Math.max(0, Math.min(1000, Math.round(Number(input.sortOrder) || 100))),
+    updatedAtMs: nowMs,
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `${PAYMENT_POLICIES_COLLECTION}/${GLOBAL_PAYMENT_POLICY_ID}/${CRYPTO_WALLETS_SUBCOLLECTION}/${safeId}`;
+  try {
+    await setDoc(
+      doc(
+        db,
+        PAYMENT_POLICIES_COLLECTION,
+        GLOBAL_PAYMENT_POLICY_ID,
+        CRYPTO_WALLETS_SUBCOLLECTION,
+        safeId
+      ),
+      payload
+    );
+    return { ...payload, updatedAtMs: nowMs };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function deleteCryptoWallet(walletId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  if (!isVerifiedSuperAdmin(user)) throw new Error('SUPER_ADMIN_ONLY');
+
+  const safeId = walletId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  if (!safeId) throw new Error('INVALID_WALLET_ID');
+
+  const path = `${PAYMENT_POLICIES_COLLECTION}/${GLOBAL_PAYMENT_POLICY_ID}/${CRYPTO_WALLETS_SUBCOLLECTION}/${safeId}`;
+  try {
+    await deleteDoc(
+      doc(
+        db,
+        PAYMENT_POLICIES_COLLECTION,
+        GLOBAL_PAYMENT_POLICY_ID,
+        CRYPTO_WALLETS_SUBCOLLECTION,
+        safeId
+      )
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+export async function seedDefaultCryptoWallets(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  if (!isVerifiedSuperAdmin(user)) throw new Error('SUPER_ADMIN_ONLY');
+
+  const batch = writeBatch(db);
+  const nowMs = Date.now();
+  for (const w of DEFAULT_CRYPTO_WALLETS) {
+    const ref = doc(
+      db,
+      PAYMENT_POLICIES_COLLECTION,
+      GLOBAL_PAYMENT_POLICY_ID,
+      CRYPTO_WALLETS_SUBCOLLECTION,
+      w.walletId
+    );
+    batch.set(ref, {
+      ...w,
+      updatedAtMs: nowMs,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  await batch.commit();
+}
+
+/* ============================================================================
    E-PAY (BKASH / NAGAD) REAL-TIME LIVE SUPPORT CHAT
    ============================================================================ */
 
@@ -4729,4 +5046,481 @@ export async function setSupportChatStatus(
   }
 }
 
+export type SupportTicketSubjectType = 'verification' | 'deposit_withdrawal' | 'other';
+export type SupportTicketStatus = 'open' | 'answered' | 'closed';
 
+export interface SupportTicketRecord {
+  ticketId: string;
+  ownerUid: string;
+  accountUid: string;
+  userEmail: string;
+  userName: string;
+  subjectType: SupportTicketSubjectType;
+  subjectLabel: string;
+  subIssue: string;
+  transactionId: string;
+  transactionSummary: string;
+  status: SupportTicketStatus;
+  lastMessageText: string;
+  lastMessageSenderRole: 'user' | 'admin';
+  lastMessageAtMs: number;
+  unreadByAdmin: number;
+  unreadByUser: number;
+  createdAtMs: number;
+}
+
+export interface SupportTicketMessageRecord {
+  messageId: string;
+  ticketId: string;
+  senderUid: string;
+  senderRole: 'user' | 'admin';
+  senderName: string;
+  text: string;
+  attachments: string[];
+  attachmentNames: string[];
+  createdAtMs: number;
+}
+
+const SUPPORT_TICKETS_COLLECTION = 'supportTickets';
+const SUPPORT_TICKET_MESSAGES_SUBCOLLECTION = 'messages';
+const MAX_TICKET_ATTACHMENTS = 3;
+const MAX_TICKET_ATTACHMENT_CHARS = 165000;
+
+function parseSupportTicketDoc(id: string, data: Record<string, unknown>): SupportTicketRecord {
+  const rawType = String(data.subjectType || 'other');
+  const subjectType: SupportTicketSubjectType =
+    rawType === 'verification' || rawType === 'deposit_withdrawal' ? rawType : 'other';
+  const rawStatus = String(data.status || 'open');
+  const status: SupportTicketStatus =
+    rawStatus === 'answered' || rawStatus === 'closed' ? rawStatus : 'open';
+  return {
+    ticketId: String(data.ticketId || id),
+    ownerUid: String(data.ownerUid || ''),
+    accountUid: String(data.accountUid || ''),
+    userEmail: String(data.userEmail || ''),
+    userName: String(data.userName || 'Trader'),
+    subjectType,
+    subjectLabel: String(data.subjectLabel || 'Other issue'),
+    subIssue: String(data.subIssue || ''),
+    transactionId: String(data.transactionId || ''),
+    transactionSummary: String(data.transactionSummary || ''),
+    status,
+    lastMessageText: String(data.lastMessageText || ''),
+    lastMessageSenderRole: data.lastMessageSenderRole === 'admin' ? 'admin' : 'user',
+    lastMessageAtMs: Number(data.lastMessageAtMs) || 0,
+    unreadByAdmin: Math.max(0, Math.round(Number(data.unreadByAdmin) || 0)),
+    unreadByUser: Math.max(0, Math.round(Number(data.unreadByUser) || 0)),
+    createdAtMs: Number(data.createdAtMs) || 0,
+  };
+}
+
+function parseSupportTicketMessageDoc(
+  id: string,
+  data: Record<string, unknown>
+): SupportTicketMessageRecord {
+  const rawAtts = Array.isArray(data.attachments)
+    ? data.attachments.filter((x): x is string => typeof x === 'string').slice(0, MAX_TICKET_ATTACHMENTS)
+    : [];
+  const rawNames = Array.isArray(data.attachmentNames)
+    ? data.attachmentNames.filter((x): x is string => typeof x === 'string').slice(0, MAX_TICKET_ATTACHMENTS)
+    : [];
+  return {
+    messageId: String(data.messageId || id),
+    ticketId: String(data.ticketId || ''),
+    senderUid: String(data.senderUid || ''),
+    senderRole: data.senderRole === 'admin' ? 'admin' : 'user',
+    senderName: String(data.senderName || (data.senderRole === 'admin' ? 'Support Team' : 'Trader')),
+    text: String(data.text || ''),
+    attachments: rawAtts,
+    attachmentNames: rawNames,
+    createdAtMs: Number(data.createdAtMs) || 0,
+  };
+}
+
+export async function compressSupportAttachment(
+  file: File
+): Promise<{ name: string; dataUrl: string } | null> {
+  if (!file.type.startsWith('image/')) return null;
+  if (file.size > 8 * 1024 * 1024) return null;
+  const safeName = (file.name || 'attachment.jpg').trim().slice(0, 100);
+
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onerror = () => resolve(null);
+    reader.onload = () => {
+      const src = typeof reader.result === 'string' ? reader.result : '';
+      if (!src) {
+        resolve(null);
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => resolve(null);
+      img.onload = () => {
+        const maxSides = [760, 620, 480];
+        const qualities = [0.68, 0.56, 0.44];
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        for (const maxSide of maxSides) {
+          let { width, height } = img;
+          const longest = Math.max(width, height, 1);
+          const scale = longest > maxSide ? maxSide / longest : 1;
+          width = Math.max(1, Math.round(width * scale));
+          height = Math.max(1, Math.round(height * scale));
+          canvas.width = width;
+          canvas.height = height;
+          ctx.fillStyle = '#1C1F2D';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          for (const q of qualities) {
+            const dataUrl = canvas.toDataURL('image/jpeg', q);
+            if (dataUrl.length <= MAX_TICKET_ATTACHMENT_CHARS) {
+              resolve({ name: safeName, dataUrl });
+              return;
+            }
+          }
+        }
+        resolve(null);
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function subscribeMySupportTickets(
+  ownerUid: string,
+  onData: (tickets: SupportTicketRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const safeUid = sanitizeIdForSupport(ownerUid, '', 128);
+  if (!safeUid || !auth.currentUser?.emailVerified) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, SUPPORT_TICKETS_COLLECTION),
+    where('ownerUid', '==', safeUid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => parseSupportTicketDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs);
+      onData(list);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeAllSupportTickets(
+  onData: (tickets: SupportTicketRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (!auth.currentUser?.emailVerified) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(collection(db, SUPPORT_TICKETS_COLLECTION), limit(150));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => parseSupportTicketDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs);
+      onData(list);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeSupportTicketMessages(
+  ticketId: string,
+  onData: (messages: SupportTicketMessageRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const safeId = sanitizeIdForSupport(ticketId, '', 128);
+  if (!safeId || !auth.currentUser?.emailVerified) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, SUPPORT_TICKETS_COLLECTION, safeId, SUPPORT_TICKET_MESSAGES_SUBCOLLECTION),
+    limit(120)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => parseSupportTicketMessageDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => a.createdAtMs - b.createdAtMs);
+      onData(list);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function createSupportTicket(params: {
+  accountUid: string;
+  userName: string;
+  subjectType: SupportTicketSubjectType;
+  subjectLabel: string;
+  subIssue?: string;
+  transactionId?: string;
+  transactionSummary?: string;
+  text: string;
+  attachments?: Array<{ name: string; dataUrl: string }>;
+}): Promise<string> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+
+  const safeText = params.text.trim().slice(0, 2000);
+  const validAtts = (params.attachments || [])
+    .filter((a) => typeof a.dataUrl === 'string' && a.dataUrl.length <= 180000)
+    .slice(0, MAX_TICKET_ATTACHMENTS);
+  if (!safeText && validAtts.length === 0) throw new Error('MESSAGE_REQUIRED');
+
+  const nowMs = Date.now();
+  const ticketId = `TK${nowMs}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const messageId = `msg_${nowMs}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const safeUserName = (params.userName || user.displayName || 'Trader').trim().slice(0, 120) || 'Trader';
+  const safeEmail = (user.email || '').trim().slice(0, 160);
+  const safeAccountUid = (params.accountUid || '').trim().slice(0, 32);
+  const safeSubjectLabel = (params.subjectLabel || 'Other issue').trim().slice(0, 120);
+  const safeSubIssue = (params.subIssue || '').trim().slice(0, 240);
+  const safeTxId = (params.transactionId || '').trim().slice(0, 64);
+  const safeTxSummary = (params.transactionSummary || '').trim().slice(0, 240);
+  const previewText = (safeText || `Sent ${validAtts.length} attachment(s)`).slice(0, 500);
+
+  const ticketRef = doc(db, SUPPORT_TICKETS_COLLECTION, ticketId);
+  const msgRef = doc(
+    db,
+    SUPPORT_TICKETS_COLLECTION,
+    ticketId,
+    SUPPORT_TICKET_MESSAGES_SUBCOLLECTION,
+    messageId
+  );
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(ticketRef, {
+      ticketId,
+      ownerUid: user.uid,
+      accountUid: safeAccountUid,
+      userEmail: safeEmail,
+      userName: safeUserName,
+      subjectType: params.subjectType,
+      subjectLabel: safeSubjectLabel,
+      subIssue: safeSubIssue,
+      transactionId: safeTxId,
+      transactionSummary: safeTxSummary,
+      status: 'open',
+      lastMessageText: previewText,
+      lastMessageSenderRole: 'user',
+      lastMessageAtMs: nowMs,
+      unreadByAdmin: 1,
+      unreadByUser: 0,
+      createdAtMs: nowMs,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(msgRef, {
+      messageId,
+      ticketId,
+      senderUid: user.uid,
+      senderRole: 'user',
+      senderName: safeUserName,
+      text: safeText,
+      attachments: validAtts.map((a) => a.dataUrl),
+      attachmentNames: validAtts.map((a) => (a.name || 'image.jpg').slice(0, 120)),
+      createdAtMs: nowMs,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return ticketId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${SUPPORT_TICKETS_COLLECTION}/${ticketId}`);
+    throw error;
+  }
+}
+
+export async function sendSupportTicketUserReply(params: {
+  ticketId: string;
+  userName: string;
+  text: string;
+  attachments?: Array<{ name: string; dataUrl: string }>;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  const safeId = sanitizeIdForSupport(params.ticketId, '', 128);
+  const safeText = params.text.trim().slice(0, 2000);
+  const validAtts = (params.attachments || [])
+    .filter((a) => typeof a.dataUrl === 'string' && a.dataUrl.length <= 180000)
+    .slice(0, MAX_TICKET_ATTACHMENTS);
+  if (!safeId || (!safeText && validAtts.length === 0)) return;
+
+  const nowMs = Date.now();
+  const messageId = `usr_${nowMs}_${Math.random().toString(36).slice(2, 8)}`;
+  const safeUserName = (params.userName || user.displayName || 'Trader').trim().slice(0, 120) || 'Trader';
+  const previewText = (safeText || `Sent ${validAtts.length} attachment(s)`).slice(0, 500);
+  const ticketRef = doc(db, SUPPORT_TICKETS_COLLECTION, safeId);
+  const msgRef = doc(
+    db,
+    SUPPORT_TICKETS_COLLECTION,
+    safeId,
+    SUPPORT_TICKET_MESSAGES_SUBCOLLECTION,
+    messageId
+  );
+
+  try {
+    const snap = await getDoc(ticketRef);
+    if (!snap.exists()) throw new Error('TICKET_NOT_FOUND');
+    const prevUnread = Math.max(0, Math.round(Number(snap.data().unreadByAdmin) || 0));
+
+    const batch = writeBatch(db);
+    batch.update(ticketRef, {
+      status: 'open',
+      lastMessageText: previewText,
+      lastMessageSenderRole: 'user',
+      lastMessageAtMs: nowMs,
+      unreadByAdmin: Math.min(999, prevUnread + 1),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(msgRef, {
+      messageId,
+      ticketId: safeId,
+      senderUid: user.uid,
+      senderRole: 'user',
+      senderName: safeUserName,
+      text: safeText,
+      attachments: validAtts.map((a) => a.dataUrl),
+      attachmentNames: validAtts.map((a) => (a.name || 'image.jpg').slice(0, 120)),
+      createdAtMs: nowMs,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${SUPPORT_TICKETS_COLLECTION}/${safeId}`);
+  }
+}
+
+export async function sendSupportTicketAdminReply(params: {
+  ticketId: string;
+  text: string;
+  attachments?: Array<{ name: string; dataUrl: string }>;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  const safeId = sanitizeIdForSupport(params.ticketId, '', 128);
+  const safeText = params.text.trim().slice(0, 2000);
+  const validAtts = (params.attachments || [])
+    .filter((a) => typeof a.dataUrl === 'string' && a.dataUrl.length <= 180000)
+    .slice(0, MAX_TICKET_ATTACHMENTS);
+  if (!safeId || (!safeText && validAtts.length === 0)) return;
+
+  const nowMs = Date.now();
+  const messageId = `adm_${nowMs}_${Math.random().toString(36).slice(2, 8)}`;
+  const previewText = (safeText || `Sent ${validAtts.length} attachment(s)`).slice(0, 500);
+  const ticketRef = doc(db, SUPPORT_TICKETS_COLLECTION, safeId);
+  const msgRef = doc(
+    db,
+    SUPPORT_TICKETS_COLLECTION,
+    safeId,
+    SUPPORT_TICKET_MESSAGES_SUBCOLLECTION,
+    messageId
+  );
+
+  try {
+    const snap = await getDoc(ticketRef);
+    if (!snap.exists()) throw new Error('TICKET_NOT_FOUND');
+    const prevUnreadUser = Math.max(0, Math.round(Number(snap.data().unreadByUser) || 0));
+
+    const batch = writeBatch(db);
+    batch.update(ticketRef, {
+      status: 'answered',
+      lastMessageText: previewText,
+      lastMessageSenderRole: 'admin',
+      lastMessageAtMs: nowMs,
+      unreadByAdmin: 0,
+      unreadByUser: Math.min(999, prevUnreadUser + 1),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(msgRef, {
+      messageId,
+      ticketId: safeId,
+      senderUid: user.uid,
+      senderRole: 'admin',
+      senderName: 'Support Team',
+      text: safeText,
+      attachments: validAtts.map((a) => a.dataUrl),
+      attachmentNames: validAtts.map((a) => (a.name || 'image.jpg').slice(0, 120)),
+      createdAtMs: nowMs,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${SUPPORT_TICKETS_COLLECTION}/${safeId}`);
+  }
+}
+
+export async function setSupportTicketStatus(
+  ticketId: string,
+  status: SupportTicketStatus
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) throw new Error('AUTH_REQUIRED');
+  const safeId = sanitizeIdForSupport(ticketId, '', 128);
+  if (!safeId) return;
+  const path = `${SUPPORT_TICKETS_COLLECTION}/${safeId}`;
+  try {
+    await updateDoc(doc(db, SUPPORT_TICKETS_COLLECTION, safeId), {
+      status,
+      unreadByAdmin: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function markSupportTicketReadByAdmin(ticketId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeId = sanitizeIdForSupport(ticketId, '', 128);
+  if (!safeId) return;
+  try {
+    await updateDoc(doc(db, SUPPORT_TICKETS_COLLECTION, safeId), {
+      unreadByAdmin: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore transient read-ack error
+  }
+}
+
+export async function markSupportTicketReadByUser(ticketId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeId = sanitizeIdForSupport(ticketId, '', 128);
+  if (!safeId) return;
+  try {
+    await updateDoc(doc(db, SUPPORT_TICKETS_COLLECTION, safeId), {
+      unreadByUser: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore transient read-ack error
+  }
+}

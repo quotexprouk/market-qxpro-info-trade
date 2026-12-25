@@ -52,12 +52,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     activeKey === key ? 'text-white' : 'text-[#61636C] hover:text-[#9AA0B2]';
 
   const btnClass = (key: MobileNavKey) =>
-    `mob-bottom-nav-btn mob-press-strong relative h-[48px] min-[340px]:h-[50px] flex items-center justify-center transition-colors cursor-pointer ${colorClass(
+    `mob-bottom-nav-btn mob-press-strong relative h-[40px] flex items-center justify-center transition-colors cursor-pointer ${colorClass(
       key
     )}`;
 
   const badgeClass =
-    'absolute -top-[7px] -right-[9px] min-[360px]:-top-[8px] min-[360px]:-right-[10px] min-w-[15px] h-[15px] min-[360px]:min-w-[17px] min-[360px]:h-[17px] px-0.5 min-[360px]:px-1 rounded-full bg-[#1E96FF] text-white text-[9.5px] min-[360px]:text-[10.5px] font-bold flex items-center justify-center leading-none tabular-nums shadow-[0_1px_4px_rgba(30,150,255,0.45)]';
+    'absolute -top-[5px] -right-[9px] min-[360px]:-top-[6px] min-[360px]:-right-[10px] min-w-[15px] h-[15px] min-[360px]:min-w-[16px] min-[360px]:h-[16px] px-0.5 min-[360px]:px-1 rounded-full bg-[#1E96FF] text-white text-[9.5px] min-[360px]:text-[10px] font-bold flex items-center justify-center leading-none tabular-nums shadow-[0_1px_4px_rgba(30,150,255,0.45)]';
 
   return (
     <nav
@@ -75,7 +75,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       >
         <span
           aria-hidden="true"
-          className={`${MASK_BASE} ${NAV_ICON_MASK.trade} w-[20px] h-[20px] min-[340px]:w-[22px] min-[340px]:h-[22px]`}
+          className={`${MASK_BASE} ${NAV_ICON_MASK.trade} w-[18px] h-[18px] min-[340px]:w-[20px] min-[340px]:h-[20px]`}
         />
       </button>
 
@@ -89,7 +89,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       >
         <span
           aria-hidden="true"
-          className={`${MASK_BASE} ${NAV_ICON_MASK.help} w-[20px] h-[20px] min-[340px]:w-[22px] min-[340px]:h-[22px]`}
+          className={`${MASK_BASE} ${NAV_ICON_MASK.help} w-[18px] h-[18px] min-[340px]:w-[20px] min-[340px]:h-[20px]`}
         />
       </button>
 
@@ -103,7 +103,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       >
         <span
           aria-hidden="true"
-          className={`${MASK_BASE} ${NAV_ICON_MASK.account} w-[20px] h-[20px] min-[340px]:w-[22px] min-[340px]:h-[22px]`}
+          className={`${MASK_BASE} ${NAV_ICON_MASK.account} w-[18px] h-[18px] min-[340px]:w-[20px] min-[340px]:h-[20px]`}
         />
       </button>
 
@@ -118,7 +118,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <span className="relative flex items-center justify-center">
           <span
             aria-hidden="true"
-            className={`${MASK_BASE} ${NAV_ICON_MASK.tournaments} w-[21px] h-[21px] min-[340px]:w-[23px] min-[340px]:h-[23px]`}
+            className={`${MASK_BASE} ${NAV_ICON_MASK.tournaments} w-[19px] h-[19px] min-[340px]:w-[21px] min-[340px]:h-[21px]`}
           />
           {tournamentsBadgeCount > 0 && (
             <span className={badgeClass}>{tournamentsBadgeCount}</span>
@@ -137,7 +137,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <span className="relative flex items-center justify-center">
           <span
             aria-hidden="true"
-            className={`${MASK_BASE} ${NAV_ICON_MASK.more} w-[21px] h-[21px] min-[340px]:w-[23px] min-[340px]:h-[23px]`}
+            className={`${MASK_BASE} ${NAV_ICON_MASK.more} w-[19px] h-[19px] min-[340px]:w-[21px] min-[340px]:h-[21px]`}
           />
           {moreBadgeCount > 0 && (
             <span className={badgeClass}>{moreBadgeCount}</span>

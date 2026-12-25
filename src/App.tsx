@@ -1925,18 +1925,41 @@ function AppWorkspace() {
           address: userRecord.address,
           avatarUrl: userRecord.avatarUrl,
         }));
-        setLiveBalance(userRecord.liveBalance);
-        setDemoBalance(userRecord.demoBalance);
-        setAccountCurrency(userRecord.currency);
-        setAccountMode(userRecord.liveBalance > 0 ? 'live' : 'demo');
-        if (mode === 'register' || activeManagedUserId !== userRecord.id) {
+        const targetCloudUid = userRecord.cloudOwnerUid ?? auth.currentUser?.uid ?? null;
+        const walletAlreadyHydrated =
+          Boolean(targetCloudUid) && didHydrateWalletUidRef.current === targetCloudUid;
+        const tradesAlreadyHydrated =
+          Boolean(targetCloudUid) && didHydrateTradesUidRef.current === targetCloudUid;
+        const financialAlreadyHydrated =
+          Boolean(targetCloudUid) && didHydrateFinancialUidRef.current === targetCloudUid;
+        const isAlreadyHydratedForTarget =
+          walletAlreadyHydrated || tradesAlreadyHydrated || financialAlreadyHydrated;
+
+        if (!walletAlreadyHydrated) {
+          setLiveBalance(userRecord.liveBalance);
+          setDemoBalance(userRecord.demoBalance);
+          setAccountCurrency(userRecord.currency);
+        }
+        if (!tradesAlreadyHydrated) {
+          setAccountMode(userRecord.liveBalance > 0 ? 'live' : 'demo');
+        }
+        if (
+          !isAlreadyHydratedForTarget &&
+          (mode === 'register' || activeManagedUserId !== userRecord.id)
+        ) {
           setTrades([]);
           setDepositHistory([]);
           setDeletedHistoryIds([]);
           didHydrateTradesUidRef.current = null;
           didHydrateWalletUidRef.current = null;
+          didHydrateFinancialUidRef.current = null;
+          didHydrateChartUidRef.current = null;
           setCloudTradesHydratedForUid(null);
+          setCloudFinancialHydratedForUid(null);
+          setCloudChartHydratedForUid(null);
           lastCloudTradeStateSigRef.current = '';
+          lastCloudFinancialSigRef.current = '';
+          lastCloudChartStateSigRef.current = '';
           try {
             localStorage.removeItem('qx_user_trades_v1');
           } catch {
@@ -4652,10 +4675,11 @@ function AppWorkspace() {
         }));
         const remoteDel = cloudState.deletedIds;
 
+        const targetAccountId = cloudState.accountUid || curAccountId;
         const remoteSig = buildFinancialSyncSig(remoteDeps, remoteWds, remoteDel);
         const localSig = buildFinancialSyncSig(
           depositHistoryRef.current,
-          loadLocalWithdrawals(curAccountId),
+          loadLocalWithdrawals(targetAccountId),
           deletedHistoryIdsRef.current
         );
 
@@ -4663,10 +4687,10 @@ function AppWorkspace() {
           didHydrateFinancialUidRef.current = authUid;
           setCloudFinancialHydratedForUid(authUid);
           lastCloudFinancialSigRef.current = remoteSig;
-          if (remoteSig !== localSig) {
-            saveDepositHistory(curAccountId, remoteDeps);
-            saveLocalWithdrawals(curAccountId, remoteWds);
-            saveDeletedHistoryIds(curAccountId, remoteDel);
+          if (remoteSig !== localSig || targetAccountId !== curAccountId) {
+            saveDepositHistory(targetAccountId, remoteDeps);
+            saveLocalWithdrawals(targetAccountId, remoteWds);
+            saveDeletedHistoryIds(targetAccountId, remoteDel);
             setDepositHistory(remoteDeps);
             setDeletedHistoryIds(remoteDel);
             setPaymentsListTick((n) => n + 1);
@@ -4674,11 +4698,11 @@ function AppWorkspace() {
           return;
         }
 
-        if (remoteSig !== localSig) {
+        if (remoteSig !== localSig || targetAccountId !== curAccountId) {
           lastCloudFinancialSigRef.current = remoteSig;
-          saveDepositHistory(curAccountId, remoteDeps);
-          saveLocalWithdrawals(curAccountId, remoteWds);
-          saveDeletedHistoryIds(curAccountId, remoteDel);
+          saveDepositHistory(targetAccountId, remoteDeps);
+          saveLocalWithdrawals(targetAccountId, remoteWds);
+          saveDeletedHistoryIds(targetAccountId, remoteDel);
           setDepositHistory(remoteDeps);
           setDeletedHistoryIds(remoteDel);
           setPaymentsListTick((n) => n + 1);
@@ -6857,10 +6881,11 @@ function AppWorkspace() {
   const handleMobileNavSelect = (key: MobileNavKey) => {
     setMobileOrdersOpen(false);
     if (key === 'help') {
+      setHelpDrawerOpen(false);
       setSettingsDrawerOpen(false);
       setChartToolPanel(null);
       setPanelEditorActive(false);
-      setHelpDrawerOpen((open) => !open);
+      setActiveSidebarSection((prev) => (prev === 'support' ? 'trade' : 'support'));
       return;
     }
     if (key === 'more') {
@@ -7228,7 +7253,7 @@ function AppWorkspace() {
           <MoreSlidePanel
             allPairs={allPairsWithPayouts}
             utcNowMs={utcNowMs}
-            accountId="91973015"
+            accountId={activeAccountId}
             userNickname={accountProfile.nickname}
             userCountry={accountProfile.country || 'Bangladesh'}
             userAvatarUrl={accountProfile.avatarUrl}
@@ -7294,6 +7319,15 @@ function AppWorkspace() {
                       )
                     )
                   }
+                  accountUid={activeAccountId}
+                  userName={
+                    accountProfile.nickname.trim() ||
+                    accountProfile.firstName.trim() ||
+                    'Trader'
+                  }
+                  currencySymbol={currencyCfg.symbol}
+                  financialTransactions={allFinancialTransactions}
+                  authUid={authUid}
                 />
               )}
 
@@ -8797,8 +8831,53 @@ function AppWorkspace() {
             onHoverTradeDirection={setHoveredTradeDirection}
           />
 
-          {/* Mobile Bottom Trades Drawer or Trade Ticket & 5-Icon Navigation (< 768px) */}
-          {mobileOrdersOpen ? (
+          {/* Mobile Bottom Trade Ticket & 5-Icon Navigation (< 768px) — always mounted so chart never shifts */}
+          <MobileBottomDock
+            activePair={activePair}
+            utcNowMs={utcNowMs}
+            tradeDurationSec={tradeDurationSec}
+            timeAsClock={timeAsClock}
+            expiryTimestampMs={expiryTimestampMs}
+            investment={investment}
+            investPercent={investPercent}
+            investPercentMode={investPercentMode}
+            pendingTrade={pendingTrade}
+            accountBalance={activeBalance}
+            currencySymbol={currencyCfg.symbol}
+            dailyLimitBlocked={dailyLimitBlocked}
+            activeSection={activeSidebarSection}
+            helpOpen={helpDrawerOpen}
+            onOpenPairPicker={() => setModal({ type: 'pairPicker' })}
+            onTogglePending={handleTogglePendingTrade}
+            onToggleTimeMode={() => {
+              setTimeAsClock((prev) => {
+                const next = !prev;
+                if (next) {
+                  setTradeDurationSec((d) => Math.max(60, Math.round(d / 60) * 60));
+                }
+                return next;
+              });
+            }}
+            onSetDurationSec={(sec) =>
+              setTradeDurationSec(
+                Math.max(timeAsClock ? 60 : 5, Math.min(14400, sec))
+              )
+            }
+            onChangeDuration={(deltaSec) =>
+              setTradeDurationSec((d) =>
+                Math.max(timeAsClock ? 60 : 5, Math.min(14400, d + deltaSec))
+              )
+            }
+            onChangeInvestment={handleChangeInvestment}
+            onChangeInvestPercent={handleChangeInvestPercent}
+            onToggleInvestPercentMode={handleToggleInvestPercentMode}
+            onPlaceTrade={handlePlaceTrade}
+            onSelectSection={handleSidebarSelect}
+            onMobileNavSelect={handleMobileNavSelect}
+          />
+
+          {/* Mobile Trade History Overlay Drawer — slides up over bottom dock/nav without moving the chart */}
+          {mobileOrdersOpen && (
             <MobileTradesDrawer
               activePair={activePair}
               allPairs={allPairsWithPayouts}
@@ -8807,50 +8886,6 @@ function AppWorkspace() {
               orders={ordersList}
               activeTrades={tradesList}
               currencySymbol={currencyCfg.symbol}
-            />
-          ) : (
-            <MobileBottomDock
-              activePair={activePair}
-              utcNowMs={utcNowMs}
-              tradeDurationSec={tradeDurationSec}
-              timeAsClock={timeAsClock}
-              expiryTimestampMs={expiryTimestampMs}
-              investment={investment}
-              investPercent={investPercent}
-              investPercentMode={investPercentMode}
-              pendingTrade={pendingTrade}
-              accountBalance={activeBalance}
-              currencySymbol={currencyCfg.symbol}
-              dailyLimitBlocked={dailyLimitBlocked}
-              activeSection={activeSidebarSection}
-              helpOpen={helpDrawerOpen}
-              onOpenPairPicker={() => setModal({ type: 'pairPicker' })}
-              onTogglePending={handleTogglePendingTrade}
-              onToggleTimeMode={() => {
-                setTimeAsClock((prev) => {
-                  const next = !prev;
-                  if (next) {
-                    setTradeDurationSec((d) => Math.max(60, Math.round(d / 60) * 60));
-                  }
-                  return next;
-                });
-              }}
-              onSetDurationSec={(sec) =>
-                setTradeDurationSec(
-                  Math.max(timeAsClock ? 60 : 5, Math.min(14400, sec))
-                )
-              }
-              onChangeDuration={(deltaSec) =>
-                setTradeDurationSec((d) =>
-                  Math.max(timeAsClock ? 60 : 5, Math.min(14400, d + deltaSec))
-                )
-              }
-              onChangeInvestment={handleChangeInvestment}
-              onChangeInvestPercent={handleChangeInvestPercent}
-              onToggleInvestPercentMode={handleToggleInvestPercentMode}
-              onPlaceTrade={handlePlaceTrade}
-              onSelectSection={handleSidebarSelect}
-              onMobileNavSelect={handleMobileNavSelect}
             />
           )}
             </>

@@ -1233,7 +1233,7 @@ service cloud.firestore {
     match /userChartStates/{ownerUid} {
       allow get: if isVerifiedUser()
         && isValidId(ownerUid)
-        && ownerUid == request.auth.uid;
+        && (ownerUid == request.auth.uid || isSuperAdmin());
 
       allow list: if false;
 
@@ -1268,7 +1268,7 @@ service cloud.firestore {
     match /userFinancialStates/{ownerUid} {
       allow get: if isVerifiedUser()
         && isValidId(ownerUid)
-        && ownerUid == request.auth.uid;
+        && (ownerUid == request.auth.uid || isSuperAdmin());
 
       allow list: if false;
 
@@ -1778,6 +1778,110 @@ service cloud.firestore {
         ]);
 
       allow delete: if false;
+
+      match /cryptoWallets/{walletId} {
+        allow get: if isValidId(policyId) && policyId == 'global' && isValidId(walletId);
+        allow list: if isValidId(policyId) && policyId == 'global';
+
+        allow create: if isSuperAdmin()
+          && isValidId(policyId)
+          && policyId == 'global'
+          && isValidId(walletId)
+          && isValidCryptoWallet(incoming(), walletId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isSuperAdmin()
+          && isValidId(policyId)
+          && policyId == 'global'
+          && isValidId(walletId)
+          && isValidCryptoWallet(incoming(), walletId)
+          && incoming().walletId == existing().walletId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'asset',
+            'network',
+            'networkLabel',
+            'address',
+            'qrImage',
+            'contractEnding',
+            'minDepositText',
+            'note',
+            'enabled',
+            'sortOrder',
+            'updatedAtMs',
+            'updatedAt'
+          ]);
+
+        allow delete: if isSuperAdmin()
+          && isValidId(policyId)
+          && policyId == 'global'
+          && isValidId(walletId);
+      }
+    }
+
+    function isValidCryptoWallet(data, walletId) {
+      return data.keys().hasAll([
+        'walletId',
+        'asset',
+        'network',
+        'networkLabel',
+        'address',
+        'qrImage',
+        'contractEnding',
+        'minDepositText',
+        'note',
+        'enabled',
+        'sortOrder',
+        'updatedAtMs',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'walletId',
+        'asset',
+        'network',
+        'networkLabel',
+        'address',
+        'qrImage',
+        'contractEnding',
+        'minDepositText',
+        'note',
+        'enabled',
+        'sortOrder',
+        'updatedAtMs',
+        'updatedAt'
+      ]) &&
+      isValidId(data.walletId) &&
+      data.walletId == walletId &&
+      data.walletId.size() >= 1 &&
+      data.walletId.size() <= 64 &&
+      data.asset is string &&
+      data.asset.size() >= 1 &&
+      data.asset.size() <= 20 &&
+      data.network is string &&
+      data.network.size() >= 1 &&
+      data.network.size() <= 30 &&
+      data.networkLabel is string &&
+      data.networkLabel.size() >= 1 &&
+      data.networkLabel.size() <= 60 &&
+      data.address is string &&
+      data.address.size() >= 1 &&
+      data.address.size() <= 160 &&
+      data.qrImage is string &&
+      data.qrImage.size() <= 180000 &&
+      (data.qrImage == '' || data.qrImage.matches('^(https://|/assets/|data:image/(jpeg|png|webp);base64,).*$')) &&
+      data.contractEnding is string &&
+      data.contractEnding.size() <= 20 &&
+      data.minDepositText is string &&
+      data.minDepositText.size() <= 60 &&
+      data.note is string &&
+      data.note.size() <= 240 &&
+      data.enabled is bool &&
+      (data.sortOrder is int || data.sortOrder is float) &&
+      data.sortOrder >= 0 &&
+      data.sortOrder <= 1000 &&
+      (data.updatedAtMs is int || data.updatedAtMs is float) &&
+      data.updatedAtMs >= 0 &&
+      data.updatedAt is timestamp;
     }
 
     function isValidSupportChat(data, chatId) {
@@ -2032,6 +2136,293 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+    }
+
+    function isValidSupportTicket(data, ticketId) {
+      return data.keys().hasAll([
+        'ticketId',
+        'ownerUid',
+        'accountUid',
+        'userEmail',
+        'userName',
+        'subjectType',
+        'subjectLabel',
+        'subIssue',
+        'transactionId',
+        'transactionSummary',
+        'status',
+        'lastMessageText',
+        'lastMessageSenderRole',
+        'lastMessageAtMs',
+        'unreadByAdmin',
+        'unreadByUser',
+        'createdAtMs',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ticketId',
+        'ownerUid',
+        'accountUid',
+        'userEmail',
+        'userName',
+        'subjectType',
+        'subjectLabel',
+        'subIssue',
+        'transactionId',
+        'transactionSummary',
+        'status',
+        'lastMessageText',
+        'lastMessageSenderRole',
+        'lastMessageAtMs',
+        'unreadByAdmin',
+        'unreadByUser',
+        'createdAtMs',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(ticketId) &&
+      data.ticketId == ticketId &&
+      data.ownerUid is string &&
+      data.ownerUid.size() >= 1 &&
+      data.ownerUid.size() <= 128 &&
+      data.accountUid is string &&
+      data.accountUid.size() <= 32 &&
+      data.userEmail is string &&
+      data.userEmail.size() <= 160 &&
+      data.userName is string &&
+      data.userName.size() <= 120 &&
+      data.subjectType in ['verification', 'deposit_withdrawal', 'other'] &&
+      data.subjectLabel is string &&
+      data.subjectLabel.size() <= 120 &&
+      data.subIssue is string &&
+      data.subIssue.size() <= 240 &&
+      data.transactionId is string &&
+      data.transactionId.size() <= 64 &&
+      data.transactionSummary is string &&
+      data.transactionSummary.size() <= 240 &&
+      data.status in ['open', 'answered', 'closed'] &&
+      data.lastMessageText is string &&
+      data.lastMessageText.size() <= 500 &&
+      data.lastMessageSenderRole in ['user', 'admin'] &&
+      (data.lastMessageAtMs is int || data.lastMessageAtMs is float) &&
+      data.lastMessageAtMs >= 0 &&
+      (data.unreadByAdmin is int || data.unreadByAdmin is float) &&
+      data.unreadByAdmin >= 0 &&
+      data.unreadByAdmin <= 999 &&
+      (data.unreadByUser is int || data.unreadByUser is float) &&
+      data.unreadByUser >= 0 &&
+      data.unreadByUser <= 999 &&
+      (data.createdAtMs is int || data.createdAtMs is float) &&
+      data.createdAtMs >= 0 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSupportTicketMessage(data, ticketId, messageId) {
+      return data.keys().hasAll([
+        'messageId',
+        'ticketId',
+        'senderUid',
+        'senderRole',
+        'senderName',
+        'text',
+        'attachments',
+        'attachmentNames',
+        'createdAtMs',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'messageId',
+        'ticketId',
+        'senderUid',
+        'senderRole',
+        'senderName',
+        'text',
+        'attachments',
+        'attachmentNames',
+        'createdAtMs',
+        'createdAt'
+      ]) &&
+      isValidId(ticketId) &&
+      isValidId(messageId) &&
+      data.messageId == messageId &&
+      data.ticketId == ticketId &&
+      data.senderUid == request.auth.uid &&
+      data.senderRole in ['user', 'admin'] &&
+      data.senderName is string &&
+      data.senderName.size() >= 1 &&
+      data.senderName.size() <= 120 &&
+      data.text is string &&
+      data.text.size() <= 2000 &&
+      data.attachments is list &&
+      data.attachments.size() <= 3 &&
+      (data.attachments.size() == 0 || (data.attachments[0] is string && data.attachments[0].size() <= 180000)) &&
+      (data.attachments.size() < 2 || (data.attachments[1] is string && data.attachments[1].size() <= 180000)) &&
+      (data.attachments.size() < 3 || (data.attachments[2] is string && data.attachments[2].size() <= 180000)) &&
+      data.attachmentNames is list &&
+      data.attachmentNames.size() <= 3 &&
+      (data.attachmentNames.size() == 0 || (data.attachmentNames[0] is string && data.attachmentNames[0].size() <= 120)) &&
+      (data.attachmentNames.size() < 2 || (data.attachmentNames[1] is string && data.attachmentNames[1].size() <= 120)) &&
+      (data.attachmentNames.size() < 3 || (data.attachmentNames[2] is string && data.attachmentNames[2].size() <= 120)) &&
+      (data.text.size() >= 1 || data.attachments.size() >= 1) &&
+      (data.createdAtMs is int || data.createdAtMs is float) &&
+      data.createdAtMs >= 0 &&
+      data.createdAt is timestamp;
+    }
+
+    match /supportTickets/{ticketId} {
+      allow get: if isVerifiedUser()
+        && isValidId(ticketId)
+        && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidSupportTicket(incoming(), ticketId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().unreadByUser == 0
+        && incoming().unreadByAdmin >= 0
+        && incoming().unreadByAdmin <= 1
+        && incoming().lastMessageSenderRole == 'user'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidSupportTicket(incoming(), ticketId)
+        && incoming().ticketId == existing().ticketId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().subjectType == existing().subjectType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'lastMessageText',
+            'lastMessageSenderRole',
+            'lastMessageAtMs',
+            'unreadByAdmin',
+            'unreadByUser',
+            'updatedAt'
+          ])) ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            incoming().status == 'open' &&
+            incoming().lastMessageSenderRole == 'user' &&
+            incoming().unreadByAdmin >= existing().unreadByAdmin &&
+            incoming().unreadByAdmin <= existing().unreadByAdmin + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'lastMessageText',
+              'lastMessageSenderRole',
+              'lastMessageAtMs',
+              'unreadByAdmin',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            incoming().unreadByUser == 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'unreadByUser',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(ticketId);
+
+      match /messages/{messageId} {
+        allow get: if isVerifiedUser()
+          && isValidId(ticketId)
+          && isValidId(messageId)
+          && (
+            get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.ownerUid == request.auth.uid ||
+            isAdmin()
+          );
+
+        allow list: if isVerifiedUser()
+          && isValidId(ticketId)
+          && (
+            get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.ownerUid == request.auth.uid ||
+            isAdmin()
+          );
+
+        allow create: if isVerifiedUser()
+          && isValidId(ticketId)
+          && isValidId(messageId)
+          && isValidSupportTicketMessage(incoming(), ticketId, messageId)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/supportTickets/$(ticketId))
+          && (
+            (
+              getAfter(/databases/$(database)/documents/supportTickets/$(ticketId)).data.ownerUid == request.auth.uid &&
+              incoming().senderRole == 'user'
+            ) ||
+            (isAdmin() && incoming().senderRole == 'admin')
+          );
+
+        allow update, delete: if false;
+      }
+    }
+    function isValidConsumedDeposit(data, txHash) {
+      return data.keys().hasAll([
+        'txHash',
+        'ownerUid',
+        'orderId',
+        'amount',
+        'currency',
+        'createdAtMs',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'txHash',
+        'ownerUid',
+        'orderId',
+        'amount',
+        'currency',
+        'createdAtMs',
+        'createdAt'
+      ]) &&
+      txHash is string &&
+      txHash.matches('^[a-f0-9]{64}$') &&
+      data.txHash == txHash &&
+      data.ownerUid is string &&
+      data.ownerUid.size() >= 1 &&
+      data.ownerUid.size() <= 128 &&
+      data.orderId is string &&
+      data.orderId.size() >= 1 &&
+      data.orderId.size() <= 64 &&
+      (data.amount is int || data.amount is float) &&
+      data.amount > 0 &&
+      data.amount <= 1000000 &&
+      data.currency is string &&
+      data.currency.matches('^[A-Z]{2,8}$') &&
+      (data.createdAtMs is int || data.createdAtMs is float) &&
+      data.createdAtMs >= 0 &&
+      data.createdAt is timestamp;
+    }
+
+    match /consumedDeposits/{txHash} {
+      allow get: if isSuperAdmin() || (
+        isVerifiedUser()
+        && txHash.matches('^[a-f0-9]{64}$')
+        && existing().ownerUid == request.auth.uid
+      );
+
+      allow list: if isSuperAdmin();
+
+      allow create: if isVerifiedUser()
+        && txHash.matches('^[a-f0-9]{64}$')
+        && isValidConsumedDeposit(incoming(), txHash)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
     }
   }
 }
